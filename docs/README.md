@@ -57,7 +57,7 @@
 - **契约权威副本是代码**：`scenarios/kitchen.json`。文档与代码冲突时以代码为准
   （`src/kitchen/manifest.py` 加载期强校验）。
 - **引脚约束也是代码**：`02` 文档 §2.2 的分配表在 `src/kitchen/hal/pins.py` 里是可执行数据，
-  `pytest tests/test_hal_pins.py` 会拦住 ADC2 / 仅输入脚 / flash 脚的错误分配。
+  `pytest tests/test_hal_pins.py` 会拦住 ADC2 模拟输入 / flash 与八线 PSRAM 脚 / strapping 的错误分配。
 - **模拟量换算也是代码**：`src/kitchen/hal/adc.py` + `frontend.py`，把 ADC 读数换成契约量纲
   （`gas_level` 0~1、`flame_a/b` 0/1、`sct_current` A、`weight_g` g）。
 - **判据类内容**（阈值、时长、联动）落库在 `env_thresholds` 表，由规则引擎消费。

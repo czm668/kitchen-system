@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
-[![tests](https://img.shields.io/badge/tests-1740-brightgreen)](tests)
+[![tests](https://img.shields.io/badge/tests-1771-brightgreen)](tests)
 [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
 
 > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
@@ -70,7 +70,7 @@ flowchart TB
 | 领域代码 | 103 个模块 / 31,683 行 Python（运行时零第三方依赖） |
 | 数据 | 51 张表 · 19 个版本化迁移 · 4 张核心状态机 |
 | 接口 | 102 个 HTTP 接口（主路由 65 + 扩展 37） |
-| 测试 | 1740 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+| 测试 | 1771 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
 | 前端 | Vue 3 管理端 12 视图；小程序 9 页 |
 | 部署 | Docker Compose 三容器，阿里云 1 GiB 实测共占 206 MB |
 
@@ -89,15 +89,19 @@ flowchart TB
 `tools/demos/` 下全是离线演示脚本，**不是服务入口**——别从那里挑一个跑就以为服务起来了。
 
 ```bash
-# 1) 单测（1740 项，纯标准库，不装任何依赖）
+# 1) 单测（1771 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
-# 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
+# 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
 #    （ruff 未安装时该关打印 SKIP，不伪造通过；pip install -e ".[dev]" 可装上）
 python tools/ci.py
 
 # 3) 起服务
 pip install -e . && kitchen                 # 或：python -m kitchen.api.server --static web/dist
+
+# 4) 使用者验收冒烟（服务起来后另开终端；42 项：认证/协议/顾客/管理端/并发/限流）
+#    BASE 换成实际地址；加 -v 看每条明细
+python tools/acceptance_smoke.py --base http://127.0.0.1:8848
 ```
 
 Windows 用户可用 `tools/kitchen.bat`：`serve` 起生产服务、`serve-miniapp` 起小程序临时服务器
@@ -238,7 +242,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── tft/                      后厨 TFT 终端（A8，模拟版与固件同构）
 │       │   │   ├── screens.py                 核心 4 屏帧模型（结构契约，LVGL/文本同源）
 │       │   │   ├── render.py                  帧 → 60x22 文本帧（离线红框/10 行截断）
-│       │   │   ├── audio.py                   DFPlayer 语音编号表（001~012）+ 播报模拟
+│       │   │   ├── audio.py                   语音编号表（001~012）+ 播报队列（电脑端播放）
 │       │   │   └── terminal.py                终端状态机（轮询/刷卡/工序/离线缓冲/恢复同步）
 │       │   ├── domain.py                 跨域基础件：CST 时区 / 日期解析 / 领域异常族
 │       │   ├── sqlseed.py                 种子 SQL 解析（阈值与人员同源，避免两份数据漂移）
@@ -252,7 +256,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   │   └── config_store.py             端侧配置缓存（档位表+阈值+动作语义，sha256，损坏降级）
 │       │   ├── runtime.py                 端侧运行时：装配顺序 + tick() 一处出结果（A2-03）
 │       │   └── hal/                       硬件抽象层（接真机时只换这一层）
-│       │       ├── pins.py                    GPIO 分配表 + 约束校验（ADC2/仅输入/flash/strapping）
+│       │       ├── pins.py                    GPIO 分配表 + 约束校验（ESP32-S3：ADC2/PSRAM/flash/strapping）
 │       │       ├── adc.py                     衰减档量程、两点校准、电阻分压与推荐
 │       │       └── frontend.py                MQ-2 / 火焰 / SCT-013 / HX711 → 契约量纲
 │       ├── scenarios/kitchen.json     场景契约（12 遥测 + 9 动作）
@@ -266,8 +270,8 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── kitchen_config_default.json 端侧内置默认配置（由种子 + 档位表派生，勿手改）
 │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
 │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
-│       ├── firmware/esp32cam/         ESP32-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
-│       ├── tests/                     1740 条单测（含 MQTT 链路 6 条、调度器 9 条、prod 安全 4 条）
+│       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
+│       ├── tests/                     1771 条单测（含 MQTT 链路 6 条、调度器 9 条、prod 安全 4 条）
 │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
 │       ├── tools/
 │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
@@ -328,7 +332,7 @@ web/
 PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
 cd "02_项目代码/kitchen"
 
-# 跑全部单测（1740 条）
+# 跑全部单测（1771 条）
 # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
 "$PY" -m pytest -q
 
@@ -491,7 +495,7 @@ cd web && npm run build          # → web/dist（约 745KB / gzip 258KB）
 | #17 三端降级（A6-05） | ✅ 同一份事实三种排版，逐条点名不可用能力（`resilience/degrade.py`） |
 | #17 端到端装配（A6） | ✅ `tick()` 内无网络 IO，断网只影响上报（`resilience/offline.py`） |
 | 管理端壳与鉴权（A7-01） | ✅ 自研 hash 路由 + 四角色九权限 + 登录锁定（`web/` + `api/auth.py`） |
-| 后厨 TFT 终端（A8-02~06） | ✅ 模拟版全链路：4 屏帧模型 + 离线缓冲/恢复同步 + DFPlayer 编号表 + cooking 5 条 API（`tft/`，`tools/demos/tft_demo.py` 九段）；真机等板子（设计文档 08 §六） |
+| 后厨 TFT 终端（A8-02~06） | ✅ 模拟版全链路：4 屏帧模型 + 离线缓冲/恢复同步 + 语音编号表（电脑端播放）+ cooking 5 条 API（`tft/`，`tools/demos/tft_demo.py` 九段）；真机等板子（设计文档 08 §六） |
 | 顾客端小程序（A9-01~07） | ✅ 模拟版全链路：顾客通道 7 条 API + `miniapp/` 原生 3 页（`miniapp_check.py` **46 项**）；**11/13 测试用途 AppID 已填 + 手机真机预览链路打通**（设计文档 09 §7.1~7.2）；正式发布等 H4（§7.3） |
 | 联调/演示/验收（A10-01~07） | ✅ 软件侧收口：三端联调测试 5 条（抓 2 真 bug）+ `soak_test.py` 7 项（12000 帧内存收敛）+ 演示脚本/录屏分镜 + 对比实验三组（燃气/超温 0.0s、明火离人 12.0s、误报 0）+ 注入演示角标 + 答辩问答 13 问；录屏与真机长跑待人工/硬件 |
 | 订单与调度（A7-02） | ✅ 实时订单流 / 派单 / 催菜置顶 / 沽清（`views/OrdersView.vue`） |
