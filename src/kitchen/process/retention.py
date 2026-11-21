@@ -151,6 +151,9 @@ class DestroyTask:
     dish_name: str
     due_at: datetime
     state: str = "open"
+    #: 开单时刻（A23 收尾轮新增）：关单落库时要按原始开单时间写 created_at，
+    #: 不能拿 due_at 顶替——否则「销毁任务开了多久」这个台账字段就失真了。
+    opened_at: datetime | None = None
     notices: list[dict[str, object]] = field(default_factory=list)
 
     def describe(self) -> str:
@@ -406,6 +409,7 @@ class RetentionService:
             batch_no=str(batch.get("batch_no") or f"B{sample.dish_batch_id}"),
             dish_name=dish_name,
             due_at=sample.destroy_due_at,
+            opened_at=moment,
         )
         self._next_task += 1
         task.notices.append({
@@ -417,6 +421,13 @@ class RetentionService:
             "order_no": task.order_no,
         })
         self._tasks[task.id] = task
+        if self.recorder is not None:
+            self.recorder.upsert_work_order(
+                order_no=task.order_no, type=DESTROY_TYPE, state="open",
+                ref_type="retention_sample", ref_id=sample.id,
+                due_at=task.due_at, created_at=moment,
+                rectification={"batch_no": task.batch_no,
+                               "dish_name": task.dish_name})
         self._emit("destroy_due", {
             "sample_id": sample.id,
             "order_no": task.order_no,
@@ -450,6 +461,15 @@ class RetentionService:
         sample.destroyed_at = moment
         task.state = "closed"
         self._persist_sample(sample)
+        if self.recorder is not None:
+            self.recorder.upsert_work_order(
+                order_no=task.order_no, type=DESTROY_TYPE, state="closed",
+                ref_type="retention_sample", ref_id=sample.id,
+                due_at=task.due_at,
+                created_at=(task.opened_at or task.due_at), closed_at=moment,
+                rectification={"batch_no": task.batch_no,
+                               "dish_name": task.dish_name,
+                               "weight_g": sample.weight_g})
         self._emit("destroyed", {
             "sample_id": sample.id,
             "order_no": task.order_no,

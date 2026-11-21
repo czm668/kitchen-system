@@ -510,6 +510,13 @@ class DisinfectionService:
         self._tickets[ticket.id] = ticket
         record.rework_order_id = ticket.id
         record.forbid_outbound = True
+        if self.recorder is not None:
+            self.recorder.upsert_work_order(
+                order_no=ticket.order_no, type=REWORK_TYPE, state="open",
+                ref_type="disinfection_record", ref_id=record.id,
+                created_at=moment,
+                rectification={"reason": reason, "batch_id": record.batch_id,
+                               "session_uid": record.session_uid})
         self._emit("rework_opened", {
             "order_no": ticket.order_no,
             "reason": reason,
@@ -527,6 +534,13 @@ class DisinfectionService:
         if ticket is not None and ticket.state == "open":
             ticket.state = "closed"
             ticket.closed_at = self.now()
+            if self.recorder is not None:
+                self.recorder.upsert_work_order(
+                    order_no=ticket.order_no, type=REWORK_TYPE, state="closed",
+                    ref_type="disinfection_record", ref_id=record.id,
+                    created_at=ticket.opened_at, closed_at=ticket.closed_at,
+                    rectification={"cumulative_sec": record.cumulative_sec,
+                                   "batch_id": record.batch_id})
             # 解禁要落回**出问题的那条记录**上：禁出库状态记在原记录里，
             # 只解复消记录的禁，`forbid_outbound(batch)` 仍会读到原来的 True，
             # 现场就是「消合格了但还出不了库」。

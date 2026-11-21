@@ -19,6 +19,7 @@ A1 第一轮只落了追加型运行数据（`sensor_readings` / `alarm_events`�
 | 称重/SOP/留样/消毒过程事件 | `process_events` | 各服务 _emit() |
 | 留样达标/销毁 | `retention_samples` | 称重达标 / destroy |
 | 消毒会话 | `disinfection_records` | start + 各 _emit 时点快照 |
+| 工单（传感器故障/消毒复消/留样销毁） | `work_orders` | 开单/接单/升级/关单各时点 UPSERT |
 | 审计日志 | `audit_logs` | JSONL 之外并行双写 |
 
 ## 三条硬口径（与 A1 第一轮 / AuditLog 一致）
@@ -33,10 +34,12 @@ A1 第一轮只落了追加型运行数据（`sensor_readings` / `alarm_events`�
 
 ## 范围边界（诚实口径）
 
-`work_orders`（多来源创建：规则引擎/视觉处置/传感器故障/留样销毁）与
-`detector_events` 的复核状态仍走内存/既有通道，本轮不收——创建点分散在
-四个子系统，收口需要单独一轮。答辩口径：「订单链、人员准入、过程留痕、
-审计与遥测告警已落库；工单中心仍为进程内状态」。
+`work_orders` 已在本轮收口（传感器故障 / 消毒复消 / 留样销毁三个 API 运行态
+真实在跑的来源，经 `upsert_work_order` 落库；内存工单仍是事实源，库是写穿
+镜像）。`detector_events` 及其复核状态仍走内存/既有通道——视觉处置管线
+（`vision/disposal.py`）目前只在 demo 装配，API 运行态没有该事件流，等真机
+视觉接入时一并收口。答辩口径：「订单链、人员准入、过程留痕、工单、审计与
+遥测告警已落库；detector_events 等视觉事件待视觉管线接入运行态后落库」。
 """
 from __future__ import annotations
 
@@ -498,6 +501,35 @@ class BusinessRecorderMixin:
                  record.state, int(record.forbid_outbound), record.rework_order_id),
                 conflict=("session_uid",)),
             "disinfection_records")
+
+    # ------------------------------------------------------------ 工单（A23 收尾轮）
+    def upsert_work_order(self, *, order_no: str, type: str, state: str,
+                          ref_type: str | None = None,
+                          ref_id: int | None = None,
+                          due_at: Any = None,
+                          rectification: Any = None,
+                          created_at: Any = None,
+                          closed_at: Any = None) -> bool:
+        """工单快照落库（`work_orders`，唯一键 `order_no`）。
+
+        四个开单来源（传感器故障 / 消毒复消 / 留样销毁 / 视觉违规）+ 规则告警（P1-1）
+        共用这一个方法：内存工单仍是事实源，库是写穿镜像——与订单链同一口径。开单
+        INSERT、接单/升级/关单都是同一行 UPSERT 原地更新状态，不做 DELETE。
+
+        `type` 必须 ∈ {'sensor_fault','disinfection_rework','retention_destroy',
+        'vision_violation','rule_alarm'}（工单中心按此过滤）；`rectification` 打包消息/
+        等级/复核人等内存侧字段，DDL 没有对应列时不丢历史。
+        """
+        return self._biz(
+            lambda: self.conn.upsert(
+                "work_orders",
+                ["order_no", "type", "state", "ref_type", "ref_id", "due_at",
+                 "rectification", "created_at", "closed_at"],
+                (str(order_no), str(type), str(state), ref_type, ref_id,
+                 _fmt_ts(due_at), _json(rectification),
+                 _fmt_ts(created_at), _fmt_ts(closed_at)),
+                conflict=("order_no",)),
+            "work_orders")
 
     # ------------------------------------------------------------ 审计
     def append_audit(self, entry: "AuditEntry") -> bool:

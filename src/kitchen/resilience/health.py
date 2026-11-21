@@ -43,6 +43,7 @@ import logging
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
@@ -258,6 +259,7 @@ class SensorHealthMonitor:
         metrics: Iterable[str] | None = None,
         clock=None,
         wall_clock=None,
+        persist_wall=None,
     ) -> None:
         self.policy = policy or SensorPolicy()
         # 全模块只用**一个**时钟，而且默认是墙钟：工单有 `due_at`，
@@ -272,6 +274,14 @@ class SensorHealthMonitor:
         self._next_id = 1
         self._new: list[SensorFault] = []
         self._closed_faults: list[SensorFault] = []
+        #: 业务落库写器（A23 收尾轮）：工单开/接/升级/关各时点 UPSERT 进
+        #: `work_orders`。None = 纯内存（既有行为零变化）。
+        self.recorder: Any = None
+        #: 单调秒 → 墙钟秒 的换算器。判定窗口量的是真实采样节奏，工单时间戳
+        #: 存的是单调轴（不能被演示加速压缩）；落库要给人看，必须按开单当刻
+        #: 的 time_scale 逆变换（口径同 api/state.wall_from_monotonic，审查
+        #: P1-1）。未传时退化为 `self._clock` 本身（墙钟直跑的场景两者等价）。
+        self._persist_wall = persist_wall
 
     # ---------------------------------------------------------------- 观测
     def observe(
@@ -388,6 +398,7 @@ class SensorHealthMonitor:
         # **不自动关单**：故障消失不等于处理完成，得有人来说「我看过了」。
         # 设备自己把单关掉，现场就没有任何记录证明这次故障发生过。
         ticket.notes.append(f"{now:.0f}s 读数恢复：{reason}（待人工确认关闭）")
+        self._persist_ticket(ticket)
         log.info("传感器 %s 故障消失（%s），工单 #%d 等待人工关闭",
                  fault.metric, reason, ticket.id)
 
@@ -406,6 +417,7 @@ class SensorHealthMonitor:
         self._next_id += 1
         self._tickets[ticket.id] = ticket
         self._by_key[fault.key] = ticket.id
+        self._persist_ticket(ticket)
         log.warning("开故障工单 #%d：%s %s — %s",
                     ticket.id, fault.metric, fault.kind.label, fault.message)
         return ticket
@@ -416,6 +428,7 @@ class SensorHealthMonitor:
             raise ValueError(f"工单 #{ticket_id} 已关闭，不能再接单")
         ticket.state = "acknowledged"
         ticket.reviewer = str(reviewer or "")
+        self._persist_ticket(ticket)
         return ticket
 
     def close(
@@ -434,6 +447,7 @@ class SensorHealthMonitor:
             ticket.notes.append(str(note))
         # 关单后清掉 key 映射，允许下一次故障开新单
         self._by_key.pop((ticket.metric, ticket.kind.value), None)
+        self._persist_ticket(ticket)
         return ticket
 
     def due_escalations(self, *, now: float | None = None) -> tuple[FaultTicket, ...]:
@@ -454,8 +468,43 @@ class SensorHealthMonitor:
         ticket.notes.append(
             f"{moment:.0f}s 超时未处理（超期 {overdue / 60:.0f} 分钟），升级至 L{ticket.level}"
         )
+        self._persist_ticket(ticket)
         log.warning("故障工单 #%d 超时升级至 L%d（%s）", ticket.id, ticket.level, ticket.metric)
         return ticket
+
+    # ---------------------------------------------------------------- 落库
+    def _persist_ticket(self, ticket: FaultTicket) -> None:
+        """工单快照旁路落库（A23 收尾轮）。
+
+        内存工单仍是事实源，库是写穿镜像：开单 INSERT、后续每次状态变化
+        （读数恢复备注 / 接单 / 升级 / 关单）按唯一键 `order_no` UPSERT 原地
+        更新。时间戳走 `_persist_wall` 换算成墙钟再落库——单调秒直接
+        `fromtimestamp` 会落到 1970 年附近。落库失败只计数不抛（写器内部
+        `_biz` 语义），绝不拖死故障判定主路径。
+        """
+        if self.recorder is None:
+            return
+        wall = self._persist_wall or (lambda mono: mono)
+        rect = {
+            "metric": ticket.metric, "kind": ticket.kind.value,
+            "message": ticket.message, "level": ticket.level,
+            "reviewer": ticket.reviewer, "notes": list(ticket.notes),
+            "escalated": ticket.escalated_at is not None,
+        }
+        try:
+            self.recorder.upsert_work_order(
+                order_no=f"WO-SF-{ticket.id:04d}",
+                type=TICKET_TYPE,
+                state=ticket.state,
+                ref_type="sensor",
+                due_at=datetime.fromtimestamp(wall(ticket.due_at)),
+                rectification=rect,
+                created_at=datetime.fromtimestamp(wall(ticket.opened_at)),
+                closed_at=(None if ticket.closed_at is None
+                           else datetime.fromtimestamp(wall(ticket.closed_at))),
+            )
+        except Exception:  # noqa: BLE001 - 格式化/换算异常同属旁路，不能炸判定主路径
+            log.warning("故障工单落库换算失败（#%d）", ticket.id, exc_info=True)
 
     def tickets(self, *, open_only: bool = False) -> tuple[FaultTicket, ...]:
         return tuple(
