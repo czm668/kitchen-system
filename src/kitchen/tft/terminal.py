@@ -8,7 +8,7 @@
 | `DirectTransport`（进程内 router） | HTTP 客户端（WiFi + `esp_http_client`） |
 | `set_link(False)` | WiFi 断开事件 |
 | `LocalQueue`（jsonl 落盘） | NVS/Flash 环形缓冲 |
-| `DfPlayerSim` | DFPlayer Mini（UART 指令 0x01 播曲目 N） |
+| `DfPlayerSim` | 电脑端音频播放器（按编号取音频，单队列） |
 | 文本帧（render.py） | LVGL 页面（design 文档 08 的映射表） |
 
 ## 离线策略（A8-05 的论文口径）
