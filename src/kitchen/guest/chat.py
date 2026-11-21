@@ -223,13 +223,20 @@ class ChatService:
 
     # -- 菜单子答复的公共件 -------------------------------------------------
     def _dishes(self, *, include_sold_out: bool = False) -> list[dict[str, Any]]:
-        """读菜品表。`include_sold_out=True` 用于答「还有吗」这类沽清问题。"""
-        from ..api.views import dish_view
-        payload = dish_view(self.gs.state, {})
-        rows = payload.get("dishes") or []
+        """读菜品表。`include_sold_out=True` 用于答「还有吗」这类沽清问题。
+
+        直接读仓储、**不经过** `api.views.dish_view`：客服只要菜名/价格/上下架，
+        而 `dish_view` 还会逐菜查配方与预估工时（N+1），且 guest 域反向依赖
+        api 展示层——展示层字段一改，对客答复会静默跟着变（审查 P3-11）。
+        """
+        rows = [
+            {"code": dish.code, "name": dish.name, "price": dish.price,
+             "enabled": dish.enabled, "sold_out": dish.sold_out}
+            for dish in self.gs.state.repo.dishes()
+        ]
         if include_sold_out:
-            return [r for r in rows if r.get("enabled")]
-        return [r for r in rows if r.get("enabled") and not r.get("sold_out")]
+            return [r for r in rows if r["enabled"]]
+        return [r for r in rows if r["enabled"] and not r["sold_out"]]
 
     def _dish_names(self) -> tuple[str, ...]:
         """在售菜名，供意图层识别「顾客说的是一道菜」。

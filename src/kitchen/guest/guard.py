@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["BANNED", "scan", "scrub", "UNSAFE_PROMISE"]
+__all__ = ["BANNED", "scan", "scrub"]
 
 #: 越权承诺 → 有事实依据的替代说法。
 #: 顺序有意义：长词在前，避免「已退款」被「退款」先切一半。
@@ -70,9 +70,6 @@ BANNED: tuple[tuple[str, str], ...] = (
     ("我们员工不会这样", "我调当班的记录核实一下"),
     ("图片仅供参考", "实际分量我帮您跟厨房核对"),
 )
-
-#: 只出现在「越权承诺」语境的关键词，供质检归类（不参与替换）。
-UNSAFE_PROMISE = ("已退", "已赔", "保证", "绝对", "百分之百", "肯定能")
 
 
 def scan(text: Any) -> list[dict[str, str]]:

@@ -59,6 +59,7 @@ from ..process.retention import RetentionService
 from ..process.trace import TraceService
 from ..resilience.guards import ConservativeGuards, GuardPolicy
 from ..resilience.health import SensorHealthMonitor
+from ..resilience.rule_tickets import RuleTicketBoard
 from ..scheduler import JobSpec, TaskScheduler
 from ..resilience.offline import OfflineFirstRuntime, StepResult
 from ..resilience.queue import LocalQueue
@@ -361,7 +362,19 @@ class AppState:
         )
         self.supervisor = InterlockSupervisor()
         self.controller: InterlockController = self.supervisor.controller
-        self.health = SensorHealthMonitor(clock=self.monotonic)
+        self.health = SensorHealthMonitor(
+            clock=self.monotonic,
+            # 工单落库需要墙钟：时间戳存的是单调轴，写库前按开单当刻的
+            # time_scale 逆变换（口径同 wall_from_monotonic，审查 P1-1）。
+            persist_wall=self.wall_from_monotonic,
+        )
+        if self.recorder is not None:
+            self.health.recorder = self.recorder
+        # 规则告警工单（P1-1 收口）：`verdict.ticket`（cleanup / gas 处置等）在
+        # `_collect` 里开单。时钟用墙钟——与传感器工单的单调轴分开，见模块说明。
+        self.rule_tickets = RuleTicketBoard(clock=self.wall_epoch)
+        if self.recorder is not None:
+            self.rule_tickets.recorder = self.recorder
 
         # 队列与补传：var_dir 没给就落系统临时目录下的固定子目录，
         # **不用 tempfile.mkdtemp()**（本机 TEMP 是 8.3 短名，不可写）
@@ -592,6 +605,18 @@ class AppState:
                 "rule_id": verdict.rule_id, "event": verdict.event,
                 "message": verdict.message, "actions": list(verdict.actions),
             })
+        # 规则告警工单（P1-1）：`ticket` 只在 fired/latched 时非空；released
+        # 只代表回到正常，**不自动关单**——整改是否完成要人来复核，见
+        # `resilience/rule_tickets.py` 的两条红线。
+        for verdict in (*step.verdicts, *step.guard_verdicts):
+            if verdict.ticket:
+                self.rule_tickets.open(
+                    rule_id=verdict.rule_id, metric=verdict.metric,
+                    ticket_type=verdict.ticket, level=verdict.level,
+                    message=verdict.message,
+                )
+            elif verdict.event == "released":
+                self.rule_tickets.recover(verdict.rule_id, verdict.metric)
         # 工单时间戳是 `self.monotonic()`（单调秒，见 offline.tick → health.observe），
         # 升级判定必须用同一个时钟域。这条链上踩过三个坑：
         # 1. 判定用 epoch、开单用单调秒（或反过来）→ `now >= due_at + grace`
@@ -704,7 +729,8 @@ class AppState:
                 "queue": len(self.queue),
                 "stations": len(self.repo.stations()),
                 "busy_stations": len(self.board.occupancies()),
-                "tickets_open": len([t for t in self.health.tickets(open_only=True)]),
+                "tickets_open": len([t for t in self.health.tickets(open_only=True)])
+                + self.rule_tickets.open_count(),
                 "guards": len(self.offline.guards.tripped()),
             },
             "guards": {

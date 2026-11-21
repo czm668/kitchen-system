@@ -625,8 +625,15 @@ def cooking_reset(state, session: Session, params, body) -> dict[str, Any]:
 # --------------------------------------------------------------------- 工单
 def ack_ticket(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "ticket.write")
-    ticket_id = params["ticket_id"]
-    if isinstance(ticket_id, str) and ticket_id.startswith(("dis-", "rw-")):
+    ticket_id = str(params["ticket_id"])
+    if ticket_id.startswith("rule-"):
+        ticket = state.rule_tickets.ack(
+            int(ticket_id[5:]), session.subject, wall_epoch=state.wall_epoch())
+        _audit(state, session, "ticket.ack", target=f"#{ticket_id}",
+               after={"state": ticket.state})
+        state.emit("ticket", {"id": ticket_id, "state": ticket.state})
+        return {"ticket": ticket.to_payload()}
+    if ticket_id.startswith(("dis-", "rw-")):
         raise ValueError("消毒类工单由消毒域闭环，不能在这里接单")
     ticket = state.health.ack(int(ticket_id), session.subject)
     _audit(state, session, "ticket.ack", target=f"#{ticket_id}",
@@ -637,10 +644,20 @@ def ack_ticket(state, session: Session, params, body) -> dict[str, Any]:
 
 def close_ticket(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "ticket.write")
-    ticket_id = int(params["ticket_id"])
-    before = state.health.ticket(ticket_id)
+    ticket_id = str(params["ticket_id"])
+    if ticket_id.startswith("rule-"):
+        before = state.rule_tickets.ticket(int(ticket_id[5:]))
+        ticket = state.rule_tickets.close(
+            int(ticket_id[5:]), reviewer=session.subject,
+            note=str(body.get("note") or ""), wall_epoch=state.wall_epoch())
+        _audit(state, session, "ticket.close", target=f"#{ticket_id}",
+               before={"state": None if before is None else before.state},
+               after={"state": ticket.state}, detail=str(body.get("note") or ""))
+        state.emit("ticket", {"id": ticket_id, "state": ticket.state})
+        return {"ticket": ticket.to_payload()}
+    before = state.health.ticket(int(ticket_id))
     ticket = state.health.close(
-        ticket_id, reviewer=session.subject,
+        int(ticket_id), reviewer=session.subject,
         note=str(body.get("note") or ""), wall_epoch=state.wall_epoch(),
     )
     _audit(state, session, "ticket.close", target=f"#{ticket_id}",
@@ -791,6 +808,25 @@ def inject_signal(state, session: Session, params, body) -> dict[str, Any]:
     _audit(state, session, "demo.inject", target="telemetry",
            before={}, after=dict(frame), detail="演示信号注入")
     state.emit("inject", {"metrics": dict(frame), "by": session.subject})
+    engine = state.runtime.engine
+    in_grace = engine.in_grace()
+    snapshot = engine.snapshot()
+    rules = snapshot.get("rules") or {}
+    latched = snapshot.get("latched") or []
+    latched_ids = list(latched) if isinstance(latched, (list, tuple, set)) else list(latched)
+    cooling = [
+        rule_id for rule_id in latched_ids
+        if (rules.get(str(rule_id)) or {}).get("metric") in frame
+    ]
+    note = ""
+    if not step.verdicts and not step.guard_verdicts:
+        if in_grace:
+            note = "开机宽限期内只建基线、不判定；等基线就绪后再演示注入"
+        elif cooling:
+            note = (f"规则 {', '.join(map(str, cooling))} 处于闩锁冷却，"
+                    "本次注入未重复上报；等冷却结束或先人工确认复位")
+        else:
+            note = "本次注入未触发判定：确认注入值越界且持续时间足够"
     return {
         "injected": dict(frame),
         "verdicts": [{"rule_id": v.rule_id, "event": v.event,
@@ -798,6 +834,13 @@ def inject_signal(state, session: Session, params, body) -> dict[str, Any]:
         "guards": [{"rule_id": v.rule_id, "event": v.event}
                    for v in step.guard_verdicts],
         "actions": list(step.actions),
+        "baseline": {
+            "ready": not in_grace,
+            "grace_remaining_sec": round(engine.grace_remaining(), 1),
+        },
+        # 注入返回空 verdict 时，把「为什么空」说清楚：宽限、闩锁冷却、还是没越界。
+        # 不解释的话，现场演示会以为接口坏了。
+        "diagnosis": {"cooling_rules": cooling, "note": note},
     }
 
 

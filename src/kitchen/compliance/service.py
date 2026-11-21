@@ -43,6 +43,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..cache import cached_comment, failure_reason, note_failure
 from ..domain import CST, NotFoundError
 from ..process.journal import append_journal
 
@@ -418,22 +419,34 @@ class ComplianceService:
         started = time.monotonic()
         mode, model, degraded, comment = "rule", _RULE_MODEL, "", ""
         if self.provider is not None and getattr(self.provider, "mode", "") == "live":
-            try:
-                raw = self.provider.complete(_SCENARIO, {
-                    "date": target, "overall": check["overall"],
-                    "summary": check["summary"],
-                    "items": [{"label": row["label"], "state": row["state"],
-                               "checked": row["checked"], "passed": row["passed"]}
-                              for row in check["items"]],
-                })
+            facts = {
+                "date": target, "overall": check["overall"],
+                "summary": check["summary"],
+                "items": [{"label": row["label"], "state": row["state"],
+                           "checked": row["checked"], "passed": row["passed"]}
+                          for row in check["items"]],
+            }
+
+            def _live_comment() -> str:
+                raw = self.provider.complete(_SCENARIO, facts)
                 text = str((raw or {}).get("summary") or "").strip()
                 banned = ("批准", "退款", "已退", "修改结论", "判定合格", "代替检验")
                 if len(text) < 8 or any(word in text for word in banned):
                     raise ValueError("模型输出不符合合规点评约束")
-                comment, mode, model = text[:400], "live", self.provider.model
-            except Exception as exc:  # 在线失败一律降级，不拖垮交付
-                degraded = f"{type(exc).__name__}: {str(exc)[:60]}"
+                return text[:400]
+
+            tag = f"{_SCENARIO}:{type(self.provider).__name__}:{getattr(self.provider, 'model', '')}"
+            reason = failure_reason(tag, facts)
+            if reason is not None:
+                degraded = reason
                 comment = self._rule_comment(check)
+            else:
+                try:
+                    comment = cached_comment(tag, facts, _live_comment)
+                    mode, model = "live", self.provider.model
+                except Exception as exc:  # 在线失败一律降级，不拖垮交付
+                    degraded = note_failure(tag, facts, exc)
+                    comment = self._rule_comment(check)
         else:
             comment = self._rule_comment(check)
         latency_ms = int((time.monotonic() - started) * 1000)

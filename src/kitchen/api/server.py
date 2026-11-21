@@ -71,6 +71,7 @@ MAX_BODY_BYTES = 1 << 20          # 1MB
 MAX_SSE_CLIENTS = 8
 SSE_MAX_SEC = 300.0               # 单条 SSE 连接寿命上限
 SSE_POLL_SEC = 0.25               # 事件轮询间隔（0.25s 足够「实时」，CPU 几乎为零）
+SSE_PING_SEC = 15.0               # 心跳间隔：低于常见代理 60s 空闲超时
 
 # ---------------------------------------------------------------- 静态压缩
 # 小于这个阈值不压：gzip 头加字典本身就要 18 字节左右，几百字节的响应压缩后
@@ -114,7 +115,8 @@ def _accepts_gzip(header: str | None) -> bool:
                     return True
         return True
     return False
-SSE_PING_SEC = 15.0
+
+
 #: 令牌在 URL 里出现时不要进访问日志（日志会被截图进论文，泄漏令牌很蠢）
 _REDACT_KEYS = ("token", "password", "card_uid")
 
@@ -357,8 +359,19 @@ def _make_handler(server: ApiServer):
 
         def _send_json(self, status: int, payload: dict, *, cache: bool = False) -> None:
             body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+            encoding = None
+            # 大 JSON 也压：报表/看板单响应常见 10–50KB，1 GiB 机器上省的是
+            # 带宽和首屏时间。小响应不压（gzip 头 + 字典本身就要 18 字节）。
+            if len(body) >= GZIP_MIN_BYTES and _accepts_gzip(
+                    self.headers.get("Accept-Encoding")):
+                body = gzip.compress(body, GZIP_LEVEL)
+                encoding = "gzip"
             self.send_response(int(status))
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+            # 响应随 Accept-Encoding 变化，缓存层不能把「压过的」发给没声明的客户端。
+            self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control",
                              "public, max-age=60" if cache else "no-store")
@@ -525,22 +538,30 @@ def _make_handler(server: ApiServer):
             token = self.headers.get("X-Customer-Token", "") or token
             guest_key = self.headers.get("X-Guest-Key", "") or guest_key
             try:
-                server.state.customer.require_guest(token, guest_key)
                 length = int(self.headers.get("Content-Length") or 0)
                 # multipart 有 boundary/头部开销，放宽一点上限；真正落盘前
                 # ImageStore.save 仍按 2MB 校验图片本体
                 if length <= 0 or length > MAX_UPLOAD_BYTES + 64 * 1024:
                     raise UploadError("图片为空或超过 2MB 上限")
+                # **先读体、再鉴权**：错误令牌时若 body 还留在 socket 里，回完
+                # 400 再 close，Windows 会发 RST（客户端 WinError 10053），
+                # 实测每 10 次左右失败一次。上限 2MB，读掉可接受。
                 raw = self.rfile.read(length)
+                server.state.customer.require_guest(token, guest_key)
                 content_type = self.headers.get("Content-Type", "")
                 if content_type.lower().startswith("multipart/form-data"):
                     raw = extract_multipart_file(raw, content_type, field="image")
                 url = server.images.save(raw)
             except UploadError as exc:
+                # 令牌/大小校验可能发生在读 body 之前：socket 里还堆着未消费
+                # 的字节，keep-alive 复用会被当成下一个请求行解析，偶发 RST
+                # （Windows 表现为客户端 WinError 10053）。与 _mutate 同口径。
+                self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "BadRequest",
                                       "detail": str(exc)})
                 return
             except Exception as exc:  # noqa: BLE001 - 令牌无效等统一 400
+                self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "Unauthorized",
                                       "detail": str(exc)[:120]})
                 return

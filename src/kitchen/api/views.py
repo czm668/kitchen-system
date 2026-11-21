@@ -553,6 +553,21 @@ def ticket_view(state, query: dict[str, Any]) -> dict[str, Any]:
             "opened_at_text": _iso(getattr(rework, "created_at", None)),
             "age_sec": 0.0,
         })
+    # 规则告警工单（P1-1）：时间轴是墙钟，直接用 `wall_epoch` 算 age/overdue。
+    # id 加 `rule-` 前缀，与传感器工单的整数 id 区分（ack/close 靠前缀分派）。
+    wall_now = state.wall_epoch()
+    for rule_ticket in state.rule_tickets.tickets():
+        payload = rule_ticket.to_payload()
+        payload.update({
+            "id": f"rule-{rule_ticket.id}",
+            "source": "rule",
+            "opened_at_text": _ts_text(rule_ticket.opened_at),
+            "age_sec": round(max(0.0, wall_now - rule_ticket.opened_at), 1),
+            "overdue": rule_ticket.is_overdue(wall_now),
+            "recovered_text": ("" if rule_ticket.recovered_at is None
+                               else _ts_text(rule_ticket.recovered_at)),
+        })
+        rows.append(payload)
     states = _split(query.get("state"))
     if states:
         rows = [row for row in rows if row.get("state") in states]

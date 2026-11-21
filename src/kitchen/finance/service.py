@@ -44,6 +44,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from kitchen.cache import cached_comment, failure_reason, note_failure
 from kitchen.domain import CST, DomainError, NotFoundError
 from kitchen.process.journal import append_journal
 from kitchen.process.models import ItemState
@@ -612,25 +613,39 @@ class FinanceService:
         degraded = ""
         comment = ""
         if self.provider is not None and self.provider.mode == "live":
-            try:
-                raw = self.provider.complete("finance_daily", {
-                    "date": target,
-                    "revenue": summary["revenue"], "food_cost": summary["food_cost"],
-                    "gross": summary["gross"], "net": summary["net"],
-                    "gross_margin": summary["gross_margin"],
-                    "order_count": summary["order_count"],
-                    "compensation": summary["compensation"],
-                    "overhead": summary["overhead"],
-                })
+            facts = {
+                "date": target,
+                "revenue": summary["revenue"], "food_cost": summary["food_cost"],
+                "gross": summary["gross"], "net": summary["net"],
+                "gross_margin": summary["gross_margin"],
+                "order_count": summary["order_count"],
+                "compensation": summary["compensation"],
+                "overhead": summary["overhead"],
+            }
+
+            def _live_comment() -> str:
+                raw = self.provider.complete("finance_daily", facts)
                 text = str((raw or {}).get("summary") or "").strip()
                 # 护栏：非空、限长、不许模型夹带「批准/退款/修改金额」这类动作词。
                 banned = ("批准", "退款", "已退", "修改金额", "调整账目", "执行关阀")
                 if len(text) < 8 or any(word in text for word in banned):
                     raise ValueError("模型输出不符合点评约束")
-                comment, mode, model = text[:400], "live", self.provider.model
-            except Exception as exc:               # 在线失败一律降级，不拖垮接口
-                degraded = f"{type(exc).__name__}: {str(exc)[:60]}"
+                return text[:400]
+
+            tag = (f"finance_daily:{type(self.provider).__name__}:"
+                   f"{getattr(self.provider, 'model', '')}")
+            reason = failure_reason(tag, facts)
+            if reason is not None:
+                # 30s 内不重复打网络：断网时单次超时 12s，连点两次就是 24s。
+                degraded = reason
                 comment = self._rule_comment(summary)
+            else:
+                try:
+                    comment = cached_comment(tag, facts, _live_comment)
+                    mode, model = "live", self.provider.model
+                except Exception as exc:           # 在线失败一律降级，不拖垮接口
+                    degraded = note_failure(tag, facts, exc)
+                    comment = self._rule_comment(summary)
         else:
             comment = self._rule_comment(summary)
         latency_ms = int((time.monotonic() - started) * 1000)
