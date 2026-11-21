@@ -1,0 +1,200 @@
+# -*- coding: utf-8 -*-
+"""用 Edge 无头 + CDP 给管理端截图（真实时间等待，可复用）。
+
+为什么不用 `--screenshot --virtual-time-budget`：主界面登录后会挂一条 SSE
+长连接，虚拟时钟等不到「网络空闲」，截图命令直接卡死；`--timeout` 又是
+load 事件一触发就拍，异步登录还没完成。CDP 可以「先登录、再跳路由、再
+按真实秒数等渲染」，结果才是主界面而不是启动屏。
+
+只依赖标准库（WebSocket 握手与帧自己写），不引 playwright/selenium。
+
+用法::
+
+    python tools/ui_shot.py --base http://127.0.0.1:18856 \
+        --routes overview,tickets,finance --out var/ui-shots
+
+服务需已启动；登录用演示账号 admin/kitchen2026。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+
+
+def _recv_exact(sock: socket.socket, count: int) -> bytes:
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise ConnectionError("CDP 连接被关闭")
+        data += chunk
+    return data
+
+
+class CDP:
+    """最小 CDP 客户端：文本帧 + 按 id 等响应。"""
+
+    def __init__(self, ws_url: str) -> None:
+        rest = ws_url.split("://", 1)[1]
+        hostport, self.path = rest.split("/", 1)
+        host, port = hostport.rsplit(":", 1)
+        self.sock = socket.create_connection((host, int(port)), timeout=15)
+        key = base64.b64encode(os.urandom(16)).decode()
+        request = (
+            f"GET /{self.path} HTTP/1.1\r\nHost: {hostport}\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(request.encode())
+        response = b""
+        while b"\r\n\r\n" not in response:
+            response += self.sock.recv(4096)
+        if b" 101 " not in response.split(b"\r\n", 1)[0]:
+            raise ConnectionError(response[:200].decode("latin-1", "replace"))
+        self._id = 0
+
+    def _send(self, text: str) -> None:
+        data = text.encode("utf-8")
+        mask = os.urandom(4)
+        n = len(data)
+        if n < 126:
+            header = bytes([0x81, 0x80 | n])
+        elif n < 65536:
+            header = bytes([0x81, 0x80 | 126]) + struct.pack(">H", n)
+        else:
+            header = bytes([0x81, 0x80 | 127]) + struct.pack(">Q", n)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        self.sock.sendall(header + mask + masked)
+
+    def _recv(self) -> str:
+        chunks: list[bytes] = []
+        while True:
+            head = _recv_exact(self.sock, 2)
+            fin = bool(head[0] & 0x80)
+            opcode = head[0] & 0x0F
+            masked = bool(head[1] & 0x80)
+            length = head[1] & 0x7F
+            if length == 126:
+                length = struct.unpack(">H", _recv_exact(self.sock, 2))[0]
+            elif length == 127:
+                length = struct.unpack(">Q", _recv_exact(self.sock, 8))[0]
+            mask = _recv_exact(self.sock, 4) if masked else b""
+            data = _recv_exact(self.sock, length) if length else b""
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if opcode == 0x9:  # ping → pong
+                continue
+            if opcode in (0x0, 0x1, 0x2):
+                chunks.append(data)
+                if fin:
+                    return b"".join(chunks).decode("utf-8", "replace")
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self._id += 1
+        current = self._id
+        self._send(json.dumps({"id": current, "method": method,
+                               "params": params or {}}))
+        while True:
+            message = json.loads(self._recv())
+            if message.get("id") == current:
+                if "error" in message:
+                    raise RuntimeError(f"{method}: {message['error']}")
+                return message.get("result", {})
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def _wait_cdp(port: int, timeout: float = 20.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/json/list", timeout=2) as resp:
+                for target in json.loads(resp.read()):
+                    if target.get("type") == "page" and target.get("webSocketDebuggerUrl"):
+                        return target["webSocketDebuggerUrl"]
+        except OSError:
+            time.sleep(0.4)
+    raise TimeoutError("Edge CDP 端口未就绪")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Edge 无头 CDP 截图")
+    parser.add_argument("--base", default="http://127.0.0.1:8848")
+    parser.add_argument("--routes", default="overview,tickets,finance")
+    parser.add_argument("--out", default="var/ui-shots")
+    parser.add_argument("--cdp-port", type=int, default=9333)
+    parser.add_argument("--width", type=int, default=1440)
+    parser.add_argument("--height", type=int, default=900)
+    parser.add_argument("--wait", type=float, default=3.0, help="每页渲染等待秒")
+    args = parser.parse_args(argv)
+    out = (ROOT / args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    profile = out / "edge-profile"
+    profile.mkdir(exist_ok=True)
+    proc = subprocess.Popen([
+        EDGE, "--headless", "--disable-gpu", "--no-first-run",
+        f"--remote-debugging-port={args.cdp_port}",
+        f"--user-data-dir={profile}",
+        f"--window-size={args.width},{args.height}", "about:blank",
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        cdp = CDP(_wait_cdp(args.cdp_port))
+        try:
+            cdp.call("Page.enable")
+            cdp.call("Emulation.setDeviceMetricsOverride", {
+                "width": args.width, "height": args.height,
+                "deviceScaleFactor": 1, "mobile": False})
+            # 登录：直接调后端拿 token 写 sessionStorage（与前端同一 key）。
+            # 不依赖 dist 里的 probe 页——`npm run build` 会清空 dist。
+            cdp.call("Page.navigate", {"url": args.base})
+            time.sleep(1.5)
+            login_js = (
+                "fetch('/api/auth/login',{method:'POST',"
+                "headers:{'Content-Type':'application/json'},"
+                "body:JSON.stringify({username:'admin',password:'kitchen2026'})})"
+                ".then(r=>r.json()).then(d=>{"
+                "sessionStorage.setItem('kitchen.token', d.data.token);"
+                "return d.data.token ? 'ok' : 'fail'})"
+            )
+            result = cdp.call("Runtime.evaluate", {
+                "expression": login_js, "awaitPromise": True, "returnByValue": True})
+            if (result.get("result") or {}).get("value") != "ok":
+                raise RuntimeError(f"登录失败：{result}")
+            for route in [x.strip() for x in args.routes.split(",") if x.strip()]:
+                # 整页导航 + `?autologin`（App.vue 原生支持）：比「登录后改 hash」
+                # 更稳——后者会被启动期的 bootstrap 覆盖回默认路由，三页截成一张。
+                cdp.call("Page.navigate", {
+                    "url": f"{args.base}/?autologin#/{route}"})
+                time.sleep(args.wait)
+                shot = cdp.call("Page.captureScreenshot", {"format": "png"})
+                target = out / f"{route}.png"
+                target.write_bytes(base64.b64decode(shot["data"]))
+                print(f"  {route} -> {target.name} ({target.stat().st_size} B)")
+        finally:
+            cdp.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

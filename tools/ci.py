@@ -17,11 +17,13 @@ Python 版本与依赖安装）。
    不算通过也不算失败；GitHub Actions 会 `pip install ruff` 让它真跑）
 2. `tools/rule_lint.py`（R5 时钟守卫：api/ 无 state.now/wall 旧名、epoch 不传 now= 参数）
 3. `tools/consistency_check.py`（README 规模数字守卫，慢关卡之前先跑）
-4. pytest 全量单测（约 3 分钟）
-5. `tools/migrate.py check`（51 表迁移校验，SQLite 真跑两遍）
-6. `tools/web_check.py`（管理端静态检查 + 构建 + HTTP 冒烟）
-7. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言）
-8. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
+4. `tools/delivery_audit.py`（交付安全：凭据是否被跟踪 / 交付物是否齐全 / 小程序是否还指
+   HTTP 裸 IP。阻断项只认「凭据入库」与「核心交付物缺失」）
+5. pytest 全量单测（约 8 分钟，本机实测 509s）
+6. `tools/migrate.py check`（51 表迁移校验，SQLite 真跑两遍）
+7. `tools/web_check.py`（管理端静态检查 + 构建 + HTTP 冒烟）
+8. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言）
+9. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
    默认含未提交工作区，只看已提交加 `--committed-only`）
 
 用法：
@@ -50,6 +52,7 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("ruff 语法守卫", [], True),
     ("R5 时钟守卫", [sys.executable, "tools/rule_lint.py"], False),
     ("文档数字守卫", [sys.executable, "tools/consistency_check.py"], False),
+    ("交付安全自检", [sys.executable, "tools/delivery_audit.py"], False),
     ("pytest 全量单测", [sys.executable, "-m", "pytest", "-o", "addopts=", "-q", "tests/"], False),
     ("迁移校验", [sys.executable, "tools/migrate.py", "check"], False),
     ("管理端 web_check", [sys.executable, "tools/web_check.py"], False),
@@ -71,17 +74,33 @@ def _ruff_argv() -> list[str] | None:
 
 
 def _run(name: str, argv: list[str]) -> tuple[bool, float, str]:
-    """跑一道关卡，返回 (是否通过, 耗时秒, 输出尾部)。"""
+    """跑一道关卡，返回 (是否通过, 耗时秒, 输出尾部)。
+
+    失败时把**完整输出**落到 `var/ci-logs/`，tail 里只给路径。原因：全量
+    pytest 偶发一次失败时，控制台只留 5 行，根因（端口/时序/资源）当场看不到，
+    下次复跑又不复现——没有完整日志等于没法修。
+    """
     started = time.perf_counter()
     proc = subprocess.run(
         argv, cwd=ROOT, capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )
     elapsed = time.perf_counter() - started
+    ok = proc.returncode == 0
     tail = "\n".join((proc.stdout or "").splitlines()[-5:])
     if proc.stderr:
         tail += "\n" + "\n".join(proc.stderr.splitlines()[-3:])
-    return proc.returncode == 0, elapsed, tail
+    if not ok:
+        log_dir = ROOT / "var" / "ci-logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+        path = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{safe}.log"
+        body = proc.stdout or ""
+        if proc.stderr:
+            body += "\n--- stderr ---\n" + proc.stderr
+        path.write_text(body, encoding="utf-8")
+        tail += f"\n  [完整输出] {path.relative_to(ROOT)}"
+    return ok, elapsed, tail
 
 
 def _pytest_argv(with_cov: bool) -> list[str]:

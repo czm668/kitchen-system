@@ -46,8 +46,10 @@ def _grep_count(pattern: str, *paths: str) -> int:
     """用 git grep 计数（与 CI 口径一致），失败回退到逐文件文本扫描。"""
     out = subprocess.run(
         ["git", "grep", "-c", pattern, "--", *paths],
-        cwd=ROOT, capture_output=True, text=True, check=False,
-    ).stdout.strip()
+        cwd=ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=False,
+    ).stdout or ""
+    out = out.strip()
     if out:
         return sum(int(line.rsplit(":", 1)[-1]) for line in out.splitlines()
                    if line.rsplit(":", 1)[-1].isdigit())
@@ -70,10 +72,16 @@ def _migration_max() -> int:
 
 def _pytest_count() -> int:
     try:
-        out = subprocess.run(
+        # 显式 UTF-8 + replace：Windows 中文环境的默认 GBK 解码会在读取线程里
+        # 抛 UnicodeDecodeError（pytest 输出含中文用例名），stdout 变成 None，
+        # 随后 re.search 直接 TypeError——数字守卫自己先崩，等于没有守卫。
+        proc = subprocess.run(
             ["python", "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", "tests/"],
-            cwd=ROOT, capture_output=True, text=True, check=False, timeout=120,
-        ).stdout
+            cwd=ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+            check=False, timeout=120,
+        )
+        out = proc.stdout or ""
         m = re.search(r"(\d+)\s+tests?\s+collected", out)
         return int(m.group(1)) if m else 0
     except (OSError, subprocess.TimeoutExpired):

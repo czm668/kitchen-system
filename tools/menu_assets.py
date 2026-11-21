@@ -705,9 +705,10 @@ def mock_page(dishes: list, featured: dict) -> Path:
             im = im.resize((int(im.width * scale) + 1, int(im.height * scale) + 1), Image.LANCZOS)
             left, top = (im.width - 200) // 2, (im.height - 150) // 2
             img.paste(im.crop((left, top, left + 200, top + 150)), (44, y + 20))
-        # 主推角标
+        # 主推角标：墨绿浅底 + 墨绿字（与 menu.wxss 的 .dish__flag 同源）。
+        # 重构前一版是橙底白字，一张卡里和赤陶价格、橙色卖点叠出三种强调色。
         if dish["code"] in featured:
-            rr(52, y + 28, 64, 30, 6, (178, 104, 10))
+            rr(52, y + 28, 64, 30, 6, (31, 77, 58))
             d.text((84, y + 44), "主推", font=_font(20, True), fill=(255, 255, 255), anchor="mm")
 
         tx = 264
@@ -715,15 +716,14 @@ def mock_page(dishes: list, featured: dict) -> Path:
         d.text((706, y + 58), "￥%.2f" % dish["price"], font=_font(32, True),
                fill=(180, 71, 31), anchor="rs")
         d.text((tx, y + 92), "%s · 参考 %d 分钟" % (dish["category"], dish["prep"]),
-               font=_font(22), fill=(152, 143, 127), anchor="ls")
+               font=_font(22), fill=(107, 99, 85), anchor="ls")
         note = featured.get(dish["code"])
         if note:
-            # 真机是 align-self:flex-start 自适应宽度；预览图必须按字宽实测，
-            # 否则长文案会拉一条到价格底下的长条，看起来像版式错了
-            w = d.textlength(note, font=_font(22)) + 26
-            rr(tx, y + 106, w, 36, 8, (250, 241, 226))
-            d.text((tx + 12, y + 125), note, font=_font(22), fill=(178, 104, 10), anchor="ls")
-        # 步进器
+            # 卖点降级为中性脚注 + 左侧细线（对应 .dish__selling），
+            # 不再画橙色 pill；只画一根竖线与一行字，颜色让给价格与主推。
+            d.line([(tx, y + 108), (tx, y + 138)], fill=(230, 223, 208), width=3)
+            d.text((tx + 12, y + 123), note, font=_font(22), fill=(107, 99, 85), anchor="ls")
+        # 步进器：位置与重版前一致，仍钉在卡片底行
         rr(646, y + 140, 56, 52, 26, (31, 77, 58))
         d.text((674, y + 167), "＋", font=_font(32, True), fill=(255, 255, 255), anchor="mm")
         y += 206

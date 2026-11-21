@@ -116,6 +116,16 @@ def check_dist(check: Checker) -> None:
     check.add("dist", "资源引用", bool(assets), f"{len(assets)} 个")
     missing = [path for path in assets if not (DIST / path.lstrip("/")).is_file()]
     check.add("dist", "资源文件齐全", not missing, str(missing) if missing else "")
+    # 源码改了没重建，产物仍「齐全」，旧检查会假绿。这里按 mtime 兜一层：
+    # dist 只是检查用产物（不入库），所以开发机/CI 都必须先 build。
+    src_dir = WEB / "src"
+    if src_dir.is_dir():
+        newest_src = max(
+            (p.stat().st_mtime for p in src_dir.rglob("*") if p.is_file()),
+            default=0.0)
+        fresh = index.stat().st_mtime >= newest_src
+        check.add("dist", "dist 不旧于 web/src", fresh,
+                  "" if fresh else "源码比产物新：先 `cd web && npm run build`")
     total = sum((DIST / path.lstrip("/")).stat().st_size
                 for path in assets if (DIST / path.lstrip("/")).is_file())
     print(f"       构建产物合计 {total / 1024:.0f} KB（未压缩）")

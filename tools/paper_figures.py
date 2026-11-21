@@ -412,7 +412,7 @@ def fig_cost(bom: dict[str, float], out: Path, dpi: int) -> str:
     ax.set_title(f"图 5-6 硬件成本构成（合计 {total:.2f} 元）", fontproperties=FP, fontsize=14)
     ax.text(0, -1.28, "数据源：05_系统记录/硬件采购BOM_立创导入版.xlsx（估算单价，非采购发票）\n"
             f"逐行求和 {total:.2f} 元；BOM 合计行写 257.70 元（差 2.00 元，待核对）\n"
-            "演示估值；燃气电磁阀改用 MG90S 舵机替代表，答辩口径见采购说明",
+            "演示估值；燃气阀为 5V 常闭电磁阀 + 继电器 CH1，答辩口径见设计文档 02",
             ha="center", fontproperties=FP, fontsize=8.5, color="#666")
     fig.subplots_adjust(right=0.72, bottom=0.16, top=0.9)
     name = "05_成本构成.png"

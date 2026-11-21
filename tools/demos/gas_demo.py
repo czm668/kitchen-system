@@ -301,7 +301,8 @@ def _value(cell: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="#1 燃气分级处置离线演示")
-    parser.add_argument("--seconds", type=float, default=1600.0, help="演示总时长（脚本秒）")
+    parser.add_argument("--seconds", type=float, default=1600.0,
+                        help="演示总时长（脚本秒）；前 300s 为开机基线期，只采样不报警")
     parser.add_argument("--step", type=float, default=5.0, help="采样步长（脚本秒）")
     parser.add_argument("--ack-at", type=float, default=1560.0, help="人工确认复位的时刻")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")

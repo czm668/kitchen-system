@@ -34,25 +34,45 @@ def _find_local_tmp() -> Path | None:
     return None
 
 
+#: `tempfile` 被下面改成 `_TMP_ROOT` 之前的系统默认临时目录。候选全落空时
+#: 用它兜底，不能再用 `tempfile.gettempdir()`（那时已经指向 `_TMP_ROOT` 了）。
+_SYSTEM_TMP = Path(tempfile.gettempdir())
+
+
+def _usable(path: Path) -> bool:
+    """目录存在且**真能写文件**才算可用。
+
+    只 `mkdir(exist_ok=True)` 不够：Windows 上目录存在、`os.access(W_OK)`
+    也返回 True，建子目录仍可能被拒（本机 `.local/tmp/kitchen-pytest` 就是
+    这种形态）。检测不到的结果是 `pytest_configure` 建 basetemp 失败，
+    **整个会话所有用例 ERROR**——看起来像随机全红，其实只是临时目录不可用。
+    """
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".probe-{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def _pick_tmp_root() -> Path:
     override = os.environ.get("KITCHEN_PYTEST_TMP", "").strip()
     local_tmp = _find_local_tmp()
     candidates = ([Path(override)] if override else []) + [
-        # 与旧工程同一约定：毕设目录下的 .local/tmp 一定可写
+        # 与旧工程同一约定：毕设目录下的 .local/tmp 一定可写（实际仍要探测）
         local_tmp,
-        Path(tempfile.gettempdir()) / "kitchen-system-pytest",
+        _SYSTEM_TMP / "kitchen-system-pytest",
         Path.home() / ".cache" / "kitchen-system-pytest",
     ]
-    candidates = [c for c in candidates if c is not None]
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            resolved = candidate.resolve()
-            if resolved != _ROOT and _ROOT not in resolved.parents:
-                return candidate
-        except OSError:
+    for candidate in (c for c in candidates if c is not None):
+        resolved = candidate.resolve()
+        if resolved == _ROOT or _ROOT in resolved.parents:
             continue
-    return Path(tempfile.gettempdir())
+        if _usable(candidate):
+            return candidate
+    return _SYSTEM_TMP
 
 
 _TMP_ROOT = _pick_tmp_root()
@@ -98,7 +118,13 @@ def pytest_configure(config) -> None:
     """
     if not config.option.basetemp:
         _prune_old_runs(_TMP_ROOT)
-        config.option.basetemp = str(_TMP_ROOT / f"pytest-run-{os.getpid()}")
+        base = _TMP_ROOT / f"pytest-run-{os.getpid()}"
+        # 第二层兜底：探测通过后权限仍可能变化（只读盘、杀软隔离），
+        # 建不出来就换系统临时目录，别让整场用例 ERROR。
+        if not _usable(base):
+            base = _SYSTEM_TMP / f"kitchen-pytest-{os.getpid()}"
+            _usable(base)
+        config.option.basetemp = str(base)
 
 
 # ---------------------------------------------------------------- 规则测试公共数据

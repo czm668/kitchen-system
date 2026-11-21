@@ -123,19 +123,26 @@ def cart_page(dishes: list) -> Image.Image:
         _rr(d, cx - 96, y + 74, 52, 52, 26, PANEL2)
         d.text((cx - 70, y + 100), "－", font=A._font(30, True), fill=ACCENT, anchor="mm")
 
-    # 用餐信息
+    # 用餐信息（重构版）：桌台 → 合计（放大成结论）→ 份数 → 参考时长
     y = top + row_h * len(rows) + 44
     d.text((24, y), "用餐信息", font=A._font(30, True), fill=TEXT, anchor="ls")
     y += 24
-    _rr(d, 24, y, 702, 226, 18, PANEL)
-    lines = [("桌台", "3 号桌"), ("合计", "￥%.2f" % sum(x["price"] for x in rows)),
-             ("参考时长", "%d 分钟" % max(x["prep"] for x in rows))]
-    for i, (k, v) in enumerate(lines):
-        ly = y + 34 + i * 62
-        d.text((48, ly), k, font=A._font(26), fill=TEXT2, anchor="ls")
-        d.text((702, ly), v, font=A._font(26, i == 1), fill=PRICE if i == 1 else TEXT, anchor="rs")
-        if i < 2:
-            d.line([(48, ly + 26), (702, ly + 26)], fill=LINE, width=1)
+    _rr(d, 24, y, 702, 244, 18, PANEL)
+    qty = len(rows)
+    money = sum(x["price"] for x in rows)
+    lines = [("桌台", "3 号桌", False),
+             ("合计", "￥%.2f" % money, True),
+             ("份数", "%d 份" % qty, False),
+             ("参考时长", "%d 分钟" % max(x["prep"] for x in rows), False)]
+    for i, (k, v, is_total) in enumerate(lines):
+        ly = y + 30 + i * 54
+        # 合计与上一行之间补一条分隔线，强调它是这一屏的结论
+        if is_total:
+            d.line([(48, ly - 14), (702, ly - 14)], fill=LINE, width=1)
+        d.text((48, ly), k, font=A._font(30 if is_total else 26, is_total),
+               fill=TEXT if is_total else TEXT2, anchor="ls")
+        d.text((702, ly), v, font=A._font(36 if is_total else 26, is_total),
+               fill=PRICE if is_total else TEXT, anchor="rs")
 
     # 底部提交栏
     d.rectangle([0, H - 132, W, H], fill=PANEL)
