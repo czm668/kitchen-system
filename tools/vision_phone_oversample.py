@@ -12,8 +12,8 @@ v2/v3 两次独立微调证明：phone 只有 60 个 train 框、摊在 21164 �
 
 ## 设计原则（对齐 vision_kitchen_merge.py 的门禁模式）
 
-1. **不碰原数据集**：`datasets/vision/` 只读。新数据集在
-   `datasets/vision_phone_os/`，用 NTFS 硬链接复用原图（不占空间、不改字节），
+1. **不碰原数据集**：   `datasets/vision/` 只读。新数据集在 `datasets/vpo/`（短名，规避 Windows
+   MAX_PATH），用 NTFS 硬链接复用原图（不占空间、不改字节），
    phone 副本是独立新文件。回滚只删新目录，原数据零风险。
 2. **val / test 冻结**：这三个 split 全部硬链接自原数据集，sha256 校验一致；
    test 永不参与过采样（保持 truly held-out）。
@@ -50,7 +50,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from kitchen.vision.models import CLASSES                            # noqa: E402
 
 SRC = ROOT / "datasets" / "vision"
-DST = ROOT / "datasets" / "vision_phone_os"
+#: 目标目录刻意用短名：源单文件名已达 177 字符（绝对路径 251），
+#: 目录名再长就会顶破 Windows MAX_PATH(260)。长路径前缀在 _lp() 统一处理。
+DST = ROOT / "datasets" / "vpo"
 STAGE = ROOT / "var" / "phone_oversample"
 HOLD = STAGE / "HOLD"
 AUDIT = STAGE / "audit.json"
@@ -113,7 +115,7 @@ def plan_oversample(phone_images: dict[str, int], times: int) -> list[tuple[str,
 
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
-    with path.open("rb") as fh:
+    with open(_lp(path), "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
@@ -127,14 +129,23 @@ def _find_image(stem: str, images_dir: Path) -> Path | None:
     return None
 
 
+def _lp(path: Path) -> str:
+    """Windows 长路径前缀：让 260 字符以上的文件名也能 link/copy。"""
+    s = str(path)
+    if os.name == "nt":
+        if not s.startswith("\\\\"):
+            s = "\\\\?\\" + s
+    return s
+
+
 def _link_or_copy(src: Path, dst: Path) -> str:
     """优先硬链接（不占空间），跨卷则降级为复制。返回 'link' / 'copy'。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.link(src, dst)
+        os.link(_lp(src), _lp(dst))
         return "link"
     except OSError:
-        shutil.copy2(src, dst)
+        shutil.copy2(_lp(src), _lp(dst))
         return "copy"
 
 
@@ -194,8 +205,8 @@ def build(*, times: int = 10, force: bool = False) -> dict:
         # 副本必须是独立文件，不能硬链接（否则改标注会影响原图）
         dst_img.parent.mkdir(parents=True, exist_ok=True)
         dst_lbl.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_img, dst_img)
-        shutil.copy2(src_lbl, dst_lbl)
+        shutil.copy2(_lp(src_img), _lp(dst_img))
+        shutil.copy2(_lp(src_lbl), _lp(dst_lbl))
         copies.append({
             "new_stem": new_stem, "source_stem": src_stem,
             "source_sha256": _sha256(src_img), "phone_boxes": boxes,
@@ -210,7 +221,7 @@ def build(*, times: int = 10, force: bool = False) -> dict:
     NEW_YAML.write_text(
         "# 由 tools/vision_phone_oversample.py 生成，勿手改。\n"
         "# phone 过采样数据集：train 含 phone 图放大 %d 倍，val/test 与原集逐文件一致。\n"
-        "path: datasets/vision_phone_os\n"
+        "path: datasets/vpo\n"
         "train: images/train\n"
         "val: images/val\n"
         "test: images/test\n\n"
