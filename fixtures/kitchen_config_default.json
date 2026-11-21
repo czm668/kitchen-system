@@ -201,7 +201,8 @@
       "window_sec": null,
       "aggregate": null,
       "level": 2,
-      "enabled": 1
+      "enabled": 1,
+      "ticket": "gas_disposal"
     },
     {
       "id": 2,
@@ -285,7 +286,8 @@
       "window_sec": null,
       "aggregate": null,
       "level": 2,
-      "enabled": 1
+      "enabled": 1,
+      "ticket": "cleanup"
     },
     {
       "id": 8,
@@ -299,7 +301,8 @@
       "window_sec": 600,
       "aggregate": "rise",
       "level": 2,
-      "enabled": 1
+      "enabled": 1,
+      "ticket": "cleanup"
     },
     {
       "id": 9,

@@ -40,7 +40,9 @@
       "conf": 0.25,
       "imgsz": 416,
       "iou": 0.7,
-      "note": "conf/imgsz 是 detector.YoloDetector 默认；iou 是训练侧 NMS 阈值（var/train.log，ultralytics 内部，代码层无 NMS）。"
+      "agnostic_nms": false,
+      "max_det": 100,
+      "note": "五项均为 detector.YoloDetector 默认并显式传入 predict；iou=0.7 与训练日志一致；agnostic_nms=false 保留跨类别重叠（人框与帽框必须共存）。"
     },
     "analysis": {
       "min_conf": 0.35,

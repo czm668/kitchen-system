@@ -38,7 +38,7 @@ def constants() -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         _fail(f"读不了 {DEFAULTS_PATH}: {exc}")
 
-    # ① 语音编号：001–012 连续、名字唯一（真机 SD 卡曲目编号，不能重号）
+    # ① 语音编号：001–012 连续、名字唯一（编号与音频文件绑定，不能重号）
     voice = data.get("voice_table")
     if not isinstance(voice, dict) or not voice:
         _fail("voice_table 为空")

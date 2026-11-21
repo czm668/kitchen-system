@@ -46,7 +46,9 @@ from kitchen.hal.pins import (
     FLASH_PINS,
     INPUT_ONLY_PINS,
     PIN_PLAN,
+    PSRAM_OCTAL_PINS,
     STRAPPING_PINS,
+    USB_PINS,
     Issue,
     PinUsage,
     extension_plan_summary,
@@ -58,7 +60,8 @@ from kitchen.hal.pins import (
 
 __all__ = [
     # pins
-    "ADC1_PINS", "ADC2_PINS", "INPUT_ONLY_PINS", "FLASH_PINS", "STRAPPING_PINS",
+    "ADC1_PINS", "ADC2_PINS", "INPUT_ONLY_PINS", "FLASH_PINS", "PSRAM_OCTAL_PINS",
+    "STRAPPING_PINS", "USB_PINS",
     "PIN_PLAN", "PinUsage", "Issue", "validate_plan", "validate_extension_plan",
     "i2c_pins_after_extension", "extension_plan_summary", "plan_table",
     # adc

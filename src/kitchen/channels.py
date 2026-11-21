@@ -15,7 +15,7 @@
 设计约束：
 - 纯标准库、纯函数为主，不连数据库、不发 MQTT、不读 .env，便于单测；
 - 不依赖旧工程 kernel/、不连数据库、不引用 mingchu 场景；
-- 声光 / DFPlayer 走独立 GPIO，不占 CH1–CH3（契约 §2.5）。
+- 声光走独立 GPIO，不占 CH1–CH3（契约 §2.5）；语音由电脑端播放，不占端侧 GPIO。
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class Channel(str, Enum):
     CH1 = "CH1"  # 燃气电磁阀（12V 常闭）
     CH2 = "CH2"  # 排风扇
     CH3 = "CH3"  # 工位插座电源（10A/250V 独立回路）
-    GPIO_SIGNAL = "GPIO_SIGNAL"  # 声光 + DFPlayer
+    GPIO_SIGNAL = "GPIO_SIGNAL"  # 声光（语音改为电脑端播放）
 
 
 RELAY_CHANNELS: tuple[Channel, ...] = (Channel.CH1, Channel.CH2, Channel.CH3)
