@@ -140,17 +140,30 @@ class YoloDetector:
 
     `conf` 传模型侧的**低**门槛（0.25 左右），让后处理按类别分档过滤——
     在模型侧就砍到 0.5，「大部分人戴帽子」这种统计特征会被削掉。
+
+    NMS 三项显式锁定，不靠 ultralytics 默认：
+
+    - `iou=0.7` 与训练日志一致，换库版本也不会悄悄改变重复框数量；
+    - `agnostic_nms=False` 必须保持：人框与帽框天然重叠，跨类别抑制会把
+      帽子当成人的重复框删掉，正好打掉判定层最需要的证据；
+    - `max_det=100`：640×480 单工位画面里人+附属框远不到这个数，300 的
+      默认值只会给误检留空间（现场值需实测确认）。
     """
 
     name = "yolov8"
 
     def __init__(self, weights: Path | str, *, conf: float = 0.25,
                  imgsz: int = 416, device: str = "cpu",
+                 iou: float = 0.7, agnostic_nms: bool = False,
+                 max_det: int = 100,
                  names: Sequence[str] = CLASSES) -> None:
         self.weights = str(weights)
         self.conf = float(conf)
         self.imgsz = int(imgsz)
         self.device = device
+        self.iou = float(iou)
+        self.agnostic_nms = bool(agnostic_nms)
+        self.max_det = int(max_det)
         self.names = tuple(names)
         self.version = "unknown"
         self._model: Any | None = None
@@ -177,6 +190,7 @@ class YoloDetector:
         model = self._load()
         results = model.predict(
             self._decode(frame_bytes), conf=self.conf, imgsz=self.imgsz,
+            iou=self.iou, agnostic_nms=self.agnostic_nms, max_det=self.max_det,
             device=self.device, verbose=False,
         )
         rows: list[Sequence[float]] = []

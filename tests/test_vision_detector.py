@@ -184,6 +184,10 @@ class TestYoloDetector:
         assert captured["path"] == str(weight)
         assert captured["kwargs"]["conf"] == 0.3
         assert captured["kwargs"]["imgsz"] == 320
+        # NMS 三项必须显式传入，不能靠 ultralytics 默认（换版本会漂移）
+        assert captured["kwargs"]["iou"] == 0.7
+        assert captured["kwargs"]["agnostic_nms"] is False
+        assert captured["kwargs"]["max_det"] == 100
         assert det.version == "kitchen"   # 权重文件名（去扩展名）
         assert len(got) == 1
         assert got[0].cls == "person"

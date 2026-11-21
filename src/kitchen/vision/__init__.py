@@ -104,6 +104,9 @@ from kitchen.vision.stream import (
     SyntheticFrameSource,
     build_replay,
     extract_jpegs,
+    jpeg_dimensions,
+    png_dimensions,
+    probe_image_size,
 )
 from kitchen.vision.violations import (
     DEFAULT_POLICY,
@@ -117,6 +120,7 @@ __all__ = [
     "FrameSource", "MemoryFrameSource", "DirectoryFrameSource",
     "SyntheticFrameSource", "MjpegFrameSource", "FrameReader", "StreamHealth",
     "build_replay", "extract_jpegs", "MIN_FRAME_INTERVAL_SEC",
+    "jpeg_dimensions", "png_dimensions", "probe_image_size",
     # 检测（A5-02）
     "Detector", "ScriptedDetector", "YoloDetector", "from_yolo_rows",
     "CLASSES", "PERSON", "HAT", "MASK", "UNIFORM", "CIGARETTE", "PHONE",

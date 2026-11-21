@@ -1,5 +1,5 @@
 /*
- * ESP32-CAM MJPEG 推流（A5-01）
+ * ESP32-S3-CAM MJPEG 推流（A5-01）
  *
  * ============================================================
  *  ⚠ 这份草图**没有在硬件上编译与烧录验证过**
@@ -45,8 +45,10 @@
 #include <esp_task_wdt.h>
 
 // ---------------------------------------------------------------- 板型
-// 按实际板子改这块。AI-Thinker 是最常见的便宜板（约 20 元）
-#define CAMERA_MODEL_AI_THINKER
+// 节点 A 用 ESP32-S3-CAM（N16R8 + OV3660）。同型号已有 50 元渠道，保留该方案。
+// 只做 MJPEG 推流，推理在服务端，PSRAM 用不满但不影响使用。
+// 老 ESP32-CAM 可作备选：把下面一行改成 CAMERA_MODEL_AI_THINKER（引脚表见 board_config.h）。
+#define CAMERA_MODEL_ESP32S3_CAM
 #include "board_config.h"
 
 // ---------------------------------------------------------------- 网络
@@ -57,7 +59,7 @@
 #define FRAME_INTERVAL_MS 200     // 5 fps，与判定层策略对齐
 #define JPEG_QUALITY 12
 #define WDT_TIMEOUT_SEC 20        // 任务看门狗：卡死 20 秒自动重启
-#define STATUS_LED 33             // 有些板子没有，注释掉即可
+#define STATUS_LED -1             // GPIO33 撞八线 PSRAM，不用板载灯
 
 WiFiServer server(80);
 unsigned long lastFrameAt = 0;
@@ -138,7 +140,9 @@ void connectWiFi() {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(false);
+  #if STATUS_LED >= 0
   pinMode(STATUS_LED, OUTPUT);
+#endif
 
   // 任务看门狗：摄像头驱动偶发卡死（DMA 挂了），没有看门狗就整机僵住，
   // 上层只能看到「视觉离线」，而这个离线是永久性的

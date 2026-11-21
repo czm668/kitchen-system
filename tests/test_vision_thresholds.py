@@ -59,5 +59,6 @@ def test_台账与模型推理默认一致():
     det = YoloDetector("weights/kitchen.pt")
     assert t["conf"] == det.conf
     assert t["imgsz"] == det.imgsz
-    # iou 只存在于训练日志（ultralytics 内部 NMS），台账必须记录该来源
-    assert t["iou"] == 0.7
+    assert t["iou"] == det.iou == 0.7
+    assert t["agnostic_nms"] is det.agnostic_nms is False
+    assert t["max_det"] == det.max_det == 100

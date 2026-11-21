@@ -3,7 +3,7 @@
 
 ## 只定义「怎么拿到帧」，不定义「怎么解码」
 
-ESP32-CAM 用 MJPEG over HTTP 推流（`multipart/x-mixed-replace`），开发机用
+ESP32-S3-CAM 用 MJPEG over HTTP 推流（`multipart/x-mixed-replace`），开发机用
 图片目录回放，单测用内存帧。三者行为一样：**给一个帧的元数据 + 能按需取到
 像素**。判定层只吃元数据，于是三层可以分开测。
 
@@ -31,6 +31,17 @@ ESP32-CAM 用 MJPEG over HTTP 推流（`multipart/x-mixed-replace`），开发�
 连续读不到帧时唯一正确的结论是「这条防线瞎了」，不是「工位没人」。
 把超时帧喂成 headcount=0 会让 #3 关掉全店燃气阀。所以 `read()` 返回 `None`，
 由 `StreamHealth` 单独产离线告警。
+
+## 硬口径 4：帧宽高必须从像素探测，不能信配置默认值
+
+`Frame.width/height` 是 `from_yolo_rows()` 把 YOLO 像素框归一化到 0~1 的**唯一
+分母**。帧源里写死的 640×480 只是「还没看到像素时的猜测」：换摄像头后实际
+输出 1280×720 却仍报 640×480，所有人框/帽框会静默缩小到 1/2，工位归属、
+帽子匹配、遮挡判定同时失效——不抛异常，日志一切正常。
+
+`MjpegFrameSource` / `DirectoryFrameSource` 在拿到第一帧时从 JPEG SOF 或 PNG
+IHDR 读真实尺寸并覆盖猜测值；`strict_size=True` 时尺寸不符直接失败，用于
+「配置必须与实际一致」的验收场景。
 """
 from __future__ import annotations
 
@@ -57,12 +68,15 @@ __all__ = [
     "StreamHealth",
     "MIN_FRAME_INTERVAL_SEC",
     "extract_jpegs",
+    "jpeg_dimensions",
+    "png_dimensions",
+    "probe_image_size",
 ]
 
 #: 两帧之间允许的最小间隔。时间戳倒退时按这个值往前推，保证严格单调
 MIN_FRAME_INTERVAL_SEC = 1e-3
 
-#: 单个帧文件的大小上限。ESP32-CAM 的 JPEG 一般 20~60KB；超过 2MB 说明
+#: 单个帧文件的大小上限。ESP32-S3-CAM 的 JPEG 一般 20~60KB；超过 2MB 说明
 #: 有人在目录里丢了别的东西（或帧源写坏了），读进来只会把内存吃光
 MAX_FRAME_BYTES = 2 * 1024 * 1024
 
@@ -124,6 +138,9 @@ class DirectoryFrameSource:
     `loop=True` 时循环播放：答辩现场没有硬件，靠一段录好的视频逐帧回放
     比「黑屏 + 一句网络不好」强得多。回放与真机走的是同一条判定链路，
     所以演示出来的结论对真机同样成立。
+
+    `open()` 时从首图探测真实尺寸（JPEG SOF / PNG IHDR）。换摄像头后拿新
+    录像回放做 A/B 对照时，这一条保证回放与真机用同一个归一化分母。
     """
 
     directory: Path | str
@@ -133,6 +150,9 @@ class DirectoryFrameSource:
     frame_interval_sec: float = 0.2
     width: int = 640
     height: int = 480
+    auto_size: bool = True
+    strict_size: bool = False
+    detected_size: tuple[int, int] | None = field(default=None, init=False)
     _files: list[Path] = field(default_factory=list, init=False, repr=False)
     _cursor: int = 0
     _seq: int = 0
@@ -153,10 +173,21 @@ class DirectoryFrameSource:
         )
         if not self._files:
             raise VisionError(f"帧目录里没有图片（支持 {self.SUFFIXES}）：{root}")
+        configured = (self.width, self.height)
+        if self.auto_size:
+            with self._files[0].open("rb") as handle:
+                actual = probe_image_size(handle.read(64 * 1024))
+            if actual:
+                self.detected_size = actual
+                if actual != configured:
+                    self.width, self.height = _resolved_size(
+                        actual, configured,
+                        strict=self.strict_size, source=str(self._files[0]))
         self._cursor = 0
         self._seq = 0
         self._last_ts = None
-        log.info("目录帧源就绪：%d 帧 ← %s", len(self._files), root)
+        log.info("目录帧源就绪：%d 帧（%d×%d）← %s",
+                 len(self._files), self.width, self.height, root)
 
     def read(self) -> Frame | None:
         if not self._files:
@@ -243,7 +274,7 @@ class SyntheticFrameSource:
 
 # ------------------------------------------------------------------ MJPEG 帧源
 #: JPEG 的起始/结束标记。**按标记切帧，不按 multipart boundary 切**：
-#: ESP32-CAM 的 boundary 是随机串，各家固件写法不一样；而 FFD8/FFD9 是
+#: ESP32-S3-CAM 的 boundary 是随机串，各家固件写法不一样；而 FFD8/FFD9 是
 #: JPEG 规范强制的，只要有 JPEG 就能切。按 boundary 解析的版本在换一块
 #: CAM 板子之后就会静默失效（切出来的「帧」解码失败，日志里全是 None）。
 _SOI = b"\xff\xd8"
@@ -269,9 +300,83 @@ def extract_jpegs(buffer: bytes) -> tuple[list[bytes], bytes]:
         data = data[end + 2:]
 
 
+# ------------------------------------------------------------------ 尺寸探测
+#: JPEG 的 SOF 标记（除 DHT/DAC 等少数例外，都带高宽字段）
+_SOF_MARKERS = frozenset({
+    0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+})
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """从 JPEG 的 SOF 段读 `(宽, 高)`，不依赖 PIL/cv2。
+
+    只扫到 SOF 就返回，不解码整张图——MJPEG 每帧都要调用，必须是 O(段头)。
+    数据不完整或不是 JPEG 时返回 `None`，由调用方决定是否报错。
+    """
+    if not data.startswith(_SOI):
+        return None
+    i, size = 2, len(data)
+    while i + 3 < size:
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        while i < size and data[i] == 0xFF:        # 跳过填充字节
+            i += 1
+        if i >= size:
+            return None
+        marker = data[i]
+        i += 1
+        if marker == 0xD9:                          # EOI：扫完没有 SOF
+            return None
+        if marker in (0x01,) or 0xD0 <= marker <= 0xD7:
+            continue
+        if i + 2 > size:
+            return None
+        length = int.from_bytes(data[i:i + 2], "big")
+        if length < 2 or i + length > size:
+            return None
+        if marker in _SOF_MARKERS:
+            if i + 7 > size:
+                return None
+            height = int.from_bytes(data[i + 3:i + 5], "big")
+            width = int.from_bytes(data[i + 5:i + 7], "big")
+            return (width, height) if width > 0 and height > 0 else None
+        i += length
+    return None
+
+
+def png_dimensions(data: bytes) -> tuple[int, int] | None:
+    """从 PNG 的 IHDR 读 `(宽, 高)`。16~24 字节是固定的。"""
+    if len(data) < 24 or not data.startswith(_PNG_SIG) or data[12:16] != b"IHDR":
+        return None
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def probe_image_size(data: bytes) -> tuple[int, int] | None:
+    """JPEG / PNG 通用尺寸探测。识别不了返回 `None`，不抛异常。"""
+    return jpeg_dimensions(data) or png_dimensions(data)
+
+
+def _resolved_size(actual: tuple[int, int], expected: tuple[int, int], *,
+                   strict: bool, source: str) -> tuple[int, int]:
+    """实际尺寸与配置不符时的统一处理：严格模式报错，否则以像素为准。"""
+    if actual == expected:
+        return actual
+    detail = (f"帧尺寸与配置不符（{source} 实测 {actual[0]}×{actual[1]}，"
+              f"配置 {expected[0]}×{expected[1]}）")
+    if strict:
+        raise VisionError(detail + "；strict_size=True 拒绝静默继续")
+    log.warning("%s；以像素实测尺寸为准（归一化分母必须正确）", detail)
+    return actual
+
+
 @dataclass
 class MjpegFrameSource:
-    """ESP32-CAM 的 MJPEG over HTTP 帧源（真机路径）。
+    """ESP32-S3-CAM 的 MJPEG over HTTP 帧源（真机路径）。
 
     固件端点：`http://<ip>/stream`（`multipart/x-mixed-replace`）。
     本类只依赖标准库 `urllib`，不引 requests / opencv——服务端可能跑在
@@ -279,6 +384,10 @@ class MjpegFrameSource:
 
     内存里只留最近 `keep` 帧的像素：抓拍窗口 5 帧、证据包上限 12 张，
     留 20 帧足够；全留的话 640×480@5fps 一小时就是 5GB。
+
+    `width/height` 只是「连上之前」的猜测。首帧到达后从 JPEG SOF 读真实
+    尺寸覆盖它；`strict_size=True` 时不符直接抛 `VisionError`。这是换摄像头
+    后防止框坐标静默错位的第一道闸。
     """
 
     url: str
@@ -287,6 +396,11 @@ class MjpegFrameSource:
     height: int = 480
     timeout_sec: float = 5.0
     keep: int = 20
+    auto_size: bool = True
+    strict_size: bool = False
+    detected_size: tuple[int, int] | None = field(default=None, init=False)
+    _configured_size: tuple[int, int] | None = field(
+        default=None, init=False, repr=False)
     _conn: object = field(default=None, init=False, repr=False)
     _buffer: bytes = field(default=b"", init=False, repr=False)
     _pixels: dict[str, bytes] = field(default_factory=dict, init=False, repr=False)
@@ -303,6 +417,7 @@ class MjpegFrameSource:
         except OSError as exc:
             raise VisionError(f"连不上帧源 {self.url}：{exc}") from exc
         self._buffer = b""
+        self._configured_size = (self.width, self.height)
         log.info("MJPEG 帧源已连接：%s", self.url)
 
     def read(self) -> Frame | None:
@@ -313,6 +428,15 @@ class MjpegFrameSource:
             frames, self._buffer = extract_jpegs(self._buffer)
             if frames:
                 data = frames[-1]
+                if self.auto_size:
+                    actual = jpeg_dimensions(data)
+                    if actual:
+                        self.detected_size = actual
+                        base = self._configured_size or (self.width, self.height)
+                        if actual != base:
+                            self.width, self.height = _resolved_size(
+                                actual, base,
+                                strict=self.strict_size, source="MJPEG 像素")
                 self._seq += 1
                 uri = f"mjpeg:{self._seq}"
                 self._pixels[uri] = data
@@ -453,16 +577,26 @@ class FrameReader:
 
 def build_replay(paths: Iterable[Path | str], *, device_id: str = "esp32cam-01",
                  interval_sec: float = 0.2) -> MemoryFrameSource:
-    """把一串图片路径做成内存帧源（单测与 demo 用）。"""
+    """把一串图片路径做成内存帧源（单测与 demo 用）。
+
+    帧宽高取首图实测值，取不到才回退 640×480——否则换新摄像头的回放
+    会仍按旧分辨率归一化，A/B 对照从一开始就是错的。
+    """
     base = datetime(2026, 11, 12, 11, 30, tzinfo=CST)
+    items = [Path(raw) for raw in paths]
+    width, height = 640, 480
+    if items and items[0].is_file():
+        with items[0].open("rb") as handle:
+            detected = probe_image_size(handle.read(64 * 1024))
+        if detected:
+            width, height = detected
     frames: list[Frame] = []
     pixels: dict[str, bytes] = {}
-    for index, raw in enumerate(paths, start=1):
-        path = Path(raw)
+    for index, path in enumerate(items, start=1):
         uri = str(path)
         frames.append(Frame(
             seq=index, ts=base + timedelta(seconds=interval_sec * (index - 1)),
-            width=640, height=480, uri=uri, device_id=device_id,
+            width=width, height=height, uri=uri, device_id=device_id,
         ))
         if path.is_file():
             pixels[uri] = path.read_bytes()

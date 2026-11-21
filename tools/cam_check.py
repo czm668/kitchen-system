@@ -11,7 +11,11 @@
    2.4G 下会堆延迟；
 3. **时间戳单调**：`FrameReader.health.clock_fixes > 0` 说明设备时钟在跳，
    排查起来极难（症状是「功能偶尔不触发」）；
-4. **JPEG 头尾完整**：切帧函数按 FFD8/FFD9 工作，头尾不全会切出半帧。
+4. **JPEG 头尾完整**：切帧函数按 FFD8/FFD9 工作，头尾不全会切出半帧；
+5. **分辨率**：从 JPEG SOF 读真实宽高，与 `--expect-size` 对照。换摄像头后
+   帧元数据仍写 640×480 会让 YOLO 框坐标静默缩小，这是最隐蔽的失效；
+6. **帧率折算建议**：按实测帧率给出 `ViolationPolicy.min_frames` 与盲检帧数，
+   避免 15fps 下把 0.2 秒误判成 1.5 秒。
 
 ## 用法
 
@@ -35,7 +39,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from kitchen.vision.stream import FrameReader, MjpegFrameSource     # noqa: E402
+from kitchen.vision.pipeline import tuning_for_fps
+from kitchen.vision.stream import (
+    FrameReader,
+    MjpegFrameSource,
+    jpeg_dimensions,
+)
 
 #: 帧间隔允许的抖动（毫秒）。5fps → 200ms
 INTERVAL_TOLERANCE_MS = 60
@@ -44,7 +53,8 @@ MIN_BYTES = 12 * 1024
 MAX_BYTES = 120 * 1024
 
 
-def check_snapshot(url: str, out: Path) -> int:
+def check_snapshot(url: str, out: Path,
+                   expect_size: tuple[int, int] | None = None) -> int:
     try:
         with urllib.request.urlopen(url, timeout=8) as response:
             data = response.read()
@@ -56,15 +66,22 @@ def check_snapshot(url: str, out: Path) -> int:
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)
+    size_ok = True
     ok = MIN_BYTES <= len(data) <= MAX_BYTES
-    print(f"{'✓' if ok else '!'} 单帧 {len(data) / 1024:.1f}KB → {out}")
+    px = jpeg_dimensions(data)
+    px_text = f" {px[0]}×{px[1]}" if px else "（分辨率未知）"
+    print(f"{'✓' if ok else '!'} 单帧 {len(data) / 1024:.1f}KB{px_text} → {out}")
     if not ok:
         print(f"    参考区间 {MIN_BYTES / 1024:.0f}~{MAX_BYTES / 1024:.0f}KB："
               f"过小多为镜头被挡/全黑，过大则推流会堆延迟")
-    return 0 if ok else 1
+    if expect_size:
+        size_ok = px == expect_size
+        print(f"{'✓' if size_ok else '✗'} 分辨率实测 {px} / 期望 {expect_size}")
+    return 0 if ok and size_ok else 1
 
 
-def check_stream(url: str, count: int) -> int:
+def check_stream(url: str, count: int,
+                 expect_size: tuple[int, int] | None = None) -> int:
     source = MjpegFrameSource(url, device_id="cam-check")
     reader = FrameReader(source, stale_after_sec=10)
     try:
@@ -76,6 +93,7 @@ def check_stream(url: str, count: int) -> int:
     print(f"开始收帧：{url}（目标 {count} 帧）")
     stamps: list[float] = []
     sizes: list[int] = []
+    px_sizes: set[tuple[int, int]] = set()
     bad_frames = 0
     deadline = time.monotonic() + max(10.0, count * 0.6)
 
@@ -88,6 +106,9 @@ def check_stream(url: str, count: int) -> int:
             data = reader.read_bytes(frame)
             if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
                 bad_frames += 1
+            px = jpeg_dimensions(data)
+            if px:
+                px_sizes.add(px)
             stamps.append(frame.ts.timestamp() * 1000)
             sizes.append(len(data))
     finally:
@@ -102,15 +123,27 @@ def check_stream(url: str, count: int) -> int:
     stdev = statistics.pstdev(gaps) if len(gaps) > 1 else 0.0
     size_mean = statistics.fmean(sizes) / 1024
 
+    px_text = "、".join(f"{w}×{h}" for w, h in sorted(px_sizes)) or "未识别"
+    actual_fps = 1000.0 / max(1e-3, mean)
+    policy, blind = tuning_for_fps(actual_fps)
     print(f"\n== 结果 ==")
     print(f"  收到帧数       {len(stamps)}")
+    print(f"  实测分辨率     {px_text}（帧元数据 {source.width}×{source.height}）")
     print(f"  帧间隔 均值    {mean:.0f}ms（目标 200ms）")
     print(f"  帧间隔 抖动    ±{stdev:.0f}ms（上限 {INTERVAL_TOLERANCE_MS}ms）")
     print(f"  单帧 均值      {size_mean:.1f}KB（参考 {MIN_BYTES // 1024}~{MAX_BYTES // 1024}KB）")
     print(f"  头尾不完整     {bad_frames} 帧")
     print(f"  时钟被修正     {reader.health.clock_fixes} 次")
+    print(f"  折算建议       min_frames={policy.min_frames} / blind_frames={blind}"
+          f"（实测 {actual_fps:.1f}fps）")
 
     ok = True
+    if len(px_sizes) > 1:
+        print("  ! 流中分辨率变化：静止安装不该出现，检查固件与链路")
+        ok = False
+    if expect_size and px_sizes and expect_size not in px_sizes:
+        print(f"  ! 分辨率与期望不符（期望 {expect_size[0]}×{expect_size[1]}）")
+        ok = False
     if abs(mean - 200) > INTERVAL_TOLERANCE_MS:
         print(f"  ! 帧率偏离目标（实际约 {1000 / mean:.1f}fps），"
               f"要同步改 ViolationPolicy.for_fps()")
@@ -132,24 +165,43 @@ def check_stream(url: str, count: int) -> int:
     return 0 if ok else 1
 
 
+def parse_size(text: str) -> tuple[int, int] | None:
+    """解析 `1280x720` / `1280×720` / `1280*720`，空串表示不校验。"""
+    if not text:
+        return None
+    parts = text.lower().replace("×", "x").replace("*", "x").split("x")
+    if len(parts) != 2 or not all(p.isdigit() and int(p) > 0 for p in parts):
+        raise ValueError(f"分辨率格式应为 WxH，收到 {text!r}")
+    return int(parts[0]), int(parts[1])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="摄像头节点自检")
     parser.add_argument("--url", default="", help="MJPEG 流地址，如 http://ip/stream")
     parser.add_argument("--snapshot", default="", help="单帧端点，如 http://ip/snapshot")
     parser.add_argument("--out", default="var/snapshot.jpg", help="单帧保存路径")
     parser.add_argument("--frames", type=int, default=100, help="采样帧数")
+    parser.add_argument("--expect-size", default="",
+                        help="期望分辨率，如 1280x720；不符即判失败")
     args = parser.parse_args(argv)
 
+    try:
+        expect = parse_size(args.expect_size)
+    except ValueError as exc:
+        print(f"✗ {exc}")
+        return 2
+
     if not args.url and not args.snapshot:
-        print("用法：python tools/cam_check.py --url http://<ip>/stream")
-        print("     或 --snapshot http://<ip>/snapshot --out var/shot.jpg")
+        print(f"用法：python tools/cam_check.py --url http://<ip>/stream")
+        print(f"     或 --snapshot http://<ip>/snapshot --out var/shot.jpg")
+        print("     可加 --expect-size 1280x720 校验换摄像头后的分辨率")
         return 2
 
     code = 0
     if args.snapshot:
-        code |= check_snapshot(args.snapshot, Path(args.out))
+        code |= check_snapshot(args.snapshot, Path(args.out), expect)
     if args.url:
-        code |= check_stream(args.url, args.frames)
+        code |= check_stream(args.url, args.frames, expect)
     return code
 
 

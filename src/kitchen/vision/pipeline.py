@@ -38,10 +38,23 @@ from .violations import Violation, ViolationPolicy, ViolationTracker
 
 log = logging.getLogger("kitchen.vision.pipeline")
 
-__all__ = ["VisionPipeline", "TickResult", "BLIND_FRAMES"]
+__all__ = ["VisionPipeline", "TickResult", "BLIND_FRAMES", "tuning_for_fps"]
 
 #: 连续这么多空帧才判「视觉被遮挡」。5fps 下约 4 秒
 BLIND_FRAMES = 20
+
+
+def tuning_for_fps(fps: float) -> tuple[ViolationPolicy, int]:
+    """按实测帧率折算去抖与盲检参数，返回 `(违规策略, 盲检帧数)`。
+
+    `cam_check.py` 量出真实帧率后把值传进来。不这么做时，换摄像头从 5fps
+    升到 15fps，「连续 3 帧」的实际时长会从 0.6 秒缩到 0.2 秒；降到 2fps
+    则「连续 20 空帧」从 4 秒拖到 10 秒，镜头被遮挡迟迟没人管。
+
+    盲检按「约 4 秒」折算，下限 10 帧——低帧率下再小就失去去抖意义。
+    """
+    rate = max(0.2, float(fps))
+    return ViolationPolicy.for_fps(rate), max(10, round(rate * 4.0))
 
 
 @dataclass
@@ -109,6 +122,24 @@ class VisionPipeline:
         self.blind_frames = int(blind_frames)
         self.on_tick = on_tick
         self._empty_streak = 0
+
+    @classmethod
+    def from_fps(cls, reader: FrameReader, detector: Detector, fps: float,
+                 **kwargs) -> "VisionPipeline":
+        """按实测帧率装配。显式入口——不自动猜，避免改变既有默认值语义。
+
+        ```python
+        policy, blind = tuning_for_fps(cam_check.measured_fps)
+        pipe = VisionPipeline.from_fps(reader, detector, measured_fps,
+                                       rois=rois, occupant_of=...)
+        ```
+
+        调用方仍可用 `violation_policy=` / `blind_frames=` 覆盖折算值。
+        """
+        policy, blind = tuning_for_fps(fps)
+        kwargs.setdefault("violation_policy", policy)
+        kwargs.setdefault("blind_frames", blind)
+        return cls(reader, detector, **kwargs)
 
     # ---------------------------------------------------------------- 单帧
     def tick(self) -> TickResult | None:

@@ -170,6 +170,7 @@ class TestScenarioIntegrity:
         import subprocess
         proc = subprocess.run(
             [sys.executable, str(_ROOT / "tools" / "gen_vision_scenarios.py"), "--check"],
-            capture_output=True, text=True)
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
-            "剧本 JSON 与生成器不一致：请改生成器后重跑，别手改 JSON\n" + proc.stderr)
+            "剧本 JSON 与生成器不一致：请改生成器后重跑，别手改 JSON\n" + (proc.stderr or ""))
