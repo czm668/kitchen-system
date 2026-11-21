@@ -136,9 +136,10 @@ def cart_page(dishes: list) -> Image.Image:
              ("参考时长", "%d 分钟" % max(x["prep"] for x in rows), False)]
     for i, (k, v, is_total) in enumerate(lines):
         ly = y + 30 + i * 54
-        # 合计与上一行之间补一条分隔线，强调它是这一屏的结论
+        # 合计与上一行之间补一条分隔线，强调它是这一屏的结论。
+        # 放在上一行文字下沿(+26)与本行上沿(-26)的正中，避免穿过文字。
         if is_total:
-            d.line([(48, ly - 14), (702, ly - 14)], fill=LINE, width=1)
+            d.line([(48, ly - 27), (702, ly - 27)], fill=LINE, width=1)
         d.text((48, ly), k, font=A._font(30 if is_total else 26, is_total),
                fill=TEXT if is_total else TEXT2, anchor="ls")
         d.text((702, ly), v, font=A._font(36 if is_total else 26, is_total),
