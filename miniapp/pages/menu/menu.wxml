@@ -1,25 +1,37 @@
 <import src="../../templates/common.wxml"/>
 
-<view class="page page--bar">
+<!--
+  点菜页（重构版）：结构不动、数据不动、事件不动，只重排信息层级。
+
+  视觉约定（与 app.wxss 暖色令牌一致）：
+  · 一屏只出现两种强调色——墨绿（主操作/选中）、赤陶（价格）。
+    卖点与主推不再是第三种橙，降为中性脚注 + 墨绿描边标签。
+  · 所有间距走类，不在 WXML 里写 rpx 内联样式。
+  · 桌面宽屏由 menu.wxss 的 @media 把列表变两列，这里结构保持单列流。
+-->
+<view class="page page--bar menu-page">
   <!-- 首屏横幅：门店口吻 + 主推菜品拼贴，图由 tools/menu_assets.py 生成 -->
   <view class="hero">
     <image class="hero__img" src="{{banner}}" mode="aspectFill" />
   </view>
 
-  <!-- 搜索 + 分类 -->
-  <view class="search" style="margin: 20rpx 24rpx 8rpx;">
-    <input class="input" value="{{keyword}}" bindinput="onSearch"
-           placeholder="搜菜名 / 分类 / 编码" confirm-type="search" />
-    <view wx:if="{{keyword}}" class="caption" style="padding: 0 8rpx;" bindtap="clearSearch">清除</view>
+  <!-- 搜索 -->
+  <view class="search-wrap">
+    <view class="search">
+      <input class="input" value="{{keyword}}" bindinput="onSearch"
+             placeholder="搜菜名 / 分类 / 编码" confirm-type="search" />
+      <view wx:if="{{keyword}}" class="search__clear" bindtap="clearSearch">清除</view>
+    </view>
   </view>
 
+  <!-- 分类横滑 -->
   <scroll-view scroll-x class="chips" enable-flex>
     <view wx:for="{{categories}}" wx:key="*this"
           class="chip {{activeCategory === item ? 'active' : ''}}"
           data-cat="{{item}}" bindtap="selectCategory">{{item}}</view>
   </scroll-view>
 
-  <view class="section" style="margin-top: 12rpx;">
+  <view class="section section--menu">
     <view class="section-title">今日菜单</view>
     <view class="section-hint" bindtap="toggleSoldOut">
       {{hideSoldOut ? '显示全部' : '隐藏沽清'}} ·
@@ -33,8 +45,8 @@
   <template wx:elif="{{visible.length === 0}}" is="state-empty"
             data="{{mark: '·', title: '没有匹配的菜', hint: '换个关键词或分类试试', actionText: '清除筛选'}}"/>
 
-  <!-- 菜品列表：左图右文，图占 200×150rpx 缩略位 -->
-  <view wx:else class="fade-in">
+  <!-- 菜品列表 -->
+  <view wx:else class="menu-list fade-in">
     <view wx:for="{{visible}}" wx:key="code"
           class="dish {{item.sold_out ? 'dish--off' : ''}}"
           bindtap="openDetail" data-code="{{item.code}}">
@@ -48,42 +60,51 @@
       </view>
 
       <view class="dish__main">
-        <view class="row between gap-12">
+        <!-- 主行：菜名（主）+ 价格（主，永不被挤掉） -->
+        <view class="dish__line">
           <text class="dish__name">{{item.name}}</text>
           <text class="dish__price num">￥{{item.price_text}}</text>
         </view>
-        <view class="dish__meta">{{item.category}} · 参考 {{item.estimate_minutes}} 分钟</view>
-        <view wx:if="{{item.note}}" class="dish__note">{{item.note}}</view>
 
-        <!-- 这一行只放加购控件。菜品的内部编码（D-QJRS）不给顾客看：
-             它既帮不上点菜，又撑起一行空白，把卡片压得发闷 -->
-        <view class="row" style="margin-top: 14rpx; justify-content: flex-end;">
-          <view class="stepper" wx:if="{{!item.sold_out}}">
+        <!-- 次行：品类 · 时长 -->
+        <view class="dish__meta">{{item.category}} · 参考 {{item.estimate_minutes}} 分钟</view>
+
+        <!-- 卖点脚注：可核实的一句话，低对比呈现，不与价格/主推抢色 -->
+        <view wx:if="{{item.note}}" class="dish__selling">{{item.note}}</view>
+
+        <!-- 沽清原因 / 加购控件：固定底部一行，位置不随数量变化而跳动 -->
+        <view class="dish__foot">
+          <block wx:if="{{item.sold_out}}">
+            <view class="badge plain badge--sm">{{item.unavailable_reason || '暂不可点'}}</view>
+          </block>
+          <view wx:else class="stepper">
             <view wx:if="{{item.qty > 0}}" class="stepper__btn" catchtap="minus" data-code="{{item.code}}">－</view>
             <view wx:if="{{item.qty > 0}}" class="stepper__num">{{item.qty}}</view>
             <view class="stepper__btn stepper__btn--primary" catchtap="add" data-code="{{item.code}}">＋</view>
           </view>
-          <view wx:else class="badge plain badge--sm">{{item.unavailable_reason || '暂不可点'}}</view>
         </view>
       </view>
     </view>
   </view>
 </view>
 
-<!-- 底部购物车栏 -->
-<view wx:if="{{cartQty > 0}}" class="bottom-bar row between">
-  <view>
-    <view class="strong">已选 <text class="num">{{cartQty}}</text> 份</view>
-    <view class="muted">合计 <text class="price">￥{{cartMoney}}</text></view>
+<!-- 底部结算栏：金额信息在左，结算动作在右，一眼看清「点了什么、多少钱、去哪结」 -->
+<view wx:if="{{cartQty > 0}}" class="checkout-bar">
+  <view class="checkout-bar__info">
+    <view class="checkout-bar__qty">已选 <text class="num">{{cartQty}}</text> 份</view>
+    <view class="checkout-bar__money">合计 <text class="price">￥{{cartMoney}}</text></view>
   </view>
-  <view class="btn" style="width: 260rpx;" bindtap="goCart">查看购物车</view>
+  <view class="btn checkout-bar__cta" bindtap="goCart">
+    去结算
+    <text class="checkout-bar__arrow">›</text>
+  </view>
 </view>
 
 <!-- 菜品详情弹层 -->
 <view wx:if="{{detail}}" class="sheet-mask" bindtap="closeDetail">
   <view class="sheet" catchtap="noop">
     <view class="sheet__grab"></view>
-    <view class="row between">
+    <view class="sheet__head">
       <view class="h2">{{detail.name}}</view>
       <view class="caption" bindtap="closeDetail">关闭</view>
     </view>
@@ -98,9 +119,9 @@
     <view class="kv"><text class="kv__k">菜品编码</text><text class="kv__v">{{detail.code}}</text></view>
     <view class="kv"><text class="kv__k">状态</text>
       <text class="kv__v">{{detail.sold_out ? '已沽清' : '可点'}}</text></view>
-    <view class="card card--flat" style="margin: 20rpx 0;">
+    <view class="card card--flat sheet__notice">
       <view class="caption">这道菜的配料与工序由后厨在管理端按配方版本维护；下单时会锁定当时的版本，已在制作的订单不受后续改动影响。</view>
-      <view class="caption" style="margin-top: 8rpx;">菜品图为示意（非实拍），份量与摆盘以实际出餐为准。</view>
+      <view class="caption sheet__notice-line">菜品图为示意（非实拍），份量与摆盘以实际出餐为准。</view>
     </view>
     <view class="btn {{detail.sold_out ? 'disabled' : ''}} btn--block" bindtap="addFromDetail">
       {{detail.sold_out ? '已沽清' : '加入购物车'}}

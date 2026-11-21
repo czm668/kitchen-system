@@ -112,6 +112,14 @@ const trendMax = computed(() => Math.max(
 function barHeight(row) {
   return `${Math.max(3, Math.round(Math.max(0, row.revenue) / trendMax.value * 100))}%`
 }
+/**
+ * 演示环境无支付链路，trend 里虽有 7 天日期但营业额全为 0。
+ * 此时若照常画柱状，每根都被压到 3% 高、金额标签为空——屏幕上只剩一排日期
+ * 浮在空白里，看上去像图表坏了。改为走空态，明确告诉读者「没有可画的数据」
+ * 以及下一步怎么做，而不是让人盯着一片空白猜。
+ */
+const trendHasValue = computed(() =>
+  overview.value.trend.some((row) => Number(row.revenue) > 0))
 
 async function saveCost(row) {
   const raw = window.prompt(
@@ -263,7 +271,9 @@ onMounted(load)
           <div class="panel-head"><span class="panel-title">日营业额趋势</span>
             <span class="tiny muted">{{ overview.from }} ~ {{ overview.to }}</span></div>
           <div class="panel-body">
-            <div v-if="!overview.trend.length" class="empty">暂无数据</div>
+            <div v-if="!overview.trend.length || !trendHasValue" class="empty compact">
+              区间内尚无营业额记录 · 上桌并确认订单后，这里按日显示趋势
+            </div>
             <div v-else class="bars">
               <div v-for="row in overview.trend" :key="row.date" class="bar-col">
                 <div class="bar-val mono">{{ row.revenue ? Number(row.revenue).toFixed(0) : '' }}</div>
@@ -273,7 +283,7 @@ onMounted(load)
                 <div class="bar-day tiny muted">{{ row.date.slice(5) }}</div>
               </div>
             </div>
-            <div class="tiny muted" style="margin-top: 10px">
+            <div v-if="trendHasValue" class="tiny muted" style="margin-top: 10px">
               柱高按区间内最高营业额归一；悬停可在下方流水明细中按日期核对。
             </div>
           </div>
@@ -286,7 +296,7 @@ onMounted(load)
             <button class="btn ghost sm" :disabled="busy" @click="buildReport">生成 / 刷新</button>
           </div>
           <div class="panel-body">
-            <div v-if="!report" class="empty">点击「生成」查看当日经营日报与 AI 点评</div>
+            <div v-if="!report" class="empty compact">点击「生成」查看当日经营日报与 AI 点评</div>
             <template v-else>
               <div class="row between" style="margin-bottom: 8px">
                 <span class="mono bold">{{ report.title }}</span>
@@ -315,7 +325,7 @@ onMounted(load)
         <div class="panel-head"><span class="panel-title">菜品毛利排行</span>
           <span class="tiny muted">按毛利降序 · 成本口径逐行标注</span></div>
         <div class="panel-body">
-          <div v-if="!overview.dishes?.length" class="empty">区间内暂无已上桌订单</div>
+          <div v-if="!overview.dishes?.length" class="empty compact">区间内暂无已上桌订单</div>
           <table aria-label="表格：菜品、销量、营业额、食材成本、毛利、毛利率、成本口径" v-else class="table cards">
             <thead><tr>
               <th scope="col">菜品</th><th scope="col">销量</th><th scope="col">营业额</th><th scope="col">食材成本</th>
@@ -398,7 +408,7 @@ onMounted(load)
           </div>
         </div>
         <div class="panel-body">
-          <div v-if="!entries.length" class="empty">区间内暂无账目（下单未上桌的不进流水）</div>
+          <div v-if="!entries.length" class="empty compact">区间内暂无账目（下单未上桌的不进流水）</div>
           <table aria-label="表格：时间、流水号、类型、分类、单号 / 菜品、金额、口径、备注" v-else class="table cards">
             <thead><tr>
               <th scope="col">时间</th><th scope="col">流水号</th><th scope="col">类型</th><th scope="col">分类</th>
@@ -431,7 +441,9 @@ onMounted(load)
    否则同一个后台里会出现两套表格行高和两套圆角。 */
 .finance-view { display: grid; gap: var(--sp-4); align-content: start; }
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(186px, 1fr)); gap: 12px; }
+/* 空态只留一句结论：30px 上下留白 + 空面板会把首屏变成「什么都没有」。 */
+.empty.compact { padding: 14px var(--sp-3); }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 /* 与 StatCard 同一套读数比例：34px / 640 字重 / 负字距，两页数字看起来是一个系统 */
 .kpi {
   padding: 15px 18px; border-radius: var(--radius); background: var(--panel);

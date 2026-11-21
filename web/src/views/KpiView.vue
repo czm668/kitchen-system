@@ -219,7 +219,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
         :unit="kpi?.violations?.available ? '次' : ''"
         :note="kpi?.violations?.available ? '' : '视觉模型未训练，不下发违规判定'"
         :loading="loading"
-        :tone="kpi?.violations?.available ? 'warn' : 'plain'"
+        :tone="kpi?.violations?.available ? (kpi.violations.value > 0 ? 'warn' : 'ok') : 'plain'"
         icon="shield"
       />
       <StatCard

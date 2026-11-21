@@ -1,5 +1,13 @@
 @import "../../templates/common.wxss";
 
+/* ============================================================================
+   确认订单页样式（重构版）
+   与 menu 页共用 app.wxss 暖色令牌与 .checkout-bar 结算栏约定。
+   ========================================================================== */
+
+.cart-page { max-width: 100%; margin: 0 auto; }
+
+/* ---------------------------------------------------------------- 已选菜品 */
 .cart-row {
   display: flex; flex-direction: row; align-items: center;
   padding: 22rpx 0;
@@ -8,7 +16,7 @@
 .cart-row:first-child { padding-top: 0; }
 .cart-row:last-child { padding-bottom: 0; }
 
-/* 购物车行首图：96rpx 方图。结算页要「认出自己点了什么」，图比字快。 */
+/* 行首图：96rpx 方图。结算页要「认出自己点了什么」，图比字快。 */
 .cart-thumb {
   width: 96rpx; height: 96rpx;
   flex-shrink: 0;
@@ -18,10 +26,40 @@
   background: var(--panel-2, #f1ebdd);
 }
 .cart-thumb__img { width: 100%; height: 100%; display: block; }
-/* 无图/图挂：退回品类色块，不出现破图 */
+/* 无图/图挂：品类色块，不出现破图 */
 .cart-thumb__ph {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
   font-size: 22rpx; color: var(--text-3, #988f7f);
   background: linear-gradient(160deg, #f7f3ea, #ece6da);
+}
+.cart-row__meta { margin-top: 6rpx; }
+.cart-row__remove { margin-top: 6rpx; }
+.cart-row__side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; }
+.cart-row__stepper { margin-top: 12rpx; }
+.cart-row__stepper .stepper__btn { width: 44rpx; height: 44rpx; line-height: 40rpx; }
+
+/* ---------------------------------------------------------------- 用餐信息 */
+.order-summary__total {
+  /* 合计是这一屏的结论：与桌台之间加一条分隔，略微放大 */
+  border-top: 1rpx solid var(--line, #e6dfd0);
+  margin-top: 8rpx;
+  padding-top: 20rpx;
+}
+.order-summary__total .kv__k { font-weight: 600; color: var(--text, #241f18); }
+.order-summary__total .kv__v { font-size: 36rpx; }
+.order-summary__note { margin-top: 16rpx; }
+
+/* ---------------------------------------------------------------- 结算栏 */
+.checkout-bar--submit { justify-content: stretch; }
+.checkout-bar__submit { height: 88rpx; line-height: 88rpx; font-size: 30rpx; }
+
+/* ---------------------------------------------------------------- 桌面宽屏 */
+@media (min-width: 720px) {
+  .cart-list, .order-summary, .cart-notice, .checkout-bar--submit {
+    max-width: 900px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .checkout-bar--submit { padding-left: 24rpx; padding-right: 24rpx; }
 }

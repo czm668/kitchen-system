@@ -1,14 +1,22 @@
 <import src="../../templates/common.wxml"/>
 
-<view class="page page--bar">
+<!--
+  确认订单页（重构版）：数据结构与下单流程完全不变。
+  只把「已选菜品 / 用餐信息 / 结算」三块的信息层级理清，
+  并去掉 WXML 内联样式，全部交给 cart.wxss 的类。
+-->
+<view class="page page--bar cart-page">
   <template wx:if="{{rows.length === 0}}" is="state-empty"
             data="{{mark: '·', title: '购物车是空的', hint: '先去菜单挑几道菜吧', actionText: '去点菜'}}"/>
 
   <block wx:else>
-    <view class="section"><view class="section-title">已选菜品</view>
-      <view class="section-hint" bindtap="clear">清空</view></view>
+    <!-- 已选菜品 -->
+    <view class="section">
+      <view class="section-title">已选菜品</view>
+      <view class="section-hint" bindtap="clear">清空</view>
+    </view>
 
-    <view class="card">
+    <view class="card cart-list">
       <view wx:for="{{rows}}" wx:key="code" class="cart-row">
         <view class="cart-thumb">
           <image wx:if="{{item.image}}" class="cart-thumb__img" src="{{item.image}}"
@@ -17,14 +25,12 @@
         </view>
         <view class="grow">
           <view class="title">{{item.name}}</view>
-          <view class="muted" style="margin-top: 6rpx;">
-            {{item.category}} · 参考 {{item.estimate_minutes}} 分钟
-          </view>
-          <view class="caption" style="margin-top: 6rpx;" bindtap="remove" data-code="{{item.code}}">移除</view>
+          <view class="muted cart-row__meta">{{item.category}} · 参考 {{item.estimate_minutes}} 分钟</view>
+          <view class="caption cart-row__remove" bindtap="remove" data-code="{{item.code}}">移除</view>
         </view>
-        <view class="col" style="align-items: flex-end;">
+        <view class="cart-row__side">
           <view class="price">￥{{item.subtotal_text}}</view>
-          <view class="stepper" style="margin-top: 12rpx;">
+          <view class="stepper cart-row__stepper">
             <view class="stepper__btn" bindtap="minus" data-code="{{item.code}}">－</view>
             <view class="stepper__num">{{item.qty}}</view>
             <view class="stepper__btn stepper__btn--primary" bindtap="plus" data-code="{{item.code}}">＋</view>
@@ -33,28 +39,34 @@
       </view>
     </view>
 
+    <!-- 用餐信息 -->
     <view class="section"><view class="section-title">用餐信息</view></view>
-    <view class="card">
+    <view class="card order-summary">
       <picker mode="selector" range="{{tableLabels}}" value="{{tableIndex}}" bindchange="onTableChange">
         <view class="list-link">
           <view class="kv__k">桌台</view>
           <view class="row gap-8"><text class="kv__v">{{tableLabels[tableIndex]}}</text><text class="arrow">›</text></view>
         </view>
       </picker>
-      <view class="list-link">
+      <!-- 合计单独成块并放大，是这一屏的结论 -->
+      <view class="list-link order-summary__total">
         <view class="kv__k">合计</view>
         <view class="kv__v price">￥{{summary.money_text}}</view>
+      </view>
+      <view class="list-link">
+        <view class="kv__k">份数</view>
+        <view class="kv__v num">{{summary.qty}} 份</view>
       </view>
       <view class="list-link">
         <view class="kv__k">参考时长</view>
         <view class="kv__v num">{{summary.minutes}} 分钟</view>
       </view>
-      <view class="caption" style="margin-top: 16rpx;">
+      <view class="caption order-summary__note">
         参考时长按单道菜估算取最长值；实际出餐时间以下单后服务端的预计时刻为准。
       </view>
     </view>
 
-    <view class="card card--flat">
+    <view class="card card--flat cart-notice">
       <view class="caption">
         下单时会锁定当前价格与配方版本，已在制作的订单不会受后续改配方影响；
         若某道菜刚好沽清，整单会被拒绝并列出菜名，购物车会保留供你调整。
@@ -63,8 +75,9 @@
   </block>
 </view>
 
-<view wx:if="{{rows.length > 0}}" class="bottom-bar">
-  <view class="btn {{submitting ? 'disabled' : ''}} btn--block" bindtap="submit">
+<!-- 结算动作固定在底部 -->
+<view wx:if="{{rows.length > 0}}" class="checkout-bar checkout-bar--submit">
+  <view class="btn {{submitting ? 'disabled' : ''}} btn--block checkout-bar__submit" bindtap="submit">
     {{submitting ? '提交中…' : '确认下单 · ￥' + summary.money_text}}
   </view>
 </view>

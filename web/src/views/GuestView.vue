@@ -418,7 +418,7 @@ onMounted(load)
                 <span>{{ d.name }}：{{ d.why }}</span>
               </div>
             </div>
-            <div v-else class="tiny" style="color: var(--green, #2f7a5a)">
+            <div v-else class="tiny" style="color: var(--ok-ink, #1a7431)">
               可判项零扣分
             </div>
             <div class="tiny muted" style="margin-top: 6px">

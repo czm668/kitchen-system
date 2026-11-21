@@ -45,14 +45,26 @@ const TYPE_LABEL = {
   disinfection_rework: '复消',
   rework: '复消',
   unattended: '长时无人',
+  gas_disposal: '燃气处置',
+  cleanup: '清理',
 }
 const LEVEL_LABEL = { 1: '提示', 2: '警告', 3: '严重' }
 
 const writable = computed(() => can('ticket.write'))
 
 const shown = computed(() => {
-  if (filter.value === 'all') return tickets.value
-  return tickets.value.filter((row) => row.state !== 'closed')
+  const rows = filter.value === 'all'
+    ? tickets.value
+    : tickets.value.filter((row) => row.state !== 'closed')
+  // 级别高的排前面；同级按已开时长倒序。否则一张「燃气泄漏」会被
+  // 十条「读数卡死」的提示压到第二屏——现场只会处理他看到的第一条。
+  return [...rows].sort((a, b) => {
+    if ((a.state === 'closed') !== (b.state === 'closed')) {
+      return a.state === 'closed' ? 1 : -1
+    }
+    if ((b.level || 1) !== (a.level || 1)) return (b.level || 1) - (a.level || 1)
+    return (b.age_sec || 0) - (a.age_sec || 0)
+  })
 })
 
 const openCount = computed(
@@ -62,8 +74,9 @@ const overdueCount = computed(
   () => tickets.value.filter((row) => row.overdue).length)
 
 function closable(row) {
-  // 字符串 id（`dis-1` / `rw-1`）由消毒域闭环，管理端不能直接关
-  return typeof row.id === 'number'
+  // 传感器工单是数字 id；规则告警是 `rule-N` 字符串，同样由管理端处置。
+  // 消毒类 `dis-N` / `rw-N` 仍不可在这里关（闭环是重新消毒）。
+  return typeof row.id === 'number' || String(row.id).startsWith('rule-')
 }
 
 async function load() {
@@ -138,21 +151,22 @@ onMounted(load)
       <div class="panel-body tight">
         <StateBlock v-if="loading" />
         <div v-else-if="!shown.length" class="empty">
-          没有待处理工单。传感器卡死/超量程/心跳丢失会自动开单；消毒不达标会开复消单。
+          没有待处理工单。传感器卡死/超量程/心跳丢失会自动开单；消毒不达标会开复消单；燃气、收档积热等规则联锁会开处置单。
         </div>
         <table aria-label="表格：来源、级别、内容、状态、已开" v-else class="table cards">
           <thead>
             <tr>
-              <th scope="col" style="width: 106px">来源</th>
-              <th scope="col" style="width: 64px">级别</th>
+              <th scope="col" style="width: 132px">来源</th>
+              <th scope="col" style="width: 88px">级别</th>
               <th scope="col">内容</th>
-              <th scope="col" style="width: 98px">状态</th>
-              <th scope="col" class="num" style="width: 104px">已开</th>
-              <th scope="col" style="width: 176px"></th>
+              <th scope="col" style="width: 96px">状态</th>
+              <th scope="col" class="num" style="width: 128px">已开</th>
+              <th scope="col" style="width: 140px">操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in shown" :key="String(row.id)" :class="{ over: row.overdue }">
+            <tr v-for="row in shown" :key="String(row.id)"
+                :class="{ over: row.overdue, critical: (row.level || 1) >= 2 && row.state !== 'closed' }">
               <td data-label="来源">
                 <div class="small">{{ SOURCE_LABEL[row.source] || row.source || '—' }}</div>
                 <div class="tiny muted mono">{{ TYPE_LABEL[row.type] || row.type || '' }}</div>
@@ -175,7 +189,7 @@ onMounted(load)
                 </span>
                 <div v-if="row.overdue" class="tiny" style="color: var(--danger)">超时</div>
               </td>
-              <td data-label="已开" class="num mono small">{{ fmtDuration(row.age_sec) }}</td>
+              <td data-label="已开" class="num mono small nowrap">{{ fmtDuration(row.age_sec) }}</td>
               <td class="num">
                 <div class="row" style="justify-content: flex-end; gap: 5px">
                   <button
@@ -257,5 +271,11 @@ onMounted(load)
    结果每个单元格都在折行，整张表被撑成一条条高栅栏。 */
 .table { table-layout: fixed; }
 .table td { overflow: hidden; text-overflow: ellipsis; }
+/* 级别与时长必须完整显示：这两列决定「先处理谁」，截断等于丢信息。 */
+.table td[data-label="级别"],
+.table td[data-label="已开"] { text-overflow: clip; white-space: nowrap; }
 tr.over td { background: var(--danger-soft); }
+/* 级别 ≥2 且未关闭：浅红底 + 3px 色条，与普通「待处理」拉开层级。 */
+tr.critical td { background: var(--danger-soft); box-shadow: inset 3px 0 0 var(--danger); }
+tr.critical td:first-child { padding-left: 14px; }
 </style>

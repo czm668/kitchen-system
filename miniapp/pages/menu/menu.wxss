@@ -1,5 +1,20 @@
 @import "../../templates/common.wxss";
 
+/* ============================================================================
+   点菜页样式（重构版）
+
+   与 app.wxss 暖色令牌同源，不引入第二套色。重构只做三件事：
+   1) 收敛强调色——一屏只有墨绿(--accent，主操作/选中/主推)与赤陶(--price，价格)；
+      原卖点的橙底橙字降级为中性脚注，主推标从橙底改为墨绿浅底。
+   2) 信息分层——菜名/价格为主，品类时长为次，卖点为脚注，加购落在卡片底行；
+      .dish__foot 用 margin-top:auto 固定到底，数量增减不会让卡片跳动。
+   3) 宽屏适配——通过 @media 在桌面宽窗口下把列表变两列并限制内容宽度，
+      避免小程序被 PC 微信拉伸后一列菜品被拉到一米长。
+   所有尺寸用 rpx（750rpx = 屏宽），桌面断点用 px（屏幕真实宽度）。
+   ========================================================================== */
+
+.menu-page { max-width: 100%; margin: 0 auto; }
+
 /* ---------------------------------------------------------------- 首屏横幅 */
 .hero {
   margin: 16rpx 24rpx 0;
@@ -11,7 +26,20 @@
 }
 .hero__img { width: 100%; height: 100%; display: block; }
 
-/* ---------------------------------------------------------------- 菜品卡 */
+/* ---------------------------------------------------------------- 搜索 */
+.search-wrap { padding: 20rpx 24rpx 8rpx; }
+.search__clear {
+  color: var(--text-2, #6b6355);
+  font-size: 24rpx;
+  padding: 0 8rpx;
+  flex-shrink: 0;
+}
+
+.section--menu { margin-top: 12rpx; }
+
+/* ---------------------------------------------------------------- 菜品列表 */
+.menu-list { padding-bottom: 8rpx; }
+
 .dish {
   display: flex;
   flex-direction: row;
@@ -20,11 +48,14 @@
   margin: 16rpx 24rpx;
   padding: 20rpx;
   box-shadow: var(--shadow, 0 8rpx 24rpx rgba(0,0,0,.05));
+  min-height: 190rpx;
+  box-sizing: border-box;
+  transition: transform .16s ease, box-shadow .16s ease, opacity .16s ease;
 }
-.dish--off { opacity: .62; }
-.dish:active { opacity: .72; }
+.dish--off { opacity: .6; }
+.dish:active { opacity: .78; }
 
-/* 缩略位固定 200×150rpx：一行两列信息对得齐，图片不致于把卡片撑得一高一低 */
+/* 缩略位固定 200×150rpx：一行信息对得齐，图片不致于把卡片撑得一高一低 */
 .dish__thumb {
   position: relative;
   width: 200rpx;
@@ -35,7 +66,7 @@
   background: var(--panel-2, #f1ebdd);
 }
 .dish__img { width: 100%; height: 100%; display: block; }
-/* 无图回退：一个安静的色块 + 品类字，比破图图标体面 */
+/* 无图回退：安静的色块 + 品类字，比破图图标体面 */
 .dish__ph {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
@@ -48,25 +79,30 @@
   color: #fff; font-size: 20rpx; line-height: 1.6;
   text-align: center;
 }
+/* 主推：由亮橙底改为墨绿浅底 + 墨绿字，和「选中/主操作」同一色系，
+   卡里就只剩墨绿与赤陶两种强调色，不再有第三种橙。 */
 .dish__flag {
   position: absolute; left: 8rpx; top: 8rpx;
-  background: rgba(178,104,10,.92);
+  background: rgba(31,77,58,.9);
   color: #fff; font-size: 20rpx; font-weight: 600;
   padding: 2rpx 10rpx; border-radius: 6rpx;
 }
 
 .dish__main {
   flex: 1;
-  min-width: 0;                 /* 关键：不加这行，长菜名会把价格顶出卡片 */
+  min-width: 0;                 /* 不加这行，长菜名会把价格顶出卡片 */
   margin-left: 20rpx;
   display: flex;
   flex-direction: column;
 }
-/* 菜名最多两行，超出截断——16 字以上在 320px 宽屏上本来就摆不开 */
+
+/* 主行：菜名（主）+ 价格（主）。价格 flex-shrink:0 永不被菜名挤掉 */
+.dish__line { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
 .dish__name {
   font-size: 30rpx;
   font-weight: 600;
   line-height: 1.35;
+  color: var(--text, #241f18);
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
@@ -77,22 +113,59 @@
   color: var(--price, #b4471f);
   font-weight: 700;
   font-size: 32rpx;
-  flex-shrink: 0;               /* 价格永不被菜名挤掉 */
+  flex-shrink: 0;
 }
-.dish__meta { color: var(--text-3, #988f7f); font-size: 22rpx; margin-top: 6rpx; }
-.dish__note {
+
+/* 次行：品类 · 时长 */
+.dish__meta { color: var(--text-2, #6b6355); font-size: 22rpx; margin-top: 6rpx; }
+
+/* 卖点脚注：可核实的一句话。降为中性色 + 左侧细线，
+   不再用橙底橙字与主推橙标叠成「两道橙」。 */
+.dish__selling {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: var(--orange, #b2680a);
-  background: rgba(178,104,10,.08);
-  border-radius: 8rpx;
-  padding: 4rpx 10rpx;
-  align-self: flex-start;
-  max-width: 100%;
+  color: var(--text-2, #6b6355);
+  padding-left: 12rpx;
+  border-left: 3rpx solid var(--line, #e6dfd0);
+  line-height: 1.4;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* 底行：沽清说明或加购控件。margin-top:auto 把它钉在卡片底部，
+   数量从 0→1 时出现减号和数字，但这一行高度不变，上方内容不跳动。 */
+.dish__foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 52rpx;
+  padding-top: 8rpx;
+}
+.dish__foot .stepper__btn { width: 48rpx; height: 48rpx; line-height: 44rpx; }
+
+/* ---------------------------------------------------------------- 结算栏 */
+.checkout-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  display: flex; flex-direction: row; align-items: center;
+  justify-content: space-between; gap: 20rpx;
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
+  background: rgba(255,253,248,.97);
+  box-shadow: 0 -1rpx 0 rgba(0,0,0,.06), 0 -12rpx 32rpx rgba(60,45,20,.07);
+}
+.checkout-bar__info { display: flex; flex-direction: column; line-height: 1.35; }
+.checkout-bar__qty { font-size: 24rpx; color: var(--text-2, #6b6355); font-weight: 600; }
+.checkout-bar__money { font-size: 24rpx; color: var(--text-2, #6b6355); margin-top: 2rpx; }
+.checkout-bar__cta {
+  flex-shrink: 0;
+  min-width: 220rpx;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 16rpx;
+  font-size: 30rpx;
+}
+.checkout-bar__arrow { font-size: 38rpx; margin-left: 8rpx; vertical-align: -2rpx; font-weight: 400; }
 
 /* ---------------------------------------------------------------- 详情弹层 */
 .sheet-mask {
@@ -113,6 +186,7 @@
   background: var(--line, #e6dfd0);
   margin: 0 auto 20rpx;
 }
+.sheet__head { display: flex; align-items: baseline; justify-content: space-between; }
 .sheet__img {
   width: 100%; height: 340rpx;
   border-radius: 16rpx; margin-top: 16rpx;
@@ -120,4 +194,25 @@
   /* 与菜品图同源的米白，aspectFit 留出的两侧不空得像破版 */
   background: linear-gradient(160deg, #f7f3ea, #ece6da);
 }
+.sheet__notice { margin: 20rpx 0; }
+.sheet__notice-line { margin-top: 8rpx; }
 @keyframes sheet-up { from { opacity: .4; } to { opacity: 1; } }
+
+/* ---------------------------------------------------------------- 桌面宽屏
+   PC 微信 / 开发者工具宽窗口下：菜品图不再被 rpx 等比放大到一米长。
+   限宽居中 + 两列网格，一屏能看到更多菜；横幅与结算栏同步收在内容宽度内。
+   真机窄屏不触发这些规则，行为与改造前一致。 */
+@media (min-width: 720px) {
+  .hero { height: 300rpx; }
+  .menu-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24rpx;
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+  .dish { margin: 12rpx 24rpx; }
+  .checkout-bar { justify-content: center; gap: 40rpx; }
+  .checkout-bar__info, .checkout-bar__cta { max-width: 560rpx; }
+  .sheet { max-width: 720px; margin: 0 auto; border-radius: 32rpx 32rpx 0 0; }
+}

@@ -1,6 +1,14 @@
 // 订单页：进行中 / 已完成分组 + 整单进度 + 逐菜状态 + 催菜 + 未读消息角标。
 // 后端只有「订单列表」接口，没有单笔详情；本页把整单数据存进 store 供详情页读，
 // 详情页再用同一个列表接口刷新，不额外编接口。
+//
+// ## setData 性能约定（2026-11-21 优化）
+// 催菜后有 30s 倒计时，旧版每秒 refreshUrgeText() 会深拷贝 activeOrders +
+// doneOrders 两组订单（逐字段复制），只为改一个按钮的倒计时文本。优化后：
+//   - 每个 item_id 在「订单组」里的位置建成索引 _urgeIndex，tickCd 走局部路径
+//     activeOrders[i].items[j].urge_text 更新，不再整表拷贝；
+//   - 2s 轮询 reload 重建订单时同步重建索引，保证索引与数据一致。
+// 行为不变（WXML 仍不用动态下标），只降低倒计时期间 setData 的数据量。
 var api = require('../../utils/api.js');
 var store = require('../../utils/store.js');
 var config = require('../../config.js');
@@ -28,6 +36,7 @@ Page({
     this._busy = { orders: false, notify: false };
     this._netFail = { orders: 0, notify: 0 };
     this._skip = { orders: 0, notify: 0 };
+    this._urgeIndex = {};   // item_id → [{list, oi, ii}]，倒计时的局部路径索引
     this._poll = setInterval(function () {
       if (that._busy.orders) { return; }
       if (that._skip.orders > 0) { that._skip.orders -= 1; return; }
@@ -73,9 +82,12 @@ Page({
       });
       // 最新的排前面
       active.reverse(); done.reverse();
+      var activeDeco = that.applyUrge(active);
+      var doneDeco = that.applyUrge(done);
+      that._rebuildUrgeIndex(activeDeco, doneDeco);
       that.setData({
-        activeOrders: that.applyUrge(active),
-        doneOrders: that.applyUrge(done),
+        activeOrders: activeDeco,
+        doneOrders: doneDeco,
         empty: all.length === 0, loading: false, error: ''
       });
       return true;
@@ -113,11 +125,19 @@ Page({
     });
   },
 
-  refreshUrgeText: function () {
-    this.setData({
-      activeOrders: this.applyUrge(this.data.activeOrders),
-      doneOrders: this.applyUrge(this.data.doneOrders)
+  // 重建 item_id → 位置索引。订单列表每 2s 可能被轮询重建，索引必须与数据同批。
+  _rebuildUrgeIndex: function (active, done) {
+    var idx = {};
+    [['activeOrders', active], ['doneOrders', done]].forEach(function (pair) {
+      (pair[1] || []).forEach(function (order, oi) {
+        (order.items || []).forEach(function (item, ii) {
+          var key = String(item.id);
+          if (!idx[key]) { idx[key] = []; }
+          idx[key].push({ list: pair[0], oi: oi, ii: ii });
+        });
+      });
     });
+    this._urgeIndex = idx;
   },
 
   loadNotifications: function () {
@@ -149,7 +169,7 @@ Page({
         cd[itemId] = config.URGE_COOLDOWN_SEC;
         that.setData({ urgeCd: cd });
         wx.showToast({ title: '已催菜（第 ' + data.urge_count + ' 次）', icon: 'none' });
-        that.reload();
+        that.reload();   // reload 会用新 cd 重建订单文本与索引
       })
       .catch(function (err) {
         // 429 才是真闸门（前端倒计时只是体验优化）
@@ -160,16 +180,34 @@ Page({
       });
   },
 
+  // 每秒递减冷却：走局部路径只更新倒计时单元格，不再整表拷贝订单。
   tickCd: function () {
     var cd = this.data.urgeCd;
     var keys = Object.keys(cd);
     if (!keys.length) { return; }
+    var patch = {};
+    var idx = this._urgeIndex || {};
     keys.forEach(function (key) {
-      cd[key] -= 1;
-      if (cd[key] <= 0) { delete cd[key]; }
+      var left = cd[key] - 1;
+      var cells = idx[key] || [];
+      if (left <= 0) {
+        delete cd[key];
+        cells.forEach(function (c) {
+          var base = c.list + '[' + c.oi + '].items[' + c.ii + '].';
+          patch[base + 'urge_text'] = '催菜';
+          patch[base + 'urge_disabled'] = false;
+        });
+      } else {
+        cd[key] = left;
+        cells.forEach(function (c) {
+          var base = c.list + '[' + c.oi + '].items[' + c.ii + '].';
+          patch[base + 'urge_text'] = left + 's';
+          patch[base + 'urge_disabled'] = true;
+        });
+      }
     });
-    this.setData({ urgeCd: cd });
-    this.refreshUrgeText();
+    patch.urgeCd = cd;
+    this.setData(patch);
   },
 
   openDetail: function (e) {

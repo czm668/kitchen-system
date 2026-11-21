@@ -53,7 +53,9 @@ const isNumeric = computed(() => {
     <div class="bottom">
       <span v-if="hint" class="hint">{{ hint }}</span>
       <span v-if="note" class="note">{{ note }}</span>
-      <span v-if="samples !== null" class="samples tiny muted">样本 {{ samples }}</span>
+      <!-- 样本为 0 时 note 已经说明「暂无样本」，再显示「样本 0」既重复又像是
+           技术黑话；对盯着屏幕的操作员来说一句话讲清即可。有样本时才显示计数。 -->
+      <span v-if="samples !== null && Number(samples) > 0" class="samples tiny muted">样本 {{ samples }}</span>
     </div>
   </div>
 </template>

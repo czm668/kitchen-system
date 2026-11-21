@@ -207,7 +207,7 @@ onMounted(() => {
         <div class="demo">
           <div class="demo-head">
             <span class="demo-title">演示账号</span>
-            <span class="tiny muted">口令 kitchen2026 · 点一行填入</span>
+            <span class="tiny hint">口令 kitchen2026 · 点一行填入</span>
           </div>
           <div class="demo-list">
             <button
@@ -233,7 +233,7 @@ onMounted(() => {
 .login-page {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
   background: var(--bg);
 }
 
@@ -244,7 +244,7 @@ onMounted(() => {
   --bp-bg: #15171d;
   --bp-bg-2: #0d0f13;
   --bp-text: #f5f5f7;
-  --bp-text-2: #a6abb8;
+  --bp-text-2: #c0c6d2;
   --bp-line: rgba(255, 255, 255, 0.09);
   --bp-fill: rgba(255, 255, 255, 0.05);
 
@@ -373,7 +373,7 @@ onMounted(() => {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: rgba(166, 171, 184, 0.8);
+  color: rgba(192, 198, 210, 0.88);
 }
 
 /* 深色主题下右侧是 #1a1a1c，左栏再压暗一档才能把两栏分开 */
@@ -393,7 +393,7 @@ onMounted(() => {
   padding: 48px 40px;
   background: var(--bg);
 }
-.form-inner { width: 100%; max-width: 408px; }
+.form-inner { width: 100%; max-width: 440px; }
 
 .theme-toggle {
   position: absolute;
@@ -412,7 +412,7 @@ onMounted(() => {
 .fp-head { margin-bottom: 26px; }
 .fp-head h1 {
   margin: 0;
-  font-size: 27px;
+  font-size: 30px;
   line-height: 1.25;
   letter-spacing: -0.015em;
 }
@@ -491,15 +491,16 @@ onMounted(() => {
   padding: 0 2px 8px;
 }
 .demo-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.demo-head .hint { color: var(--text-2); }
 
-.demo-list { display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; }
+.demo-list { display: flex; flex-direction: column; margin: 0 -8px; }
 .demo-row {
   display: grid;
-  grid-template-columns: 66px 68px minmax(0, 1fr);
+  grid-template-columns: 84px 92px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
   width: 100%;
-  padding: 8px;
+  padding: 10px 8px;
   border: none;
   border-radius: 8px;
   background: none;
@@ -507,6 +508,7 @@ onMounted(() => {
   text-align: left;
   transition: background 130ms ease, box-shadow 130ms ease;
 }
+.demo-row + .demo-row { border-top: 1px solid var(--line); }
 /* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
    一根 2px 竖条，键盘用户看不出自己在哪一行。 */
 .demo-row:hover {
@@ -517,11 +519,11 @@ onMounted(() => {
   background: var(--panel);
   box-shadow: var(--focus-ring), inset 2px 0 0 var(--accent);
 }
-.user { font-size: 12.5px; color: var(--accent-ink); font-weight: 600; }
-.role { font-size: 12.5px; color: var(--text-2); }
+.user { font-size: 13px; color: var(--accent-ink); font-weight: 600; }
+.role { font-size: 13px; color: var(--text-2); }
 .note {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

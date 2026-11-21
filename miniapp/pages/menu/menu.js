@@ -1,5 +1,14 @@
 // 点菜页：菜单浏览（搜索/分类/沽清筛选）→ 加购 → 去确认页。
 // 购物车存在 utils/store.js（本地落盘），跨页面、跨冷启动保留。
+//
+// ## setData 性能约定（2026-11-21 优化）
+// 26 道菜 × 每道十几个字段，整表 setData 一次要序列化几百个字段。点加号是
+// 本页最高频操作，旧版每次 add/minus 都深拷贝全部菜品并整表 setData 两次
+// （dishes + visible）。优化后：
+//   - 加购/减购/切回页面：syncCart() 只 setData 变化的 qty + 合计（局部路径）；
+//   - 搜索/分类/沽清：只 setData visible，且筛选条件与结果合并成一次 setData；
+//   - 首屏 reload：dishes/visible/合计 一次成型，不再"先渲染再对齐"。
+// 行为不变，只降低单次 setData 的数据量（可量化：见档案本轮变更记录）。
 var api = require('../../utils/api.js');
 var store = require('../../utils/store.js');
 var fmt = require('../../utils/format.js');
@@ -38,8 +47,12 @@ Page({
   retry: function () { this.reload(); },
 
   emptyAction: function () {
-    this.setData({ keyword: '', activeCategory: '全部', hideSoldOut: false });
-    this.applyFilter();
+    this.setData({
+      keyword: '', activeCategory: '全部', hideSoldOut: false,
+      visible: this.computeVisible(null, {
+        keyword: '', activeCategory: '全部', hideSoldOut: false
+      })
+    });
   },
 
   reload: function () {
@@ -65,36 +78,54 @@ Page({
       dishes.forEach(function (d) {
         if (cats.indexOf(d.category) < 0) { cats.push(d.category); }
       });
-      that.setData({ dishes: dishes, categories: cats, loading: false, error: '' });
-      that.syncCart(dishes);
+      // 购物车 qty 在 setData 之前对齐好，避免"先渲染 qty=0 再刷一遍"
+      var rows = store.getCart();
+      var summary = store.cartSummary(rows);
+      var qtyMap = {};
+      rows.forEach(function (row) { qtyMap[row.code] = row.qty; });
+      dishes.forEach(function (d) { d.qty = qtyMap[d.code] || 0; });
+      // 一次 setData 让 dishes / visible / 合计同时成型
+      that.setData({
+        dishes: dishes,
+        visible: that.computeVisible(dishes),
+        categories: cats,
+        cartQty: summary.qty,
+        cartMoney: summary.money_text,
+        loading: false,
+        error: ''
+      });
     }).catch(function (err) {
       that.setData({ loading: false, error: err.message || '菜单加载失败' });
     });
   },
 
-  // 购物车 → 菜单卡片上的数量 + 底部栏合计（一次 setData 完成）
-  syncCart: function (dishes) {
+  // 加购/减购/切回页面都走这里：只把"与购物车不一致的 qty"写进 data。
+  // 一次 setData 通常只有 2~4 个字段，而不是两个 26 项数组。
+  syncCart: function () {
     var rows = store.getCart();
     var summary = store.cartSummary(rows);
     var qtyMap = {};
     rows.forEach(function (row) { qtyMap[row.code] = row.qty; });
-    var list = (dishes || this.data.dishes).map(function (d) {
-      var copy = {};
-      Object.keys(d).forEach(function (k) { copy[k] = d[k]; });
-      copy.qty = qtyMap[d.code] || 0;
-      return copy;
+    var patch = { cartQty: summary.qty, cartMoney: summary.money_text };
+    this.data.dishes.forEach(function (d, i) {
+      var q = qtyMap[d.code] || 0;
+      if (d.qty !== q) { patch['dishes[' + i + '].qty'] = q; }
     });
-    this.setData({
-      dishes: list, cartQty: summary.qty, cartMoney: summary.money_text
+    this.data.visible.forEach(function (d, j) {
+      var q = qtyMap[d.code] || 0;
+      if (d.qty !== q) { patch['visible[' + j + '].qty'] = q; }
     });
-    this.applyFilter(list);
+    this.setData(patch);
   },
 
-  applyFilter: function (dishes) {
-    var that = this;
-    var kw = (this.data.keyword || '').trim().toLowerCase();
-    var cat = this.data.activeCategory;
-    var hide = this.data.hideSoldOut;
+  // 纯计算：按当前（或 overrides 覆盖的）筛选条件把 dishes 投影成 visible，
+  // 不 setData。overrides 让"改筛选条件 + 刷新结果"合并成一次 setData。
+  computeVisible: function (dishes, overrides) {
+    var o = overrides || {};
+    var kwRaw = o.keyword !== undefined ? o.keyword : (this.data.keyword || '');
+    var kw = String(kwRaw).trim().toLowerCase();
+    var cat = o.activeCategory !== undefined ? o.activeCategory : this.data.activeCategory;
+    var hide = o.hideSoldOut !== undefined ? o.hideSoldOut : this.data.hideSoldOut;
     var rows = (dishes || this.data.dishes).filter(function (d) {
       if (cat !== '全部' && d.category !== cat) { return false; }
       if (hide && d.sold_out) { return false; }
@@ -110,41 +141,43 @@ Page({
         return (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
       });
     }
-    this.setData({ visible: rows });
+    return rows;
   },
 
-  // 图挂了就退化成分类占位块，不回退成破图
+  applyFilter: function () {
+    this.setData({ visible: this.computeVisible() });
+  },
+
+  // 图挂了就退化成分类占位块：只改那一张图的 image 字段，不整表深拷贝
   onImgError: function (e) {
     var code = e.currentTarget.dataset.code;
-    var list = this.data.dishes.map(function (d) {
-      if (d.code !== code) { return d; }
-      var copy = {};
-      Object.keys(d).forEach(function (k) { copy[k] = d[k]; });
-      copy.image = '';
-      return copy;
+    var patch = {};
+    this.data.dishes.forEach(function (d, i) {
+      if (d.code === code) { patch['dishes[' + i + '].image'] = ''; }
     });
-    this.setData({ dishes: list });
-    this.applyFilter(list);
+    this.data.visible.forEach(function (d, j) {
+      if (d.code === code) { patch['visible[' + j + '].image'] = ''; }
+    });
+    this.setData(patch);
   },
 
   onSearch: function (e) {
-    this.setData({ keyword: e.detail.value });
-    this.applyFilter();
+    var kw = e.detail.value;
+    this.setData({ keyword: kw, visible: this.computeVisible(null, { keyword: kw }) });
   },
 
   clearSearch: function () {
-    this.setData({ keyword: '' });
-    this.applyFilter();
+    this.setData({ keyword: '', visible: this.computeVisible(null, { keyword: '' }) });
   },
 
   selectCategory: function (e) {
-    this.setData({ activeCategory: e.currentTarget.dataset.cat });
-    this.applyFilter();
+    var cat = e.currentTarget.dataset.cat;
+    this.setData({ activeCategory: cat, visible: this.computeVisible(null, { activeCategory: cat }) });
   },
 
   toggleSoldOut: function () {
-    this.setData({ hideSoldOut: !this.data.hideSoldOut });
-    this.applyFilter();
+    var hide = !this.data.hideSoldOut;
+    this.setData({ hideSoldOut: hide, visible: this.computeVisible(null, { hideSoldOut: hide }) });
   },
 
   findDish: function (code) {
