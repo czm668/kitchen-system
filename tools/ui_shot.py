@@ -140,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--wait", type=float, default=3.0, help="每页渲染等待秒")
+    parser.add_argument("--theme", choices=("light", "dark"), default="light",
+                        help="页面主题（App.vue 仅本机支持 ?theme= 覆盖）")
     args = parser.parse_args(argv)
     out = (ROOT / args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -179,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                 # 整页导航 + `?autologin`（App.vue 原生支持）：比「登录后改 hash」
                 # 更稳——后者会被启动期的 bootstrap 覆盖回默认路由，三页截成一张。
                 cdp.call("Page.navigate", {
-                    "url": f"{args.base}/?autologin#/{route}"})
+                    "url": f"{args.base}/?autologin&theme={args.theme}#/{route}"})
                 time.sleep(args.wait)
                 shot = cdp.call("Page.captureScreenshot", {"format": "png"})
                 target = out / f"{route}.png"

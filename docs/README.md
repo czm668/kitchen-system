@@ -25,7 +25,7 @@
 | [`10_顾客画像与AI客服扩展设计.md`](10_顾客画像与AI客服扩展设计.md) | 意图分流、能办事就不建工单、补偿审批的双人复核 | `src/kitchen/guest/` |
 | [`11_经营账本扩展设计.md`](11_经营账本扩展设计.md) | 订单/客诉之外的第三本账：收入、成本、毛利 | `src/kitchen/finance/` |
 | [`12_食安合规凭证扩展设计.md`](12_食安合规凭证扩展设计.md) | 把 17 条主线串成一条可举证的证据链 | `src/kitchen/compliance/` |
-| [`13_多融合AI中枢设计.md`](13_多融合AI中枢设计.md) | 七个 AI 场景共用 provider + 护栏 + 审计，新增场景只写 AdvSpec | `src/kitchen/ai/` |
+| [`13_多融合AI中枢设计.md`](13_多融合AI中枢设计.md) | 八个 AI 场景（4 新增 + 4 既有）共用 provider + 护栏 + 审计，新增场景只写 AdvSpec | `src/kitchen/ai/` |
 | [`14_菜单视觉与门店物料设计.md`](14_菜单视觉与门店物料设计.md) | 菜单首屏层级、主推位口径、菜品图与物料资产（提示词/换配/包体预算）、图片规范自定口径 | `miniapp/pages/menu/` + `tools/menu_assets.py` |
 | [`功能证据矩阵.md`](功能证据矩阵.md) / [`requirements.json`](requirements.json) | 17 条功能的证据类型、AI 融合槽位、规模数字单一数据源 | 人读表 + 机器源 |
 | [`vision_model_metrics.json`](vision_model_metrics.json) | YOLO 模型指标（各类别 AP / mAP / 验证集缺口）唯一数据源，内容锚点溯源到 `var/train.log` | 答辩 + 论文图表；`tools/vision_model_report.py` 生成报告 |
