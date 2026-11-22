@@ -92,10 +92,18 @@ class TestAssess:
         assert r["owner"] == "值班组长"
         assert r["promise_min"] > 0
 
-    def test_每个原因码都有话术与责任人(self):
+    def test_每个原因码都有可渲染话术与一致的责任人承诺(self):
         for code in handoff.CODES:
-            assert handoff._LINES[code] is not None
-            assert handoff._OWNERS[code]
+            owner, promise_min = handoff._OWNERS[code]
+            line = handoff._LINES[code]
+            if code == "normal":
+                assert (owner, promise_min, line) == ("", 0, "")
+                continue
+            assert owner and promise_min > 0
+            assert "{m}" in line
+            rendered = line.format(m=promise_min)
+            assert "{m}" not in rendered
+            assert str(promise_min) in rendered
 
     def test_话术不承诺赔退且不含空头时间(self):
         """对客话术只承诺「谁几分钟到场」，不许承诺「退/免/马上」。"""
