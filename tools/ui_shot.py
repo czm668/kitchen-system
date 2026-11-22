@@ -124,7 +124,9 @@ def _wait_cdp(port: int, timeout: float = 20.0) -> str:
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/json/list", timeout=2) as resp:
                 for target in json.loads(resp.read()):
-                    if target.get("type") == "page" and target.get("webSocketDebuggerUrl"):
+                    if (target.get("type") == "page"
+                            and target.get("url", "").startswith(("http://", "https://", "about:"))
+                            and target.get("webSocketDebuggerUrl")):
                         return target["webSocketDebuggerUrl"]
         except OSError:
             time.sleep(0.4)
@@ -149,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     profile = out / "edge-profile"
     profile.mkdir(exist_ok=True)
     proc = subprocess.Popen([
-        EDGE, "--headless", "--disable-gpu", "--no-first-run",
+        EDGE, "--headless=new", "--disable-gpu", "--no-first-run",
+        "--no-default-browser-check", "--disable-sync",
         f"--remote-debugging-port={args.cdp_port}",
         f"--user-data-dir={profile}",
         f"--window-size={args.width},{args.height}", "about:blank",
