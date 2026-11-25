@@ -1,0 +1,33 @@
+-- 020 AI 事件并账：模型调用、策略裁决、执行回执、人工介入、撤回共用一条链。
+-- llm_runs 仍保留原始调用审计；本表是跨场景的人力负担与动作价签事实源。
+CREATE TABLE IF NOT EXISTS ai_events (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  event_uid VARCHAR(64) NOT NULL,
+  scenario VARCHAR(32) NOT NULL,
+  prompt_version VARCHAR(64) NOT NULL,
+  proposal_hash VARCHAR(64),
+  policy_decision VARCHAR(24),
+  price_tag VARCHAR(8),
+  result_enum VARCHAR(24) NOT NULL,
+  audit_id VARCHAR(64),
+  work_order_id VARCHAR(64),
+  actor VARCHAR(64) NOT NULL,
+  mode VARCHAR(8),
+  model VARCHAR(64),
+  degraded_reason VARCHAR(64),
+  rollback_of VARCHAR(64),
+  llm_call TINYINT NOT NULL DEFAULT 0,
+  rule_hit TINYINT NOT NULL DEFAULT 0,
+  auto_executed TINYINT NOT NULL DEFAULT 0,
+  human_intervention TINYINT NOT NULL DEFAULT 0,
+  pending_delta INT NOT NULL DEFAULT 0,
+  latency_ms INT NOT NULL DEFAULT 0,
+  detail JSON,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  UNIQUE KEY uk_ai_events_uid (event_uid),
+  KEY idx_ai_events_scenario_ts (scenario, created_at),
+  KEY idx_ai_events_result_ts (result_enum, created_at),
+  KEY idx_ai_events_version_ts (prompt_version, created_at),
+  KEY idx_ai_events_proposal (proposal_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
