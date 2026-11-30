@@ -34,9 +34,13 @@ __all__ = ["AuditEntry", "AuditLog", "MASK_TEXT"]
 
 MASK_TEXT = "***"
 
-#: 这些键不落审计原文。名字里带 pass/token/secret 的一律脱敏，
-#: 用子串匹配而不是精确匹配：`new_password` / `api_token` 都得覆盖到。
-_MASK_KEYS = ("password", "passwd", "token", "secret", "authorization")
+#: 这些键不落审计原文。用子串匹配覆盖 `new_password` / `api_token` 等变体；
+#: review_lint 的 RL003 会锁住基础键，并检查审计里的敏感字面量键。
+_MASK_KEYS = (
+    "password", "passwd", "pwd", "token", "secret", "authorization",
+    "credential", "api_key", "apikey", "private_key", "openid", "open_id",
+    "phone", "mobile",
+)
 
 
 def _mask(value: Any) -> Any:

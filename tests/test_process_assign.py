@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -149,6 +150,107 @@ class TestFakeMatcher:
         board.occupy(1, 1, item_id=item.id)
         assert board.assigned_staff() == {}
         assert board.dispatch_summary()["assigned"] == {}
+
+
+# ================================================================ 运行态恢复
+class TestRuntimeRestore:
+    def test_快照恢复已派单未上灶的预约与厨师(self):
+        clock, repo, orders, board = make_board(
+            FakeMatcher(qualified=frozenset({1, 3}), pool=frozenset({1, 3}))
+        )
+        orders.place_order(table_id=1, items=[("D-QJRS", 1)])
+        orders.place_order(table_id=2, items=[("D-QJRS", 1)])
+        board.dispatch_pending()
+        expected_assigned = board.assigned_staff()
+        expected_staff = {station_id: board.reserved_staff(station_id)
+                          for station_id in (1, 2)}
+        assert expected_assigned
+
+        # 经过 JSON 往返，覆盖对象键从 int 变为 str 的真实重启路径。
+        snapshot = json.loads(json.dumps(board.export_runtime(), ensure_ascii=False))
+        restored = DispatchBoard(repo, orders, clock=clock,
+                                 matcher=FakeMatcher(qualified=frozenset({1, 3}),
+                                                     pool=frozenset({1, 3})))
+        restored.restore_runtime(snapshot)
+
+        assert restored.assigned_staff() == expected_assigned
+        assert {station_id: restored.reserved_staff(station_id)
+                for station_id in (1, 2)} == expected_staff
+        for staff_id in (1, 3):
+            assert restored.assignments_of(staff_id) == board.assignments_of(staff_id)
+
+    def test_快照保留转派与撤销指派的语义(self):
+        clock, repo, orders, board = make_board(
+            FakeMatcher(qualified=frozenset({1, 2, 3}), pool=frozenset({1, 3}))
+        )
+        first = orders.place_order(table_id=1, items=[("D-QJRS", 1)]).items[0]
+        second = orders.place_order(table_id=2, items=[("D-QJRS", 1)]).items[0]
+        board.dispatch_pending()
+        board.takeover(first.id, 2, reason="离岗转派")
+        assert board.release_assignment(second.id) == 3
+
+        snapshot = json.loads(json.dumps(board.export_runtime(), ensure_ascii=False))
+        restored = DispatchBoard(repo, orders, clock=clock,
+                                 matcher=FakeMatcher(qualified=frozenset({1, 2, 3}),
+                                                     pool=frozenset({1, 3})))
+        restored.restore_runtime(snapshot)
+
+        assert restored.reserved_staff(1) == 2
+        assert restored.reserved_staff(2) is None
+        assert restored.assignments_of(2) == (first.id,)
+        assert restored.assignments_of(3) == ()
+        assert restored.assigned_staff() == {first.id: 2}
+
+    def test_派单严格写快照包含预约与指派(self):
+        _clock, _repo, orders, board = make_board(
+            FakeMatcher(qualified=frozenset({1}), pool=frozenset({1}))
+        )
+        item = orders.place_order(table_id=1, items=[("D-QJRS", 1)]).items[0]
+        captured = []
+
+        def capture(_order, event):
+            if event.detail.get("action") == "dispatch":
+                captured.append(board.export_runtime())
+
+        orders._sink = capture
+        board.dispatch_pending()
+
+        assert captured[-1]["reserved"] == {1: item.id}
+        assert captured[-1]["assigned"] == {item.id: 1}
+
+    def test_派单严格写失败回滚预约与指派(self):
+        _clock, _repo, orders, board = make_board(
+            FakeMatcher(qualified=frozenset({1}), pool=frozenset({1}))
+        )
+        item = orders.place_order(table_id=1, items=[("D-QJRS", 1)]).items[0]
+
+        def fail_sink(_order, _event):
+            raise OSError("dispatch sink failed")
+
+        orders._sink = fail_sink
+        with pytest.raises(OSError, match="dispatch sink failed"):
+            board.dispatch_pending()
+
+        assert item.state is ItemState.PENDING
+        assert board.station_state(1) == "idle"
+        assert board.assigned_staff() == {}
+        assert board.reserved_staff(1) is None
+
+    def test_旧快照仍从订单重建预约(self):
+        clock, repo, orders, board = make_board(
+            FakeMatcher(qualified=frozenset({1}), pool=frozenset({1}))
+        )
+        orders.place_order(table_id=1, items=[("D-QJRS", 1)])
+        board.dispatch_pending()
+
+        restored = DispatchBoard(repo, orders, clock=clock,
+                                 matcher=FakeMatcher(qualified=frozenset({1}),
+                                                     pool=frozenset({1})))
+        restored.restore_runtime([])
+
+        assert restored.station_state(1) == "reserved"
+        assert restored.reserved_staff(1) is None
+        assert restored.assigned_staff() == {}
 
 
 # ================================================================ 接真人员域

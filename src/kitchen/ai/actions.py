@@ -30,9 +30,9 @@ SILENT_ARCHIVE，模型无裁决权。
 ## 两条铁律
 
 1. **核验不过，零执行**。幻觉方案不会留下任何工单或指派。
-2. **执行走既有通道**。建单用 `RuleTicketBoard.open`、派单用
-   `api.actions.dispatch`、客诉用 `api.guest_api.GUEST_ACTIONS`——AI 不直接
-   写库、不绕过权限层，摘掉 AI 整条链业务照常运行。
+2. **执行走既有通道**。建单用 `RuleTicketBoard.open`、派单用应用服务，
+   工单/客诉/沽清经组合根注入的窄命令端口调用既有 handler——AI 不直接写库、
+   不绕过权限层，摘掉 AI 整条链业务照常运行。
 """
 from __future__ import annotations
 
@@ -47,7 +47,8 @@ log = logging.getLogger("kitchen.ai.actions")
 __all__ = [
     "verify_proposal", "execute_proposal", "execute_with_fallback",
     "ActionSpec", "ACTION_REGISTRY", "validate_actions", "execute_actions",
-    "AI_TICKET_TYPE",
+    "dispatch_executor", "ticket_ack_executor", "ticket_close_executor",
+    "guest_review_executor", "sold_out_executor", "AI_TICKET_TYPE",
 ]
 
 #: AI 建议开的工单类型——与规则告警单分键，避免去重键冲突。
@@ -60,7 +61,7 @@ class ActionSpec:
     """一个可执行动作的声明：价签、权限、核验器、执行器。
 
     `verify(action, facts) -> 错误列表`；`execute(state, action, facts, actor, session) -> 结果 dict`。
-    执行器只调既有 service / api handler，不写库。
+    执行器只调既有 service / command port，不写库。
     """
     name: str
     price_tag: str  # "T0" | "T1" | "T2"（T3 不登记进注册表）
@@ -175,7 +176,7 @@ def _exec_open_ticket(state, action, facts, actor, session) -> dict[str, Any]:
     ticket = board.open(
         rule_id=str(action.get("rule_id") or "ai:anomaly"),
         metric=str(action.get("metric") or ""),
-        ticket_type=str(action.get("ticket_type") or AI_TICKET_TYPE),
+        ticket_type=AI_TICKET_TYPE,
         level=int(action.get("level") or 2),
         message=f"[AI 归因] {message}｜依据：{', '.join(refs[:4])}",
     )
@@ -209,56 +210,90 @@ def _exec_urge_item(state, action, facts, actor, session) -> dict[str, Any]:
     return {"type": "urge_item", "result": "urged", "item_id": iid}
 
 
-def _exec_dispatch_item(state, action, facts, actor, session) -> dict[str, Any]:
-    """T2：走 api.actions 既有 handler（权限/审计/事件都由它负责）。"""
-    from ..api.actions import dispatch as api_dispatch
+def dispatch_executor(dispatch_orders):
+    def execute(state, action, facts, actor, session) -> dict[str, Any]:
+        from ..application.order_dispatch import DispatchCommand
 
-    iid, sid = int(action.get("item_id")), int(action.get("station_id"))
-    result = api_dispatch("order.dispatch", state, session,
-                          {"item_id": str(iid)},
-                          {"station_id": sid, "source": "ai_hint"})
-    item = result.get("item") or {}
-    return {"type": "dispatch_item", "result": "dispatched",
-            "item_id": iid, "station_id": sid, "state": item.get("state")}
+        iid, sid = int(action.get("item_id")), int(action.get("station_id"))
+        _, item = dispatch_orders.dispatch(DispatchCommand(
+            item_id=iid,
+            station_id=sid,
+            actor=str(getattr(session, "subject", "") or actor or "ai"),
+            role=str(getattr(session, "role", "") or "ai"),
+            channel="web",
+            source="ai_hint",
+        ))
+        return {"type": "dispatch_item", "result": "dispatched",
+                "item_id": iid, "station_id": sid, "state": item.state.value}
+
+    return execute
+
+
+def _exec_dispatch_item(state, action, facts, actor, session) -> dict[str, Any]:
+    service = getattr(state, "order_dispatch", None)
+    if service is None:
+        raise RuntimeError("派单应用服务未装配")
+    return dispatch_executor(service)(state, action, facts, actor, session)
+
+
+def ticket_ack_executor(commands):
+    def execute(state, action, facts, actor, session) -> dict[str, Any]:
+        tid = str(action.get("ticket_id") or "")
+        commands.acknowledge(tid, actor=session, source="ai_hint")
+        return {"type": "ticket_ack", "result": "acked", "ticket_id": tid}
+
+    return execute
+
+
+def ticket_close_executor(commands):
+    def execute(state, action, facts, actor, session) -> dict[str, Any]:
+        tid = str(action.get("ticket_id") or "")
+        commands.close(
+            tid, actor=session,
+            note=str(action.get("note") or "AI 建议复核后关单"),
+            source="ai_hint",
+        )
+        return {"type": "ticket_close", "result": "closed", "ticket_id": tid}
+
+    return execute
+
+
+def guest_review_executor(reviews):
+    def execute(state, action, facts, actor, session) -> dict[str, Any]:
+        cid = str(action.get("complaint_id") or "")
+        result = reviews.review(
+            cid, actor=session, evidence_ids=action.get("evidence_ids") or [],
+            note=str(action.get("note") or "AI 建议核实"),
+        )
+        return {"type": "guest_review", "result": "reviewed", "complaint_id": cid,
+                "state": (result.get("complaint") or {}).get("state")}
+
+    return execute
+
+
+def sold_out_executor(commands):
+    def execute(state, action, facts, actor, session) -> dict[str, Any]:
+        did = int(action.get("dish_id"))
+        commands.mark_sold_out(did, actor=session, source="ai_hint")
+        return {"type": "sold_out", "result": "sold_out", "dish_id": did}
+
+    return execute
 
 
 def _exec_ticket_ack(state, action, facts, actor, session) -> dict[str, Any]:
-    from ..api.actions import dispatch as api_dispatch
-
-    tid = str(action.get("ticket_id") or "")
-    api_dispatch("ticket.ack", state, session, {"ticket_id": tid},
-                 {"source": "ai_hint"})
-    return {"type": "ticket_ack", "result": "acked", "ticket_id": tid}
+    raise RuntimeError("工单命令端口未装配")
 
 
 def _exec_ticket_close(state, action, facts, actor, session) -> dict[str, Any]:
-    from ..api.actions import dispatch as api_dispatch
-
-    tid = str(action.get("ticket_id") or "")
-    api_dispatch("ticket.close", state, session, {"ticket_id": tid},
-                 {"note": str(action.get("note") or "AI 建议复核后关单"),
-                  "source": "ai_hint"})
-    return {"type": "ticket_close", "result": "closed", "ticket_id": tid}
+    raise RuntimeError("工单命令端口未装配")
 
 
 def _exec_guest_review(state, action, facts, actor, session) -> dict[str, Any]:
-    from ..api.guest_api import GUEST_ACTIONS
-
-    cid = str(action.get("complaint_id") or "")
-    result = GUEST_ACTIONS["review"](state, session, {"complaint_id": cid},
-                                     {"evidence_ids": action.get("evidence_ids") or [],
-                                      "note": str(action.get("note") or "AI 建议核实")})
-    return {"type": "guest_review", "result": "reviewed", "complaint_id": cid,
-            "state": (result.get("complaint") or {}).get("state")}
+    raise RuntimeError("客诉核实端口未装配")
 
 
 def _exec_sold_out(state, action, facts, actor, session) -> dict[str, Any]:
-    from ..api.actions import dispatch as api_dispatch
-
-    did = int(action.get("dish_id"))
-    api_dispatch("dish.soldout", state, session, {"dish_id": str(did)},
-                 {"sold_out": True, "source": "ai_hint"})
-    return {"type": "sold_out", "result": "sold_out", "dish_id": did}
+    raise RuntimeError("沽清命令端口未装配")
 
 
 #: 回执口径：只有这些 result 才算"真的改了业务状态"。
@@ -343,7 +378,9 @@ def verify_proposal(proposal: Mapping[str, Any] | None,
 def execute_proposal(state: Any, proposal: Mapping[str, Any],
                      facts: Mapping[str, Any], *, actor: str = "ai",
                      session: Any = None,
-                     allowed: set[str] | None = None) -> dict[str, Any]:
+                     allowed: set[str] | None = None,
+                     executors: Mapping[str, Callable[..., dict[str, Any]]] | None = None,
+                     ) -> dict[str, Any]:
     """核验通过后执行方案。返回逐动作结果与业务回执（工单号、指派人）。"""
     ok, errors = validate_actions(proposal, facts, allowed=allowed)
     if not ok:
@@ -368,7 +405,7 @@ def execute_proposal(state: Any, proposal: Mapping[str, Any],
                 results.append({"type": kind, "result": "blocked",
                                 "error": "T2 价签动作需要真人会话"})
                 continue
-            from ..api.auth import PermissionDenied, require
+            from ..application.permissions import PermissionDenied, require
 
             try:
                 require(getattr(session, "role", ""), spec.permission)
@@ -379,9 +416,10 @@ def execute_proposal(state: Any, proposal: Mapping[str, Any],
         enriched = dict(action)
         if new_ticket_id is not None:
             enriched["_new_ticket_id"] = new_ticket_id
+        executor = (executors or {}).get(kind) or spec.execute
         try:
-            out = spec.execute(state, enriched, {**facts, "evidence_refs": refs},
-                               actor, session)
+            out = executor(state, enriched, {**facts, "evidence_refs": refs},
+                           actor, session)
         except Exception as exc:  # pragma: no cover - 业务异常不该抛到前端
             log.warning("AI 动作执行失败 type=%s", kind, exc_info=True)
             out = {"type": kind, "result": "failed", "error": str(exc)[:120]}
@@ -436,10 +474,11 @@ def execute_proposal(state: Any, proposal: Mapping[str, Any],
 def execute_actions(state: Any, proposal: Mapping[str, Any],
                     facts: Mapping[str, Any], *, actor: str = "ai",
                     session: Any = None, allowed: set[str] | None = None,
+                    executors: Mapping[str, Callable[..., dict[str, Any]]] | None = None,
                     audit_action: str = "ai.action_execute") -> dict[str, Any]:
     """通用执行入口（T1+T2）。`execute_proposal` 的别名，保留语义清晰。"""
     out = execute_proposal(state, proposal, facts, actor=actor, session=session,
-                           allowed=allowed)
+                           allowed=allowed, executors=executors)
     if audit_action != "ai.action_execute" and out.get("attempted"):
         audit = getattr(state, "audit", None)
         if audit is not None and hasattr(audit, "record"):
@@ -458,16 +497,18 @@ def execute_actions(state: Any, proposal: Mapping[str, Any],
 def execute_with_fallback(state: Any, proposal: Mapping[str, Any] | None,
                           facts: Mapping[str, Any], fallback: Mapping[str, Any],
                           *, actor: str = "ai", session: Any = None,
-                          allowed: set[str] | None = None) -> dict[str, Any]:
+                          allowed: set[str] | None = None,
+                          executors: Mapping[str, Callable[..., dict[str, Any]]] | None = None,
+                          ) -> dict[str, Any]:
     """AI 方案核验不过时用离线保守方案执行——闭环不断，但标记降级。"""
     ok, errors = validate_actions(proposal, facts, allowed=allowed)
     if ok:
         out = execute_proposal(state, proposal, facts, actor=actor, session=session,
-                               allowed=allowed)
+                               allowed=allowed, executors=executors)
         out["fallback_used"] = False
         return out
     out = execute_proposal(state, fallback, facts, actor=actor, session=session,
-                           allowed=allowed)
+                           allowed=allowed, executors=executors)
     out["fallback_used"] = True
     out["rejected_reasons"] = errors
     return out

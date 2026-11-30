@@ -157,25 +157,94 @@ class RuntimeRecorder(BusinessRecorderMixin):
             "frames_written": self.frames_written,
             "events_written": self.events_written,
             "business_writes": self.business_writes,
+            # A23 收口：接口自证写路径覆盖，不再靠文档口头解释"2 表 / 50 表"
+            "write_paths": self.write_paths(),
+            "write_paths_count": len(self.write_paths()),
             "write_failures": self.write_failures,
         }
 
     def order_id_bounds(self) -> tuple[int, int]:
-        """运行时库里 `orders` / `order_items` 的当前最大主键（取不到返回 0,0）。
-
-        启动时用它对齐内存里的自增游标。订单只存在于内存、库是写穿镜像，
-        重启后游标从 1 重新开始，会覆盖上次运行留下的行——所以必须先读库。
-        库还没建表（首次启动、迁移未跑完）时按 (0, 0) 处理，不影响启动。
-        """
+        """读取订单主键高水位；查询失败必须拒绝启动，不能按空库处理。"""
         def _max(table: str) -> int:
             rows = self.conn.query(f"SELECT COALESCE(MAX(id), 0) FROM {table}", [])
             return int(rows[0][0] or 0) if rows else 0
 
-        try:
-            with self._lock:
-                return _max("orders"), _max("order_items")
-        except Exception:  # noqa: BLE001 - 读不到只是少对齐一次，不该阻断启动
-            return (0, 0)
+        with self._lock:
+            return _max("orders"), _max("order_items")
+
+    def order_runtime(self) -> dict[str, Any]:
+        """读取订单写穿镜像；历史菜品元数据以 placement 事件快照为准。"""
+        with self._lock:
+            orders = self.conn.query(
+                "SELECT id, order_no, table_id, source, state, version, "
+                "promised_at, created_at, updated_at FROM orders ORDER BY id", [])
+            items = self.conn.query(
+                "SELECT id, order_id, dish_id, qty, state, urge_count, "
+                "station_id, note, created_at FROM order_items ORDER BY id", [])
+            events = self.conn.query(
+                "SELECT id, order_id, from_state, to_state, actor, channel, "
+                "client_event_id, detail, ts FROM order_events ORDER BY id", [])
+        item_rows: dict[int, list[dict[str, Any]]] = {}
+        for row in items:
+            item = dict(zip(("id", "order_id", "dish_id", "qty", "state",
+                             "urge_count", "station_id", "note", "created_at"), row))
+            item_rows.setdefault(int(item["order_id"]), []).append(item)
+        event_rows: dict[int, list[dict[str, Any]]] = {}
+        placements: dict[int, dict[str, Any]] = {}
+        idem: list[dict[str, Any]] = []
+        for row in events:
+            values = dict(zip(("id", "order_id", "from_state", "to_state", "actor",
+                               "channel", "client_event_id", "detail", "ts"), row))
+            detail = values.get("detail")
+            if isinstance(detail, str):
+                try:
+                    values["detail"] = json.loads(detail)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"订单事件 {values['id']} 的 detail 损坏") from exc
+            values["_row_id"] = int(values.pop("id"))
+            values["_event_seq"] = (values.get("detail") or {}).get("_event_seq")
+            order_id = int(values["order_id"])
+            event_rows.setdefault(order_id, []).append(values)
+            if (values.get("detail") or {}).get("action") == "place":
+                placements[order_id] = values["detail"]
+            if values.get("client_event_id"):
+                idem.append({"channel": values["channel"],
+                             "event_id": values["client_event_id"],
+                             "order_id": order_id,
+                             "request_snapshot": (values.get("detail") or {}).get(
+                                 "request_snapshot")})
+        for rows in event_rows.values():
+            for position, event in enumerate(rows, 1):
+                event["_sort_seq"] = (int(event["_event_seq"])
+                                      if event["_event_seq"] is not None else position)
+            rows.sort(key=lambda event: (event["_sort_seq"], event["_row_id"]))
+            for event in rows:
+                event.pop("_row_id", None)
+                event.pop("_event_seq", None)
+                event.pop("_sort_seq", None)
+        order_rows = []
+        for row in orders:
+            order = dict(zip(("id", "order_no", "table_id", "source", "state",
+                              "version", "promised_at", "created_at", "updated_at"), row))
+            order_id = int(order["id"])
+            order["items"] = item_rows.get(order_id, [])
+            snapshots = {
+                int(item["id"]): item
+                for item in (placements.get(order_id, {}).get("item_snapshots") or [])
+            }
+            for item in order["items"]:
+                saved = snapshots.get(int(item["id"]), {})
+                # order_items 表没有历史名称/配方/单价列；placement 事件是唯一快照。
+                # 缺失时显式保留 unknown，阻止恢复层回退到当前目录或把价格当成 0。
+                item["dish_name"] = saved.get("dish_name") or ""
+                item["recipe_id"] = saved.get("recipe_id")
+                item["unit_price"] = saved.get("unit_price")
+            order_rows.append(order)
+        return {"orders": order_rows,
+                "events": [event for key in sorted(event_rows) for event in event_rows[key]],
+                "idem": idem,
+                "next_order": max((int(row["id"]) for row in order_rows), default=0) + 1,
+                "next_item": max((int(row[0]) for row in items), default=0) + 1}
 
     def readings_history(
         self,

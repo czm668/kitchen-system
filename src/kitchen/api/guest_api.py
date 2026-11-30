@@ -249,7 +249,7 @@ GUEST_ACTIONS: dict[str, Callable] = {
 
 # ---------------------------------------------------------------- 注册
 def register_guest_routes(router) -> None:
-    """由 `Router._register()` 末尾调用。权限点见 `api/auth.py::_PERMISSIONS`。"""
+    """由 `Router._register()` 末尾调用。权限点见 `application.permissions`。"""
 
     def _cust(name: str) -> Callable:
         def handler(state, session, params, data):

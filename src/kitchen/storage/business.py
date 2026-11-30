@@ -58,9 +58,30 @@ if TYPE_CHECKING:  # 仅为类型标注；storage 不反向依赖业务模块
     from kitchen.process.retention import RetentionSample
     from kitchen.staff.models import HealthCertificate, MorningCheck, Shift, Staff, StaffCard
 
-__all__ = ["BusinessRecorderMixin"]
+__all__ = [
+    "BusinessRecorderMixin", "BUSINESS_WRITE_TABLES", "RUNTIME_WRITE_TABLES",
+]
 
 _TS_FMT = "%Y-%m-%d %H:%M:%S"
+
+#: A1 第一轮（追加型遥测/告警）之外的业务写路径覆盖表。每一张都有真实的
+#: 写方法（本类或 `RuntimeRecorder`），不是"DDL 预留表"。集中列出来是为了
+#: 让 `/api/admin/db/stats` 能自证覆盖范围，避免再出现"50 表只有 2 表有数据"
+#: 这类靠口头解释的口径分裂。
+BUSINESS_WRITE_TABLES: tuple[str, ...] = (
+    "dishes", "work_stations", "suppliers",
+    "dish_recipes", "dish_recipe_items", "sop_steps",
+    "dish_batches", "ingredient_batches", "trace_codes",
+    "staff", "staff_cards", "health_certificates", "shifts", "morning_checks",
+    "dining_tables", "orders", "order_items", "order_events",
+    "station_occupancy", "process_events", "retention_samples",
+    "disinfection_records", "work_orders", "audit_logs", "ai_events",
+)
+
+#: 全量运行时写路径 = 第一轮追加型 + 第二轮业务型。
+RUNTIME_WRITE_TABLES: tuple[str, ...] = (
+    "sensor_readings", "alarm_events", *BUSINESS_WRITE_TABLES,
+)
 
 
 def _fmt_ts(value: Any) -> str | None:
@@ -98,6 +119,12 @@ class BusinessRecorderMixin:
     所有方法**尽力而为**：库不可用/约束冲突时记 `write_failures` 并返回 False，
     绝不让业务写路径因此失败。SQL 一律用 `?` 占位符，方言差异由 `RuntimeDB` 收敛。
     """
+
+    # ------------------------------------------------------------ 覆盖自证
+    @staticmethod
+    def write_paths() -> list[str]:
+        """本运行器承诺落库的表清单（可被管理端接口直接展示/断言）。"""
+        return list(RUNTIME_WRITE_TABLES)
 
     # ------------------------------------------------------------ 基线物化
     def sync_baseline(self, repo: Any, staff_repo: Any) -> dict[str, int]:
@@ -411,42 +438,77 @@ class BusinessRecorderMixin:
     # ------------------------------------------------------------ 订单链
     def persist_order(self, order: "Order") -> bool:
         """订单 + 全部子项快照落库（orders / order_items 各一次 UPSERT）。"""
-        def _write() -> None:
-            if order.table_id is not None:
-                # dining_tables 不在内存仓储里（顾客通道只用 table_id 整数），
-                # 外键 fk_orders_table 要求父行存在——按需补最小行
-                self.conn.insert_ignore(
-                    "dining_tables", ["id", "code", "seats", "state"],
-                    (order.table_id, f"T{order.table_id}", 4, "idle"))
-            self.conn.upsert(
-                "orders",
-                ["id", "order_no", "table_id", "source", "state", "version",
-                 "promised_at", "created_at", "updated_at"],
-                (order.id, order.order_no, order.table_id, order.source,
-                 order.state.value, order.version, _fmt_ts(order.promised_at),
-                 _fmt_ts(order.created_at), _fmt_ts(order.updated_at)),
-                conflict=("id",))
-            for item in order.items:
-                self.conn.upsert(
-                    "order_items",
-                    ["id", "order_id", "dish_id", "qty", "state", "urge_count",
-                     "station_id", "note", "created_at"],
-                    (item.id, item.order_id, item.dish_id, item.qty,
-                     item.state.value, item.urge_count, item.station_id,
-                     _clip(item.note or None, 255), _fmt_ts(order.created_at)),
-                    conflict=("id",))
-        return self._biz(_write, "orders")
+        return self._biz(lambda: self._write_order(order), "orders")
 
     def append_order_event(self, event: "OrderEvent") -> bool:
+        return self._biz(lambda: self._write_order_event(event), "order_events")
+
+    def persist_order_with_event(self, order: "Order", event: "OrderEvent") -> bool:
+        """订单快照与事件在同一事务提交，任一步失败一起回滚。"""
         return self._biz(
-            lambda: self.conn.execute(
-                "INSERT INTO order_events (order_id, from_state, to_state, actor, "
-                "channel, client_event_id, detail, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (event.order_id, event.from_state, event.to_state,
-                 _clip(event.actor or None, 64), _clip(event.channel, 16),
-                 _clip(event.client_event_id, 96), _json(event.detail),
-                 _fmt_ts(event.ts))),
-            "order_events")
+            lambda: (self._write_order(order), self._write_order_event(event)),
+            "orders+order_events")
+
+    def _write_order(self, order: "Order") -> None:
+        if order.table_id is not None:
+            # dining_tables 不在内存仓储里（顾客通道只用 table_id 整数），
+            # 外键 fk_orders_table 要求父行存在——按需补最小行
+            self.conn.insert_ignore(
+                "dining_tables", ["id", "code", "seats", "state"],
+                (order.table_id, f"T{order.table_id}", 4, "idle"))
+        self.conn.upsert(
+            "orders",
+            ["id", "order_no", "table_id", "source", "state", "version",
+             "promised_at", "created_at", "updated_at"],
+            (order.id, order.order_no, order.table_id, order.source,
+             order.state.value, order.version, _fmt_ts(order.promised_at),
+             _fmt_ts(order.created_at), _fmt_ts(order.updated_at)),
+            conflict=("id",))
+        for item in order.items:
+            self.conn.upsert(
+                "order_items",
+                ["id", "order_id", "dish_id", "qty", "state", "urge_count",
+                 "station_id", "note", "created_at"],
+                (item.id, item.order_id, item.dish_id, item.qty,
+                 item.state.value, item.urge_count, item.station_id,
+                 _clip(item.note or None, 255), _fmt_ts(order.created_at)),
+                conflict=("id",))
+
+    def _write_order_event(self, event: "OrderEvent") -> None:
+        from kitchen.process.orders import OrderIdempotencyConflict
+
+        verb = "INSERT OR IGNORE" if self.conn.dialect == "sqlite" else "INSERT IGNORE"
+        self.conn.execute(
+            f"{verb} INTO order_events (order_id, from_state, to_state, actor, "
+            "channel, client_event_id, detail, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (event.order_id, event.from_state, event.to_state,
+             _clip(event.actor or None, 64), _clip(event.channel, 16),
+             _clip(event.client_event_id, 96), _json(event.detail),
+             _fmt_ts(event.ts)))
+        if not event.client_event_id:
+            return
+        # INSERT 与这次幂等校验同属一个事务；不能用会隐式 rollback 的 query()，
+        # 否则 MySQL 上会把订单 UPSERT 和事件 INSERT 在 commit 前全部撤销。
+        rows = self.conn.query_in_transaction(
+            "SELECT order_id, from_state, to_state, actor, channel, detail "
+            "FROM order_events WHERE channel = ? AND client_event_id = ?",
+            (_clip(event.channel, 16), _clip(event.client_event_id, 96)))
+        if not rows:
+            raise OSError("订单事件幂等写入后未读到记录")
+        existing = rows[0]
+        same = (int(existing[0]) == int(event.order_id)
+                and str(existing[1]) == event.from_state
+                and str(existing[2]) == event.to_state
+                and str(existing[3] or "") == str(_clip(event.actor or None, 64) or "")
+                and str(existing[4]) == str(_clip(event.channel, 16)))
+        if same:
+            try:
+                same = json.loads(existing[5] or "{}") == (event.detail or {})
+            except (TypeError, json.JSONDecodeError):
+                same = False
+        if not same:
+            raise OrderIdempotencyConflict(
+                f"事件幂等键 {event.channel}/{event.client_event_id} 已用于不同事件")
 
     # ------------------------------------------------------------ 过程执行
     def upsert_occupancy(self, session: "StationOccupancy") -> bool:
@@ -530,6 +592,67 @@ class BusinessRecorderMixin:
                  _fmt_ts(created_at), _fmt_ts(closed_at)),
                 conflict=("order_no",)),
             "work_orders")
+
+    # ------------------------------------------------------------ AI 事件并账（D11–D14）
+    def upsert_ai_event(self, event: Any) -> bool:
+        """`ai_events` 写穿镜像；`event_uid` 幂等，内存事件账仍是读模型。
+
+        只接受已经由 `ai.events` 规范化的 Mapping，不在这里猜业务口径。
+        写失败沿用 `_biz`：计数、返回 False，不拖死 AI 主链。
+        """
+        columns = [
+            "event_uid", "scenario", "prompt_version", "proposal_hash",
+            "policy_decision", "price_tag", "result_enum", "audit_id",
+            "work_order_id", "actor", "mode", "model", "degraded_reason",
+            "rollback_of", "llm_call", "rule_hit", "auto_executed",
+            "human_intervention", "pending_delta", "latency_ms", "detail",
+            "created_at", "updated_at",
+        ]
+        values = (
+            _clip(event.get("event_uid"), 64), _clip(event.get("scenario"), 32),
+            _clip(event.get("prompt_version"), 64),
+            _clip(event.get("proposal_hash") or None, 64),
+            _clip(event.get("policy_decision") or None, 24),
+            _clip(event.get("price_tag") or None, 8),
+            _clip(event.get("result_enum"), 24),
+            _clip(event.get("audit_id") or None, 64),
+            _clip(event.get("work_order_id") or None, 64),
+            _clip(event.get("actor"), 64), _clip(event.get("mode") or None, 8),
+            _clip(event.get("model") or None, 64),
+            _clip(event.get("degraded_reason") or None, 64),
+            _clip(event.get("rollback_of") or None, 64),
+            int(bool(event.get("llm_call"))), int(bool(event.get("rule_hit"))),
+            int(bool(event.get("auto_executed"))),
+            int(bool(event.get("human_intervention"))),
+            int(event.get("pending_delta") or 0),
+            int(event.get("latency_ms") or 0), _json(event.get("detail") or {}),
+            _fmt_ts(event.get("created_at")), _fmt_ts(event.get("updated_at")),
+        )
+        return self._biz(
+            lambda: self.conn.upsert("ai_events", columns, values,
+                                     conflict=("event_uid",)),
+            "ai_events")
+
+    # 根代理既有接线使用 insert 命名；底层仍是 event_uid 幂等 UPSERT。
+    def insert_ai_event(self, event: Any) -> bool:
+        return self.upsert_ai_event(event)
+
+    def list_ai_events(self, *, limit: int = 2000) -> list[dict[str, Any]]:
+        """按发生顺序读回事件快照；仅恢复内存账用，不产生任何写计数。"""
+        keys = [
+            "event_uid", "scenario", "prompt_version", "proposal_hash",
+            "policy_decision", "price_tag", "result_enum", "audit_id",
+            "work_order_id", "actor", "mode", "model", "degraded_reason",
+            "rollback_of", "llm_call", "rule_hit", "auto_executed",
+            "human_intervention", "pending_delta", "latency_ms", "detail",
+            "created_at", "updated_at",
+        ]
+        with self._lock:
+            rows = self.conn.query(
+                "SELECT " + ", ".join(keys) + " FROM ai_events "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),))
+        return [dict(zip(keys, row)) for row in reversed(rows)]
 
     # ------------------------------------------------------------ 审计
     def append_audit(self, entry: "AuditEntry") -> bool:

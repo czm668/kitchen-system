@@ -196,9 +196,20 @@ class TestSubIntent:
         # 子意图只在白名单内取值；空串表示该意图不再细分
         assert r["sub"] == "" or r["sub"] in SUBS
 
-    def test_过敏仍按食安投诉处理(self):
-        # 「过敏」是强投诉信号（食安风险），不能被菜单的 allergy 子意图抢走
-        assert classify_intent("我花生过敏")["intent"] == "complaint"
+    def test_过敏询问按选菜问题处理(self):
+        # 购买前问「我对花生过敏」是选菜问题：旧逻辑按强投诉建工单，
+        # 问一句忌口就多一张单。与 handoff 的「过敏事故才升级」同一口径。
+        r = classify_intent("我花生过敏")
+        assert r["intent"] == "menu_query"
+        assert r["sub"] == "allergy"
+
+    @pytest.mark.parametrize("text", [
+        "我过敏了",
+        "吃完身上起疹子",
+        "吃了你们的水煮鱼，现在喉咙肿了",
+    ])
+    def test_过敏事故仍按投诉处理(self, text):
+        assert classify_intent(text)["intent"] == "complaint"
 
     def test_门店问题不再误判投诉(self):
         # 有订单时旧逻辑会把它判成 complaint，等于把问地址变成一张投诉单
@@ -301,6 +312,36 @@ class TestStoreFacts:
         monkeypatch.setenv("KITCHEN_STORE_WIFI", "   ")
         assert "wifi" not in store.info()
         assert store.answer("wifi 密码多少")["configured"] is False
+
+
+class TestAmbiguousProbes:
+    """语料抽样抓到的误伤：咨询句不能变成客诉单，负向事实不能漏成咨询。"""
+
+    @pytest.mark.parametrize("text,intent,sub", [
+        ("卫生间在哪", "menu_query", "store_info"),
+        ("有儿童座椅吗", "menu_query", "store_info"),
+        ("可以带狗吗", "menu_query", "store_info"),
+        ("这菜是现做的吗", "menu_query", "store_info"),
+        ("可以用美团券吗", "menu_query", "payment"),
+        ("能换个桌吗", "other", "service"),
+        ("要不太辣的", "menu_query", "taste"),   # 口味偏好，不是「太辣」投诉
+    ])
+    def test_咨询句不建工单(self, text, intent, sub):
+        r = classify_intent(text)
+        assert (r["intent"], r["sub"]) == (intent, sub)
+
+    @pytest.mark.parametrize("text", ["米饭里有沙子", "太辣了", "分量太少了"])
+    def test_负向事实仍建工单(self, text):
+        assert classify_intent(text)["intent"] == "complaint"
+
+    def test_设施问法走值班兜底而不是菜单(self, server, monkeypatch):
+        monkeypatch.delenv("KITCHEN_STORE_FACILITY", raising=False)
+        s = _open(server)
+        reply = _chat(server, s, "卫生间在哪")
+        assert reply["sub"] == "store_info"
+        assert reply["data"]["configured"] is False
+        assert "值班同事" in reply["reply"]
+        assert "¥" not in reply["reply"]
 
 
 class TestReviewP2Followups:

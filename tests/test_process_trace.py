@@ -101,7 +101,65 @@ class TestOutbound:
             "TC-DEMO-0001", forbid_outbound=True,
             now=datetime(2026, 11, 20, tzinfo=CST),
         )
-        assert len(reasons) == 2
+        assert len(reasons) == 4
+        assert sum("过期" in reason for reason in reasons) == 2
+        assert any("保质期" in reason for reason in reasons)
+
+    @pytest.mark.parametrize(("inspection", "expected"), [
+        ({"检测": "合格"}, None),
+        ({"检测": "不合格"}, "检测结论不合格"),
+        ({"检测": "未检测"}, "检测结论未确认合格"),
+        ({}, "检测结论未确认合格"),
+        ({"检测": {}}, "检测结论未确认合格"),
+        ({"检测": True}, "检测结论未确认合格"),
+        ({"检测": False}, "检测结论不合格"),
+        ({"检测": "合格", "检验结果": "不合格"}, "检测结论不合格"),
+        ({"检测": {"qualified": True, "passed": False}}, "检测结论不合格"),
+    ])
+    def test_出库按全部受控检测结论放行(self, inspection, expected):
+        repo = MemoryProcessRepository.from_seed(today=T0.date())
+        row = repo.trace_code("TC-DEMO-0001")
+        row["payload"] = inspection
+        repo.put_trace_code("TC-DEMO-0001", row)
+        reasons = TraceService(repo).outbound_blockers("TC-DEMO-0001", now=T0)
+        if expected is None:
+            assert reasons == ()
+        else:
+            assert any(expected in reason for reason in reasons)
+
+    @pytest.mark.parametrize("qualifications", [
+        None, [], "[]", "[broken", True, [""], ["  "], [True], {"name": "SC-1"},
+    "{}", "null", "false", '""', '["{}"]', '["null"]',
+    ])
+    def test_供应商资质缺失或无效禁止出库(self, qualifications):
+        repo = MemoryProcessRepository.from_seed(today=T0.date())
+        view = TraceService(repo).view("TC-DEMO-0001")
+        trace = repo.trace_code("TC-DEMO-0001")
+        supplier = repo.supplier(int(trace["supplier_id"]))
+        supplier["qualifications"] = qualifications
+        repo.put_supplier(int(supplier["id"]), supplier)
+        reasons = TraceService(repo).outbound_blockers("TC-DEMO-0001", now=T0)
+        assert any("资质缺失或无效" in reason for reason in reasons)
+
+    @pytest.mark.parametrize("qualifications", [
+        ["SC-1"], '["SC-1", "HACCP-1"]', "SC-1",
+    ])
+    def test_供应商资质有效允许出库(self, qualifications):
+        repo = MemoryProcessRepository.from_seed(today=T0.date())
+        trace = repo.trace_code("TC-DEMO-0001")
+        supplier = repo.supplier(int(trace["supplier_id"]))
+        supplier["qualifications"] = qualifications
+        repo.put_supplier(int(supplier["id"]), supplier)
+        assert TraceService(repo).outbound_blockers("TC-DEMO-0001", now=T0) == ()
+
+    def test_原料检疫不合格禁止成品出库(self):
+        repo = MemoryProcessRepository.from_seed(today=T0.date())
+        name = TraceService(repo).view("TC-DEMO-0001").ingredients[0]["name"]
+        batch = repo.ingredient_batches_of(str(name))[0]
+        batch["inspection"] = {"项目": "检疫", "结果": "不合格"}
+        repo.put_ingredient_batch(int(batch["id"]), batch)
+        reasons = TraceService(repo).outbound_blockers("TC-DEMO-0001", now=T0)
+        assert any("检疫不合格" in reason and str(name) in reason for reason in reasons)
 
 
 # ================================================================ 标签

@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-__all__ = ["LEVELS", "CODES", "RULES", "assess", "needs_human"]
+__all__ = ["LEVELS", "CODES", "RULES", "allergy_reaction", "assess", "needs_human"]
 
 #: 三级接管。顺序即严重程度，前端按它排序展示。
 LEVELS = ("self_service", "ai_plus_human", "human_now")
@@ -121,7 +121,7 @@ _FOOD_CONTEXT_WINDOW = 8
 #: 忌口都变成一张 human_now 工单，值班经理会被自己的系统喊到麻木。
 _ALLERGY = ("过敏", "起疹", "疹子", "痒", "嘴唇肿", "喉咙肿", "呼吸困难", "休克")
 _ALLERGY_REACTED = ("吃了", "吃完", "喝完", "入口", "之后", "以后", "现在", "已经",
-                    "开始", "反应", "肿", "痒", "呼吸")
+                    "开始", "反应", "肿", "痒", "呼吸", "过敏了")
 
 #: 法律/舆情风险：这类话一出现，门店必须有人知道，AI 不能自己圆。
 _LEGAL = (
@@ -189,8 +189,12 @@ def _hit_food_safety(text: str) -> list[str]:
     return found
 
 
-def _allergy_reaction(text: str) -> list[str]:
-    """区分「我花生过敏（询问）」与「吃完身上痒（已经出事）」。"""
+def allergy_reaction(text: str) -> list[str]:
+    """区分「我花生过敏（询问）」与「吃完身上痒（已经出事）」。
+
+    `intent` 层也用它：两边必须同一口径，否则会出现「答选菜问题建投诉单」
+    或「过敏事故被当成问菜」的分裂。
+    """
     allergy = _hit(text, _ALLERGY)
     if not allergy:
         return []
@@ -220,7 +224,7 @@ def assess(*, text: Any, category: str = "", sentiment: str = "",
 
     # 1) 食品安全与过敏反应 —— 最高优先级，模型说什么都不影响
     take("food_safety", _hit_food_safety(raw))
-    take("allergy_reaction", _allergy_reaction(raw))
+    take("allergy_reaction", allergy_reaction(raw))
     # 2) 法律/舆情，3) 顾客明确要人
     take("legal_threat", _hit(raw, _LEGAL))
     take("explicit_escalation", _hit(raw, _ESCALATE_TO_HUMAN))

@@ -150,6 +150,25 @@ class TestIsolation:
             assert b["customer_ref"] not in str(note)
             assert a["customer_token"] not in str(note)
 
+    def test_下单重试按顾客会话幂等(self, server):
+        a, b = _open(server, 3), _open(server, 4)
+        body = dict(table_id=3, items=[{"code": DISH, "qty": 1}],
+                    client_event_id="retry-order-1")
+        first = data_of(server, "POST", "/api/customer/orders",
+                        customer_token=a["customer_token"], **body)
+        retry = data_of(server, "POST", "/api/customer/orders",
+                        customer_token=a["customer_token"], **body)
+        assert retry == first
+        assert len(server.state.orders.orders()) == 1
+        # b 的会话绑定 4 号桌，必须按自己的桌下单：这里测的是
+        # 幂等键跨会话不串，不是桌号校验。
+        other = data_of(server, "POST", "/api/customer/orders",
+                        customer_token=b["customer_token"],
+                        **{**body, "table_id": 4})
+        assert other["order_no"] != first["order_no"]
+        assert other["customer_ref"] == b["customer_ref"]
+        assert len(server.state.orders.orders()) == 2
+
     def test_令牌失效后编号随之失效(self, tmp_path):
         first = make_server(tmp_path)
         session = _open(first, 3)

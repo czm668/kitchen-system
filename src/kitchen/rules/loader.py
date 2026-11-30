@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -45,12 +46,17 @@ SCENARIO_RULES_FILE = "kitchen_rules.json"
 
 def _num(value: Any) -> float | None:
     """DB 的 NULL 经 JSON/驱动可能变成 None / "" / "NULL"，统一成 None。"""
-    if value is None or value == "":
+    if value is None or value == "" or (isinstance(value, str) and value.upper() == "NULL"):
         return None
+    if isinstance(value, bool):
+        raise RuleError(f"数值字段必须是数字或 NULL，收到 {value!r}")
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RuleError(f"数值字段必须是数字或 NULL，收到 {value!r}") from exc
+    if not math.isfinite(number):
+        raise RuleError(f"数值字段必须是有限数字或 NULL，收到 {value!r}")
+    return number
 
 
 def _merge_profile_extra(

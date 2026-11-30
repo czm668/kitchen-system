@@ -46,6 +46,7 @@ from datetime import datetime
 from typing import Any
 
 from kitchen.domain import CST, DomainError, NotFoundError, now_cst
+from kitchen.resilience.rule_tickets import work_order_high_water
 
 from .models import ProcessEvent
 from .repository import MemoryProcessRepository
@@ -374,6 +375,11 @@ class DisinfectionService:
         #: 业务落库写器（A23）：会话 start 与各状态跃迁点（_emit）快照。
         #: feed() 每帧都动累计值，逐帧双写太重，台账取「跃迁时刻」的曲线位置。
         self.recorder: Any = None
+
+    def recover_high_water(self, order_numbers=()) -> int:
+        self._next_ticket = max(self._next_ticket, work_order_high_water(
+            "WO-DI", order_numbers, recorder=self.recorder) + 1)
+        return self._next_ticket
 
     # ------------------------------------------------------------ 视图
     def now(self) -> datetime:

@@ -69,7 +69,11 @@ def test_offline_closure_creates_ticket_assigns_and_audits():
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
         _seed_runtime(state)
-        out = anomaly_act(state, actor="组长甲", session=force_session("lead", "lead"),
+        session = force_session("lead", "lead")
+        preview = anomaly_act(state, actor="组长甲", session=session,
+                              confirmed=False)
+        assert preview["execution"]["pending_confirmation"] is True
+        out = anomaly_act(state, actor="组长甲", session=session,
                           confirmed=True)
         execution = out["execution"]
         assert execution["verified"] is True
@@ -93,11 +97,109 @@ def test_second_call_deduplicates_ticket():
         state = make_state(Path(d))
         _seed_runtime(state)
         session = force_session("lead", "lead")
+        anomaly_act(state, session=session, confirmed=False)
         anomaly_act(state, session=session, confirmed=True)
+        anomaly_act(state, session=session, confirmed=False)
         out = anomaly_act(state, session=session, confirmed=True)
         assert out["execution"]["actions"][0]["result"] == "deduplicated"
         assert out["execution"]["status"] == "noop"
         assert out["execution"]["succeeded"] == 0
+        assert len(state.rule_tickets.tickets()) == 1
+
+
+def test_t2_confirmation_rejects_a_changed_provider_proposal():
+    """预览 A 后模型改口 B：确认必须失效，不能把 B 当成已审方案执行。"""
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        _seed_runtime(state)
+        session = force_session("lead", "lead")
+        refs = ["gas_level_peak", "hood_temp_trend", "sct_current_trend"]
+        proposal_a = {
+            "evidence_refs": refs,
+            "actions": [
+                {"type": "open_ticket", "metric": "gas_level",
+                 "rule_id": "guard:gas_surge", "reason": "预览方案 A"},
+                {"type": "assign_ticket", "staff_id": 1},
+            ],
+        }
+        proposal_b = {
+            "evidence_refs": refs,
+            "actions": [
+                {"type": "open_ticket", "metric": "gas_level",
+                 "rule_id": "guard:gas_surge", "reason": "确认时漂移方案 B"},
+                {"type": "assign_ticket", "staff_id": 1},
+            ],
+        }
+        state.llm_provider.swap(_FakeLiveProvider(proposal_a))
+        state.llm_provider.preflight()
+        preview = anomaly_act(state, session=session, confirmed=False)
+        assert preview["execution"]["pending_confirmation"] is True
+        assert not state.rule_tickets.tickets()
+
+        state.llm_provider.swap(_FakeLiveProvider(proposal_b))
+        state.llm_provider.preflight()
+        with pytest.raises(ValueError, match="重新预览"):
+            anomaly_act(state, session=session, confirmed=True)
+        assert not state.rule_tickets.tickets()
+        assert not state.audit.filter(action="ai.anomaly_execute")
+
+
+def test_t2_confirmation_rejects_changed_request_context_without_writes():
+    """同一方案但 points 改变，必要上下文已不同，必须重新预览。"""
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        _seed_runtime(state)
+        session = force_session("lead", "lead")
+        state.llm_provider.swap(_FakeLiveProvider({
+            "evidence_refs": ["gas_level_peak", "hood_temp_trend"],
+            "actions": [
+                {"type": "open_ticket", "metric": "gas_level",
+                 "rule_id": "guard:gas_surge", "reason": "固定方案"},
+                {"type": "assign_ticket", "staff_id": 1},
+            ],
+        }))
+        state.llm_provider.preflight()
+        preview = anomaly_act(state, session=session, points=120, confirmed=False)
+        assert preview["execution"]["pending_confirmation"] is True
+
+        with pytest.raises(ValueError, match="重新预览"):
+            anomaly_act(state, session=session, points=121, confirmed=True)
+        assert not state.rule_tickets.tickets()
+        assert not state.audit.filter(action="ai.anomaly_execute")
+
+
+def test_t2_confirmation_requires_and_accepts_exact_preview_binding():
+    """无预览不能直接执行；错误 digest 被拒，精确 token/digest 才能放行。"""
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        _seed_runtime(state)
+        session = force_session("lead", "lead")
+        state.llm_provider.swap(_FakeLiveProvider({
+            "evidence_refs": ["gas_level_peak", "hood_temp_trend"],
+            "actions": [
+                {"type": "open_ticket", "metric": "gas_level",
+                 "rule_id": "guard:gas_surge", "reason": "固定方案"},
+                {"type": "assign_ticket", "staff_id": 1},
+            ],
+        }))
+        state.llm_provider.preflight()
+        with pytest.raises(ValueError, match="重新预览"):
+            anomaly_act(state, session=session, confirmed=True)
+        assert not state.rule_tickets.tickets()
+
+        preview = anomaly_act(state, session=session, confirmed=False)
+        token = preview["preview_token"]
+        digest = preview["proposal_digest"]
+        assert len(token) == 32 and len(digest) == 64
+        with pytest.raises(ValueError, match="重新预览"):
+            anomaly_act(state, session=session, confirmed=True,
+                        preview_token=token, proposal_digest="0" * 64)
+        assert not state.rule_tickets.tickets()
+
+        confirmed = anomaly_act(state, session=session, confirmed=True,
+                                preview_token=token, proposal_digest=digest)
+        assert confirmed["execution"]["executed"] is True
+        assert confirmed["preview_token"] == token
         assert len(state.rule_tickets.tickets()) == 1
 
 
@@ -209,7 +311,10 @@ def test_online_provider_proposal_executes_after_verification():
         }
         state.llm_provider.swap(_FakeLiveProvider(good))
         state.llm_provider.preflight()
-        out = anomaly_act(state, session=force_session("lead", "lead"), confirmed=True)
+        session = force_session("lead", "lead")
+        preview = anomaly_act(state, session=session, confirmed=False)
+        assert preview["execution"]["pending_confirmation"] is True
+        out = anomaly_act(state, session=session, confirmed=True)
         assert out["advice"]["mode"] == "live"
         assert out["advice"]["proposal"]["actions"][0]["type"] == "open_ticket"
         assert out["execution"]["executed"] is True
@@ -250,6 +355,10 @@ def test_act_confirm_route_still_writes_with_explicit_confirm():
         server = make_server(Path(d))
         _seed_runtime(server.state)
         session = force_session("lead-1", "lead")
+        status, preview = server.router.call(
+            "POST", "/api/ai/act/anomaly_explain", data={}, session=session)
+        assert status == 200
+        assert preview["data"]["execution"]["pending_confirmation"] is True
         status, body = server.router.call(
             "POST", "/api/ai/act/anomaly_explain",
             data={"confirmed": True, "manual_confirmed": True}, session=session)

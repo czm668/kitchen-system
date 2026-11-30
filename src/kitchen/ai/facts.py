@@ -15,10 +15,13 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ..resilience.guards import GuardPolicy
+from .fact_ports import AnomalyFactsPort, DispatchFactsPort
 
 __all__ = [
     "ANOMALY_METRICS", "METRIC_LABELS", "gather_anomaly_facts",
-    "gather_dispatch_facts", "gather_compliance_facts", "gather_violation_facts",
+    "gather_anomaly_facts_from_source",
+    "gather_dispatch_facts", "gather_dispatch_facts_from_source",
+    "gather_compliance_facts", "gather_violation_facts",
 ]
 
 #: 参与异常归因的指标：燃气 / 排烟罩温度 / B 灶火焰 / 排烟风机电流 / 环境温度。
@@ -87,71 +90,70 @@ def _build_evidence(features: Mapping[str, dict[str, Any]]) -> list[dict[str, st
 
 
 def gather_anomaly_facts(state: Any, *, points: int = 120) -> dict[str, Any]:
-    """从真实运行状态聚合异常归因所需的事实。
+    """兼容入口：从已装配状态取异常事实端口，也接受端口本身。"""
+    if all(hasattr(state, name) for name in
+           ("telemetry_series", "open_tickets", "on_duty_staff")):
+        source = state
+    else:
+        source = getattr(state, "anomaly_facts", None)
+        if source is None:
+            source = getattr(getattr(state, "ai", None), "anomaly_facts", None)
+        if source is None:
+            raise TypeError("异常事实端口未装配")
+    return gather_anomaly_facts_from_source(source, points=points)
 
-    只读，不写任何业务状态。取数失败时逐项降级为空，绝不因某个域未就绪
-    就让整条建议 500——这与项目"摘掉 AI 业务链照常跑"的口径一致。
-    """
-    ring = getattr(state, "telemetry", None)
-    series: dict[str, list[dict[str, float]]] = {}
-    if ring is not None and hasattr(ring, "series"):
-        try:
-            series = dict(ring.series(ANOMALY_METRICS, points=points) or {})
-        except Exception:  # pragma: no cover - 遥测读失败不该拖垮建议链路
-            series = {}
+
+def gather_anomaly_facts_from_source(
+    source: AnomalyFactsPort, *, points: int = 120,
+) -> dict[str, Any]:
+    """从只读端口聚合异常归因事实，不感知 AppState 结构。"""
+    try:
+        series = dict(source.telemetry_series(ANOMALY_METRICS, points=points) or {})
+    except Exception:  # pragma: no cover - 遥测读失败不该拖垮建议链路
+        series = {}
     features = {m: _series_features(series.get(m, []), m) for m in ANOMALY_METRICS}
 
     evidence = _build_evidence(features)
 
-    # 当前未关的安全工单：AI 需要知道"这条告警是不是已有单在处置"。
     tickets: list[dict[str, Any]] = []
-    board = getattr(state, "rule_tickets", None)
-    if board is not None and hasattr(board, "tickets"):
-        try:
-            for ticket in list(board.tickets(open_only=True))[:8]:
-                row = (ticket.to_payload() if hasattr(ticket, "to_payload")
-                       else dict(getattr(ticket, "__dict__", {})))
-                tickets.append({
-                    "id": int(row.get("id") or 0),
-                    "order_no": str(row.get("order_no") or ""),
-                    "rule_id": str(row.get("rule_id") or ""),
-                    "metric": str(row.get("metric") or ""),
-                    "level": int(row.get("level") or 0),
-                    "message": str(row.get("message") or "")[:200],
-                    "state": str(row.get("state") or ""),
-                    "opened_at": row.get("opened_at"),
-                })
-                evidence.append({
-                    "id": f"ticket_{row.get('id')}",
-                    "text": (f"未关工单 {row.get('order_no')}：{row.get('rule_id')} / "
-                             f"{row.get('metric')} / {row.get('message')}"),
-                })
-        except Exception:  # pragma: no cover
-            tickets = []
+    try:
+        for row in source.open_tickets(limit=8):
+            tickets.append({
+                "id": int(row.get("id") or 0),
+                "order_no": str(row.get("order_no") or ""),
+                "rule_id": str(row.get("rule_id") or ""),
+                "metric": str(row.get("metric") or ""),
+                "level": int(row.get("level") or 0),
+                "message": str(row.get("message") or "")[:200],
+                "state": str(row.get("state") or ""),
+                "opened_at": row.get("opened_at"),
+            })
+            evidence.append({
+                "id": str(row.get("evidence_id") or f"ticket_{row.get('id')}"),
+                "text": (f"未关工单 {row.get('evidence_order_no', row.get('order_no'))}："
+                         f"{row.get('evidence_rule_id', row.get('rule_id'))} / "
+                         f"{row.get('evidence_metric', row.get('metric'))} / "
+                         f"{row.get('evidence_message', row.get('message'))}"),
+            })
+    except Exception:  # pragma: no cover
+        tickets = []
 
-    # 在岗人员：AI 只能把这些真实存在的人写进处置方案，不能编名字或工号。
     on_duty: list[dict[str, Any]] = []
-    duty = getattr(state, "duty", None)
-    repo = getattr(state, "staff_repo", None)
-    if duty is not None and hasattr(duty, "on_duty"):
-        try:
-            presence = {}
-            if hasattr(duty, "snapshot"):
-                presence = dict(duty.snapshot().get("on_duty") or {})
-            for sid in list(duty.on_duty())[:10]:
-                row = presence.get(str(sid)) or {}
-                person = repo.staff(int(sid)) if repo is not None and hasattr(repo, "staff") else None
-                name = str(getattr(person, "name", "") or f"员工#{sid}")
-                on_duty.append({
-                    "staff_id": int(sid), "name": name,
-                    "station_id": row.get("station_id"),
-                })
-                evidence.append({
-                    "id": f"staff_{sid}",
-                    "text": f"在岗人员 {name}（#{sid}）工位 {row.get('station_id')}",
-                })
-        except Exception:  # pragma: no cover
-            on_duty = []
+    try:
+        for row in source.on_duty_staff(limit=10):
+            on_duty.append({
+                "staff_id": int(row.get("staff_id") or 0),
+                "name": str(row.get("name") or ""),
+                "station_id": row.get("station_id"),
+            })
+            evidence.append({
+                "id": str(row.get("evidence_id") or f"staff_{row.get('staff_id')}"),
+                "text": (f"在岗人员 {row.get('name')}（"
+                         f"#{row.get('evidence_staff_id', row.get('staff_id'))}）"
+                         f"工位 {row.get('station_id')}"),
+            })
+    except Exception:  # pragma: no cover
+        on_duty = []
 
     policy = GuardPolicy()
     return {
@@ -189,70 +191,83 @@ def _dispatch_priority(due_epoch: float, urge_count: int, now_epoch: float) -> t
 
 
 def gather_dispatch_facts(state: Any, *, limit: int = 8) -> dict[str, Any]:
-    """从 DispatchBoard 真实队列/工位/资质聚合派单事实。
+    """兼容入口：从已装配状态取派单事实端口，也接受端口本身。"""
+    methods = ("queue_items", "order_due_at", "dish_station_kind",
+               "idle_stations", "now_epoch")
+    if all(hasattr(state, name) for name in methods):
+        source = state
+    else:
+        source = getattr(state, "dispatch_facts", None)
+        if source is None:
+            source = getattr(getattr(state, "ai", None), "dispatch_facts", None)
+        if source is None:
+            raise TypeError("派单事实端口未装配")
+    return gather_dispatch_facts_from_source(source, limit=limit)
 
-    关键：**候选集由规则层（idle_stations + 菜品 station_kind）算出**，AI 只能
-    从候选里挑，不能自造工位号。队列额外带 `urgency_score / minutes_to_due`，
-    让模型做"约束排序"有明确依据；断网离线规则也按同一优先分选首个组合。
-    """
-    board = getattr(state, "board", None)
-    repo = getattr(state, "repo", None)
+
+def gather_dispatch_facts_from_source(
+    source: DispatchFactsPort, *, limit: int = 8,
+) -> dict[str, Any]:
+    """从只读端口聚合派单事实，不感知 AppState 结构。"""
     queue: list[dict[str, Any]] = []
     candidates: list[dict[str, Any]] = []
     evidence: list[dict[str, str]] = []
     try:
-        now_epoch = float(state.wall_epoch())
+        now_epoch = float(source.now_epoch())
     except Exception:  # pragma: no cover - 兼容只带 to_datetime 的测试替身
         now_epoch = 0.0
-    if board is not None:
+    try:
+        rows = list(source.queue_items(limit=limit))[:max(1, int(limit))]
+    except Exception:  # pragma: no cover
+        rows = []
+    for row in rows:
+        raw_item_id = row.get("id")
+        item_id = int(raw_item_id)
         try:
-            rows = list(board.queue())[:max(1, int(limit))]
+            due_at = source.order_due_at(item_id)
+            due = due_at.isoformat(timespec="seconds")
+            due_epoch = due_at.timestamp()
         except Exception:  # pragma: no cover
-            rows = []
-        for item in rows:
-            try:
-                order, _it = state.orders.item(int(item.id))
-                due = order.due_at.isoformat(timespec="seconds")
-                due_epoch = order.due_at.timestamp()
-            except Exception:  # pragma: no cover
-                due, due_epoch = "", 0.0
-            urge_count = int(item.urge_count or 0)
-            score, minutes = _dispatch_priority(due_epoch, urge_count, now_epoch)
-            kind = "stove"
-            if repo is not None and hasattr(repo, "dish"):
-                try:
-                    kind = str(getattr(repo.dish(int(item.dish_id)), "station_kind", "stove"))
-                except Exception:  # pragma: no cover
-                    # 菜品工位类型读不到就沿用 stove 默认值；资质仍由 board 裁决。
-                    pass
+            due, due_epoch = "", 0.0
+        urge_count = int(row.get("urge_count") or 0)
+        score, minutes = _dispatch_priority(due_epoch, urge_count, now_epoch)
+        kind = "stove"
+        try:
+            kind = str(source.dish_station_kind(int(row.get("dish_id"))))
+        except Exception:  # pragma: no cover - 菜品缺失时保持 stove 默认
+            pass
+        stations = []
+        try:
+            stations = list(source.idle_stations(kind))
+        except Exception:  # pragma: no cover
             stations = []
-            try:
-                stations = list(board.idle_stations(kind))
-            except Exception:  # pragma: no cover
-                stations = []
-            queue.append({
-                "item_id": int(item.id), "dish": str(item.dish_name or ""),
-                "qty": int(item.qty or 1), "kind": kind,
-                "due_at": due, "due_epoch": due_epoch,
-                "minutes_to_due": minutes, "urge_count": urge_count,
-                "urgency_score": score,
-                "idle_station_ids": [int(s.id) for s in stations],
-            })
+        station_ids = [int(station.get("id")) for station in stations]
+        queue.append({
+            "item_id": item_id, "dish": str(row.get("dish_name") or ""),
+            "qty": int(row.get("qty") or 1), "kind": kind,
+            "due_at": due, "due_epoch": due_epoch,
+            "minutes_to_due": minutes, "urge_count": urge_count,
+            "urgency_score": score,
+            "idle_station_ids": station_ids,
+        })
+        evidence.append({
+            "id": f"item_{raw_item_id}",
+            "text": (f"待派 #{raw_item_id} {row.get('dish_name')}×{row.get('qty')}，"
+                     f"要求 {kind} 工位，交期 {due or '无'}（距交期 {minutes} 分钟），"
+                     f"催菜 {urge_count} 次，优先分 {score}，空闲工位 {station_ids}"),
+        })
+        for station in stations[:4]:
+            candidates.append({"item_id": item_id,
+                               "station_id": int(station.get("id")),
+                               "kind": kind, "urgency_score": score,
+                               "minutes_to_due": minutes,
+                               "urge_count": urge_count})
             evidence.append({
-                "id": f"item_{item.id}",
-                "text": (f"待派 #{item.id} {item.dish_name}×{item.qty}，要求 {kind} 工位，"
-                         f"交期 {due or '无'}（距交期 {minutes} 分钟），催菜 {urge_count} 次，"
-                         f"优先分 {score}，空闲工位 {[int(s.id) for s in stations]}"),
+                "id": f"cand_{raw_item_id}_{station.get('id')}",
+                "text": (f"候选：#{raw_item_id} → ST{station.get('id')}"
+                         f"（{station.get('code')} / {kind}，当前空闲，"
+                         f"优先分 {score}）"),
             })
-            for st in stations[:4]:
-                candidates.append({"item_id": int(item.id), "station_id": int(st.id),
-                                   "kind": kind, "urgency_score": score,
-                                   "minutes_to_due": minutes, "urge_count": urge_count})
-                evidence.append({
-                    "id": f"cand_{item.id}_{st.id}",
-                    "text": (f"候选：#{item.id} → ST{st.id}（{st.code} / {kind}，当前空闲，"
-                             f"优先分 {score}）"),
-                })
     # 让队列与候选都按优先分降序：模型与离线规则拿到的第一项就是最该派的。
     queue.sort(key=lambda row: (-float(row.get("urgency_score") or 0),
                                 float(row.get("due_epoch") or 0)))

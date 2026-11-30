@@ -27,7 +27,7 @@ def make_state(tmp_path: Path, **overrides: Any) -> AppState:
     config = AppStateConfig(
         var_dir=Path(tmp_path) / "var",
         tick_interval=0.05,
-        **overrides,
+        **{"demo_enabled": True, **overrides},
     )
     return AppState(config=config, online=True)
 

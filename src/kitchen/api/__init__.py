@@ -38,8 +38,8 @@ state.py       AppState：六域装配 + 后台采样线程 + 聚合快照
     # 带上构建好的前端
     python -m kitchen.api.server --port 8848 --static web/dist
 
-默认账号：`admin` / `lead01` / `chef01` / `guest`，口令 `kitchen2026`
-（演示用，启动会打 WARNING；生产设 `KITCHEN_ADMIN_PASSWORD` 或 `KITCHEN_ACCOUNTS`）。
+默认账号仅供隔离演示，启动会打 WARNING。生产必须设 `KITCHEN_ENV=production`
+与完整 `KITCHEN_ACCOUNTS`；缺失或配置非法时拒绝启动，不回落演示账号。
 """
 from .accounts import DEFAULT_PASSWORD, Account, AccountStore, LoginService
 from .actions import ACTIONS

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import socket
 import urllib.error
@@ -85,6 +86,13 @@ def login(server, subject="admin"):
         body={"username": subject, "password": PASSWORD},
     )
     return payload["data"]["token"]
+
+
+def stream_ticket(server, token):
+    status, _headers, payload = request(
+        server, "/api/stream/ticket", method="POST", body={}, token=token)
+    assert status == 200
+    return payload["data"]["ticket"]
 
 
 # =========================================================== 基本链路
@@ -248,15 +256,95 @@ class TestStatic:
 
 # =========================================================== SSE
 class TestStream:
+    def test_事件游标升序分批且无游标保留最近语义(self, server):
+        state = server.state
+        for index in range(205):
+            state.emit("customer", {"index": index})
+        latest = state.events(limit=2)
+        all_rows = state.events(limit=0)
+        first = state.events(since=0, limit=200)
+        second = state.events(since=first[-1]["seq"], limit=200)
+        assert [row["seq"] for row in latest] == [row["seq"] for row in all_rows[-2:]]
+        assert first == all_rows[:200]
+        assert second == all_rows[200:]
+        assert len(second) == 6
+        assert first[-1]["seq"] < second[0]["seq"]
+
+    def test_重连积压超过200按序全部补发(self, server):
+        token = login(server)
+        state = server.state
+        since = state.event_seq
+        for index in range(205):
+            state.emit("customer", {"index": index})
+        first_seq = since + 1
+        ticket = stream_ticket(server, token)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.port}/api/stream?ticket={ticket}&since={since}"
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            # 先消费 retry 与 hello，再逐帧读取业务事件。
+            while "event: hello" not in resp.readline().decode("utf-8"):
+                pass
+            while resp.readline().strip():
+                pass
+            ids = []
+            while len(ids) < 205:
+                frame = {}
+                while True:
+                    line = resp.readline().decode("utf-8")
+                    if not line or not line.strip():
+                        break
+                    key, value = line.rstrip("\n").split(":", 1)
+                    frame[key] = value.strip()
+                if "id" in frame:
+                    ids.append(int(frame["id"]))
+        assert ids == list(range(first_seq, first_seq + 205))
+
     def test_没有令牌401(self, server):
         status, _h, payload = request(server, "/api/stream")
         assert status == 401
-        assert "token" in payload["detail"]
+        assert "ticket" in payload["detail"]
+
+    def test_长期令牌与伪造票据不能开流(self, server):
+        token = login(server)
+        for query in (f"token={token}", "ticket=forged"):
+            status, _h, _payload = request(server, "/api/stream?" + query)
+            assert status == 401
+        assert request(server, "/api/stream/ticket", method="POST", body={})[0] == 401
+
+    def test_票据申请后同连接可继续请求(self, server):
+        token = login(server)
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        try:
+            conn.request("POST", "/api/stream/ticket", body="{}",
+                         headers={"Authorization": f"Bearer {token}",
+                                  "Content-Type": "application/json"})
+            response = conn.getresponse()
+            assert response.status == 200
+            assert json.loads(response.read())["data"]["ticket"]
+            conn.request("GET", "/api/overview",
+                         headers={"Authorization": f"Bearer {token}"})
+            response = conn.getresponse()
+            assert response.status == 200
+            assert json.loads(response.read())["ok"] is True
+        finally:
+            conn.close()
+
+    def test_票据一次性且过期失效(self, server):
+        token = login(server)
+        ticket = stream_ticket(server, token)
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{server.port}/api/stream?ticket={ticket}", timeout=10) as resp:
+            assert resp.status == 200
+        assert request(server, f"/api/stream?ticket={ticket}")[0] == 401
+        expired = server.issue_stream_ticket(token, ttl=-1)
+        assert request(server, f"/api/stream?ticket={expired}")[0] == 401
 
     def test_读到hello帧(self, server):
         token = login(server)
+        ticket = stream_ticket(server, token)
         req = urllib.request.Request(
-            f"http://127.0.0.1:{server.port}/api/stream?token={token}"
+            f"http://127.0.0.1:{server.port}/api/stream?ticket={ticket}"
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             assert "text/event-stream" in resp.headers.get("Content-Type", "")
@@ -268,8 +356,9 @@ class TestStream:
     def test_增量事件能推下来(self, server):
         token = login(server)
         state = server.state
+        ticket = stream_ticket(server, token)
         req = urllib.request.Request(
-            f"http://127.0.0.1:{server.port}/api/stream?token={token}"
+            f"http://127.0.0.1:{server.port}/api/stream?ticket={ticket}"
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             # 逐行读而不是 `read(n)`：SSE 帧长度不定，`read(200)` 会一直等满
@@ -308,11 +397,12 @@ class TestStream:
         api.start()
         try:
             token = login(api)
-            url = f"http://127.0.0.1:{api.port}/api/stream?token={token}"
+            url = f"http://127.0.0.1:{api.port}/api/stream?ticket={stream_ticket(api, token)}"
             first = urllib.request.urlopen(urllib.request.Request(url), timeout=10)
             try:
                 first.read(120)     # 占住那唯一一个名额
-                req = urllib.request.Request(url)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{api.port}/api/stream?ticket={stream_ticket(api, token)}")
                 with pytest.raises(urllib.error.HTTPError) as exc:
                     urllib.request.urlopen(req, timeout=5).read(50)
                 assert exc.value.code == 503
@@ -326,6 +416,52 @@ class TestStream:
 
     def test_默认上限是8(self):
         assert MAX_SSE_CLIENTS == 8
+
+
+class TestProductionSecrets:
+    @pytest.mark.parametrize("secret", [
+        "", "   ", "short", "x" * 31, "change-me", "secret", "password",
+        "your-secret", "your-secret-key", "change_me", "CHANGE-ME-32-CHARS-LONG!!!!",
+        "replace-me", "example-secret",
+        "dev-secret", "test-secret",
+    ])
+    def test_weak_or_placeholder_explicit_secret_rejected(self, secret, monkeypatch):
+        from types import SimpleNamespace
+        from kitchen.api.server import _validated_secret
+
+        monkeypatch.setenv("KITCHEN_API_SECRET", "a-real-environment-secret-that-is-long")
+        with pytest.raises(ValueError):
+            _validated_secret(SimpleNamespace(production=True), secret)
+
+    @pytest.mark.parametrize("secret", ["", "   ", "password", "x" * 31])
+    def test_weak_environment_secret_rejected(self, secret, monkeypatch):
+        from types import SimpleNamespace
+        from kitchen.api.server import _validated_secret
+
+        monkeypatch.setenv("KITCHEN_API_SECRET", secret)
+        with pytest.raises(ValueError):
+            _validated_secret(SimpleNamespace(production=True), None)
+
+    def test_strong_secret_is_stripped_and_accepted(self, monkeypatch):
+        from types import SimpleNamespace
+        from kitchen.api.server import _validated_secret
+
+        monkeypatch.delenv("KITCHEN_API_SECRET", raising=False)
+        secret = "  correct-horse-battery-staple-2026  "
+        assert _validated_secret(SimpleNamespace(production=True), secret) == secret.strip()
+
+    def test_development_keeps_deterministic_random_fallback(self, monkeypatch):
+        from types import SimpleNamespace
+        from kitchen.api import server as server_module
+
+        monkeypatch.delenv("KITCHEN_API_SECRET", raising=False)
+        monkeypatch.setattr(server_module.secrets, "token_urlsafe", lambda size: "dev-random")
+        api = ApiServer(SimpleNamespace(production=False, config=None), port=0)
+        try:
+            assert api.secret == "dev-random"
+        finally:
+            # 未调用 serve_forever 时 shutdown() 会永久等待，直接释放绑定端口。
+            api._httpd.server_close()
 
 
 # =========================================================== 组合
@@ -359,6 +495,42 @@ class TestWiring:
         with pytest.raises(OSError):
             ApiServer(state, port=server.port, secret="dup")
         state.stop()
+
+    def test_main_stops_state_when_api_construction_fails(self, tmp_path, monkeypatch):
+        from kitchen.api import server as server_module
+
+        class FakeState:
+            recorder = None
+            demo_enabled = False
+
+            def __init__(self, **kwargs):
+                self.started = False
+                self.stopped = False
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                self.stopped = True
+
+        created = []
+
+        def make_state(**kwargs):
+            state = FakeState(**kwargs)
+            created.append(state)
+            return state
+
+        def fail_construction(*args, **kwargs):
+            raise RuntimeError("bind failed")
+
+        monkeypatch.setattr("kitchen.api.state.AppState", make_state)
+        monkeypatch.setattr(server_module, "ApiServer", fail_construction)
+        monkeypatch.delenv("KITCHEN_API_SECRET", raising=False)
+        with pytest.raises(RuntimeError, match="bind failed"):
+            server_module.main(["--var", str(tmp_path), "--no-seed"])
+        assert len(created) == 1
+        assert created[0].started is True
+        assert created[0].stopped is True
 
     def test_没有静态目录时只提供API(self, tmp_path):
         state = make_state(tmp_path)
@@ -400,3 +572,29 @@ class Test客户端断开:
         except ValueError:
             server._httpd.handle_error(None, ("127.0.0.1", 5000))
         assert "Exception occurred" in capsys.readouterr().err
+
+
+class TestTicketCloseContract:
+    def test_空处置说明拒绝且非空说明进入备注和审计(self, server):
+        server.state.health.observe({"fridge_temp": 85.0})
+        ticket_id = server.state.health.tickets()[0].id
+        token = login(server)
+        status, _headers, payload = request(
+            server, f"/api/tickets/{ticket_id}/close", method="POST",
+            body={"note": "   "}, token=token)
+        assert status == 400
+        assert "处置说明" in payload.get("detail", "")
+        assert server.state.health.ticket(ticket_id).state != "closed"
+
+        status, _headers, payload = request(
+            server, f"/api/tickets/{ticket_id}/close", method="POST",
+            body={"note": "更换探头并复测正常"}, token=token)
+        assert status == 200
+        closed = payload["data"]["ticket"]
+        assert closed["state"] == "closed"
+        assert "更换探头并复测正常" in closed["notes"]
+
+        status, _headers, audit = request(
+            server, "/api/audit?action=ticket.close", token=token)
+        assert status == 200
+        assert any(row["detail"] == "更换探头并复测正常" for row in audit["data"]["entries"])

@@ -2,16 +2,21 @@
 """A1 运行时库：建库同源、遥测/告警落库、跨重启历史、AppState 接线。
 
 口径：
-- DDL 必须来自 migrations/001-019（同一份源经 tools.migrate 翻译），
-  表数与主控清单口径（42 主线表 + 4 张 A11 + 3 张 A12 + 1 张 A13 + 1 张 A24 = 51）一致；
+- DDL 必须来自 migrations/001-020（同一份源经 tools.migrate 翻译），
+  表数与主控清单口径（原 51 表 + 1 张 AI 事件账 = 52）一致；
 - `db_path=None` 时行为与旧版完全一致（纯内存）——既有 1242 条用例零影响。
 """
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from kitchen.api import AppState
+from kitchen.process import OrderService
 from kitchen.storage import SqliteRecorder, db_stats, open_runtime_db
 
 from api_support import data_of, login, make_server, make_state
@@ -19,7 +24,7 @@ from api_support import data_of, login, make_server, make_state
 TS = datetime(2026, 11, 13, 11, 30, 0)
 
 
-def test_建库与迁移同源_51表(tmp_path):
+def test_建库与迁移同源_52表(tmp_path):
     conn = open_runtime_db(tmp_path / "run.db")
     tables = {
         row[0]
@@ -28,7 +33,7 @@ def test_建库与迁移同源_51表(tmp_path):
         )
     }
     assert {"sensor_readings", "alarm_events", "audit_logs", "devices"} <= tables
-    assert len(tables) == 51, sorted(tables)
+    assert len(tables) == 52, sorted(tables)
     assert db_stats(conn)["sensor_readings"] == 0
     conn.close()
 
@@ -127,3 +132,63 @@ def test_AppState开启落库_接口可查(tmp_path):
 
     state.stop()  # stop 关库
     assert db_path.exists()
+
+
+def test_order_runtime从placement快照恢复历史元数据(tmp_path):
+    state = make_state(tmp_path, db_path=tmp_path / "runtime.db")
+    try:
+        order = state.orders.place_order(items=[("D-QJRS", 1)], channel="customer",
+                                         client_event_id="snapshot-metadata")
+        original = order.items[0]
+        state.repo._dishes[original.dish_id] = replace(
+            state.repo.dish(original.dish_id), name="当前目录菜", price=999.0)
+        state.repo.add_recipe(recipe_id=99, dish_id=original.dish_id, version=2, name="新配方")
+        runtime = state.recorder.order_runtime()
+    finally:
+        state.stop()
+
+    saved = runtime["orders"][0]["items"][0]
+    assert saved["dish_name"] == original.dish_name
+    assert saved["recipe_id"] == original.recipe_id
+    assert saved["unit_price"] == original.unit_price
+
+    restored = OrderService(state.repo)
+    restored.restore_runtime(runtime)
+    recovered = restored.order(order.id).items[0]
+    assert recovered.dish_name == original.dish_name
+    assert recovered.recipe_id == original.recipe_id
+    assert recovered.unit_price == original.unit_price
+
+
+def test_order_runtime旧单缺快照不采用当前目录且拒绝未知价恢复(tmp_path):
+    state = make_state(tmp_path, db_path=tmp_path / "runtime.db")
+    try:
+        order = state.orders.place_order(items=[("D-QJRS", 1)], channel="customer",
+                                         client_event_id="legacy-no-snapshot")
+        event_id, raw_detail = state.recorder.conn.query(
+            "SELECT id, detail FROM order_events WHERE order_id = ? ORDER BY id LIMIT 1",
+            [order.id],
+        )[0]
+        detail = json.loads(raw_detail) if isinstance(raw_detail, str) else dict(raw_detail)
+        detail.pop("item_snapshots", None)
+        with state.recorder.conn.transaction():
+            state.recorder.conn.execute(
+                "UPDATE order_events SET detail = ? WHERE id = ?",
+                (json.dumps(detail, ensure_ascii=False), event_id),
+            )
+
+        dish = state.repo.dish(order.items[0].dish_id)
+        state.repo._dishes[dish.id] = replace(dish, name="当前目录菜", price=999.0)
+        state.repo.add_recipe(recipe_id=99, dish_id=dish.id, version=2, name="新配方")
+
+        database = state.recorder.order_runtime()
+        merged = state._merge_db_order_runtime(database, {})
+        recovered = merged["orders"]["orders"][0]["items"][0]
+        assert recovered["dish_name"] == ""
+        assert recovered["recipe_id"] is None
+        assert recovered["unit_price"] is None
+
+        with pytest.raises(ValueError, match="历史单价"):
+            state.orders.restore_runtime(merged["orders"])
+    finally:
+        state.stop()

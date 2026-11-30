@@ -78,6 +78,10 @@ class ChatService:
             "complaint": self._complaint,
             "other": self._complaint,
         }[intent["intent"]]
+        # 现场服务请求是 `other` 里唯一**不该建工单**的分支：
+        # 要双筷子、调空调、叫服务员都需要人到桌，但都不是投诉。
+        if intent["intent"] == "other" and intent.get("sub") == "service":
+            handler = self._service
         result = handler(
             token=token, guest_key=guest_key, text=raw,
             order_id=order_id, item_id=item_id,
@@ -168,6 +172,27 @@ class ChatService:
                 reply=("这会儿的等位情况我这边看不到精确桌数，您到了跟迎宾说一声，"
                        "我帮您留意。"),
                 action="none")
+        if sub == "add":
+            # 「加个菜」不需要先查进度：直接给可执行的下单路径。
+            return intent_result(
+                "order_query", sub="add", confidence=intent["confidence"],
+                reply=("加菜直接回我菜名就行（比如「点一份米饭」），我帮您下单；"
+                       "已经点过的菜要加量，也可以直接说。"),
+                action="menu")
+        if sub == "cancel":
+            # 已下进厨房的单 AI 撤不了，别承诺「已取消」。
+            return intent_result(
+                "order_query", sub="cancel", confidence=intent["confidence"],
+                reply=("退菜得由服务员在后台操作，我这边撤不了已经下进厨房的单；"
+                       "麻烦您跟服务员说一声，进度我随时帮您查。"),
+                action="none")
+        if sub == "table_change":
+            return intent_result(
+                "order_query", sub="table_change",
+                confidence=intent["confidence"],
+                reply=("换桌请跟服务员说一声，我这边改不了桌号；换好后新点的菜"
+                       "会记在新桌上，原来那单照常出餐。"),
+                action="none")
         ids = list(state.customer.order_ids_of(token))
         if not ids:
             return intent_result("order_query", sub=sub,
@@ -187,7 +212,11 @@ class ChatService:
                 parts.append(f"订单 {order.order_no} 还有 {len(unfinished)} 道没上：{names}")
             else:
                 parts.append(f"订单 {order.order_no} 的菜已全部上齐")
-        reply = ("；".join(parts) + "。需要催哪道菜，直接告诉我就行。") if parts \
+        tip = {
+            "missing": "少了哪道菜告诉我，我帮您催。",
+            "wrong": "上错菜请跟服务员说一声，我这边能看到您这桌的单子。",
+        }.get(sub, "需要催哪道菜，直接告诉我就行。")
+        reply = ("；".join(parts) + "。" + tip) if parts \
             else "暂时没查到订单进度，稍后再试。"
         return intent_result("order_query", sub=sub,
                              confidence=intent["confidence"],
@@ -216,6 +245,7 @@ class ChatService:
             "nutrition": self._menu_nutrition,
             "takeaway": self._menu_takeaway,
             "soldout": self._menu_soldout,
+            "drink": self._menu_drink,
         }.get(sub)
         if handler is not None:
             return handler(text=str(text), intent=intent)
@@ -333,7 +363,7 @@ class ChatService:
             if dish is None:
                 return intent_result(
                     "menu_query", sub="price", confidence=intent["confidence"],
-                    reply="您说个菜名我给您报价格；也可以直接到点菜页看全部 26 道。",
+                    reply="您说个菜名我给您报价格；也可以直接到点菜页看全部菜品。",
                     action="menu")
             mins = dish.get("estimate_minutes")
             reply = f"{dish['name']}¥{_money(dish['price'])}"
@@ -468,6 +498,36 @@ class ChatService:
                                  action="menu", data={"note": str(exc)[:80]})
 
     # ------------------------------------------------------------ 闲聊
+    def _menu_drink(self, *, text: str, intent: Mapping[str, Any]) -> dict[str, Any]:
+        """问饮料/酒水。菜单里确实没上架饮品，如实说，并指条能走的路。
+
+        **不假装下单、不说「已加购」**：系统里没有饮品 SKU，编一个只会让顾客
+        白等。主食（米饭/饺子/炒面）是菜品，可以直接在点菜页点。
+        """
+        return intent_result(
+            "menu_query", sub="drink", confidence=intent["confidence"],
+            reply=("饮料和酒水小程序里没上架，得麻烦您跟服务员点一下。"
+                   "主食像米饭、饺子、炒面是能直接点的，回我菜名就行。"),
+            action="none")
+
+    def _service(self, *, token, guest_key, text, order_id, item_id,
+                 wants_refund, intent, owner) -> dict[str, Any]:
+        """现场服务请求：不建工单，但也不假装「已派人」。
+
+        系统没有服务员调度通道——说「已经通知服务员」就是假承诺。
+        如实说清「我派不了人」，给出可执行动作（招手），并留一条升级路径：
+        顾客回「还是没人」会命中「没人」强投诉，真正建单交给人处理。
+        """
+        table = (owner or {}).get("table_id")
+        where = f"{table} 号桌" if table else "您这桌"
+        return intent_result(
+            "other", sub="service", confidence=intent["confidence"],
+            reply=(f"这类现场服务需要人到{where}处理，我这边派不了人——"
+                   "麻烦您向就近服务员招手示意。如果一直没人过来，"
+                   "回我「还是没人」，我帮您按服务问题登记、交值班人员处理。"),
+            action="none", data={"table_id": table})
+
+    # ------------------------------------------------------------ 闲聊
     def _chitchat(self, *, token, guest_key, text, order_id, item_id,
                   wants_refund, intent, owner) -> dict[str, Any]:
         reply = ("不客气，有事随时找我～我可以帮您点单、催菜、查订单、看菜单，"
@@ -485,9 +545,15 @@ class ChatService:
             ids = list(self.gs.state.customer.order_ids_of(token))
             if ids:
                 use_order = ids[-1]
+        # 投诉入口要求 ≥5 字描述（防空白单）。对话里顾客常回「还是没人」
+        # 这种极短确认句——不补上下文，转工单这步会直接失败，等于话术给的
+        # 升级路径走不通。补的是来源说明，不是替顾客编内容。
+        description = str(text or "").strip()
+        if len(description) < 5:
+            description = f"{description}（客服对话转交）"
         try:
             submitted = self.gs.submit(
-                token=token, guest_key=guest_key, text=text,
+                token=token, guest_key=guest_key, text=description,
                 order_id=use_order, item_id=item_id,
                 wants_refund=wants_refund,
                 method="redo",

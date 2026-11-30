@@ -273,7 +273,7 @@ def db_history_view(state, query: dict[str, Any]) -> dict[str, Any]:
 def interlock_view(state, query: dict[str, Any]) -> dict[str, Any]:
     """互锁状态机可视化：三通道 + 每个通道的触发源与优先级。"""
     controller = state.controller
-    snapshot = controller.snapshot()
+    snapshot = state.supervisor.channel_view()
     rows = []
     for name in ("CH1", "CH2", "CH3"):
         row = snapshot.get(name, {})
@@ -283,6 +283,9 @@ def interlock_view(state, query: dict[str, Any]) -> dict[str, Any]:
             "latched": controller.is_latched(name),
             "sources": row.get("sources", {}),
             "reviewers": row.get("reset_reviewers", []),
+            "changed_at": row.get("changed_at"),
+            "last_sources": row.get("last_sources", []),
+            "restore_action": row.get("restore_action"),
             "label": {"CH1": "燃气电磁阀", "CH2": "排风扇",
                       "CH3": "工位插座"}[name],
         })
@@ -617,15 +620,25 @@ def kpi_view(state, query: dict[str, Any]) -> dict[str, Any]:
         if ticket.closed_at is not None:
             handled.append(max(0.0, float(ticket.closed_at) - float(ticket.opened_at)))
 
+    vision = state.vision_status()
+    vision_available = bool(
+        vision["online"] and vision["frames"] > 0 and vision["coverage_complete"])
+    if vision_available:
+        vision_note = ("视觉仅观测，违规处置未接入"
+                       if not vision["disposal_linked"] else "")
+    elif vision["missing_stations"] or vision["unexpected_stations"]:
+        vision_note = "视觉 ROI 与业务工位不匹配，不统计全店违规数"
+    else:
+        vision_note = f"视觉暂无有效推理样本：{vision.get('reason') or '未接入'}"
     return {
         "generated_at": _iso(state.to_datetime()),
         "cook_duration": _stat(cook_secs, unit="秒", label="出餐时长（派单→出餐）"),
         "violations": {
             "label": "视觉违规数",
-            "value": 0 if not state.config.vision_online else 0,
-            "samples": 0,
-            "available": bool(state.config.vision_online),
-            "note": "视觉模型未接入时不下发违规判定（不拿 0 冒充「零违规」）",
+            "value": vision["totals"]["violations"] if vision_available else None,
+            "samples": vision["frames"],
+            "available": vision_available,
+            "note": vision_note,
         },
         "alarm_handle": _stat(handled, unit="秒", label="告警处置时长（开单→关单）"),
         "disinfection": {
@@ -633,7 +646,7 @@ def kpi_view(state, query: dict[str, Any]) -> dict[str, Any]:
             "value": round(len(passed) / len(finished) * 100, 1) if finished else None,
             "samples": len(finished),
             "passed": len(passed),
-            "note": "" if finished else "还没有已结束的消毒会话",
+            "note": "" if finished else "暂无已结束会话，不能计算历史达标率",
         },
         "stations": {
             "label": "工位利用率",

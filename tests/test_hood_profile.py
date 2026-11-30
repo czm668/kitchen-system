@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -375,6 +377,29 @@ class TestKitchenRuntime:
             has_fired = any(v.fired for v in all_verdicts(results))
             assert has_fired is should_fire, f"{profile} 档 270℃ 的判定不符合预期"
 
+    def test_tick_keeps_monotonic_now_out_of_profile_selection(self, monkeypatch):
+        """now=1000 是单调秒；营业档只能由 2026-11-30 12:00(+8) 墙钟决定。"""
+        wall = FakeClock(ts(30, 12, 0, 0))
+        monotonic = FakeClock(1000.0)
+        rt = KitchenRuntime(load_builtin(), device_id="K-TEST",
+                            clock=monotonic, wall_clock=wall)
+        seen_now = []
+        original = rt.engine.evaluate
+
+        def tracked(metrics, *, now=None, raw_metrics=None):
+            seen_now.append(now)
+            return original(metrics, now=now, raw_metrics=raw_metrics)
+
+        monkeypatch.setattr(rt.engine, "evaluate", tracked)
+        opened = rt.tick({"hood_temp": 60.0}, now=1000.0)
+        assert opened.profile == "business"
+        assert seen_now == [1000.0]
+
+        closed = rt.tick({"hood_temp": 60.0}, now=1001.0,
+                         wall_epoch=ts(30, 23, 0, 0))
+        assert closed.profile == "closed" and closed.profile_changed is True
+        assert seen_now[-1] == 1001.0, "规则窗口仍必须使用单调时钟"
+
     def test_档位随本地时间自动切换(self):
         clock = FakeClock(ts(12, 13, 59, 50))
         rt = make_runtime(clock)
@@ -414,6 +439,82 @@ class TestKitchenRuntime:
         )
         assert rt.apply_config(config) is False, "阈值没变，不该重装规则"
         assert rt.engine.profile == "business"
+
+    def test_热更新档位表也校验且失败不污染旧配置(self):
+        rt = make_runtime(FakeClock(ts(12, 11, 0)))
+        before = rt.config
+        candidate = replace(before, schedule=ProfileSchedule(
+            slots=(ProfileSlot("holiday", parse_hhmm("10:00"), parse_hhmm("12:00")),),
+            default="closed",
+        ), version=before.version + 1)
+        with pytest.raises(RuntimeConfigError, match="档位表"):
+            rt.apply_config(candidate)
+        assert rt.config is before
+        assert rt.engine.profile == "business"
+
+    def test_并发热更新串行且最终配置与引擎一致(self):
+        rt = make_runtime(FakeClock(ts(12, 11, 0)))
+
+        def candidate(threshold, version):
+            rows = [dict(row) for row in rt.config.threshold_rows]
+            next(row for row in rows if row["id"] == 3)["upper_bound"] = threshold
+            return replace(rt.config, threshold_rows=tuple(rows), version=version)
+
+        first = candidate(260.0, 2)
+        second = candidate(270.0, 3)
+        original = rt.engine.set_rules
+        first_inside = threading.Event()
+        second_inside = threading.Event()
+        release_first = threading.Event()
+        calls = 0
+
+        def tracked(rules):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                first_inside.set()
+                assert release_first.wait(2)
+            else:
+                second_inside.set()
+            return original(rules)
+
+        rt.engine.set_rules = tracked
+        errors = []
+
+        def apply(config):
+            try:
+                rt.apply_config(config)
+            except Exception as exc:
+                errors.append(exc)
+
+        thread_a = threading.Thread(target=apply, args=(first,))
+        thread_b = threading.Thread(target=apply, args=(second,))
+        thread_a.start()
+        try:
+            assert first_inside.wait(2)
+            thread_b.start()
+            assert not second_inside.wait(0.2), "配置热更新临界区必须串行"
+        finally:
+            release_first.set()
+            thread_a.join(3)
+            if thread_b.ident is not None:
+                thread_b.join(3)
+        assert not thread_a.is_alive() and not thread_b.is_alive()
+        assert not errors
+        assert second_inside.is_set()
+        assert rt.config is second
+        rule = next(item for item in rt.engine.get_rules() if item.id == "3")
+        assert rule.threshold == 270.0
+
+    def test_比较符与阈值变化也会重装规则(self):
+        rt = make_runtime(FakeClock(ts(12, 11, 0)))
+        rows = [dict(row) for row in rt.config.threshold_rows]
+        row = next(item for item in rows if item["id"] == 1)
+        row["op"] = ">="
+        row["threshold"] = 0.6
+        assert rt.apply_config(replace(rt.config, threshold_rows=tuple(rows))) is True
+        rule = next(item for item in rt.engine.get_rules() if item.id == "1")
+        assert rule.op == ">=" and rule.threshold == 0.6
 
     def test_改阈值才重装规则(self):
         clock = FakeClock(ts(12, 11, 0))

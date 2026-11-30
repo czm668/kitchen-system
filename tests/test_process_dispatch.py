@@ -270,3 +270,127 @@ class TestSummary:
         assert len(view["stations"]) == 2
         assert "在转" in view["exhaust"]
         assert len(view["queue"]) == 1
+
+
+# ================================================================ 提交原子性
+class RejectingRecorder:
+    """模拟 BusinessRecorderMixin 的旁路失败：返回 False 而不抛异常。"""
+
+    def upsert_occupancy(self, _session):
+        return False
+
+
+class RecordingRecorder:
+    def __init__(self):
+        self.rows = {}
+
+    def upsert_occupancy(self, session):
+        self.rows[session.id] = session
+        return True
+
+
+class TestOccupancyCommit:
+    def test_上灶快照失败回滚内存且不启动订单(self):
+        _clock, _repo, svc, board = make()
+        order = svc.place_order(table_id=1, items=[("D-QJRS", 1)])
+        item = order.items[0]
+        board.dispatch_pending()
+
+        def fail_snapshot():
+            raise OSError("snapshot failed")
+
+        board.on_change = fail_snapshot
+        with pytest.raises(OSError, match="snapshot failed"):
+            board.occupy(1, staff_id=1, item_id=item.id)
+
+        assert board.station_state(1) == "reserved"
+        assert board.occupancy_of(1) is None
+        assert board.occupancies() == ()
+        assert item.state is ItemState.DISPATCHED
+
+        # 回滚也必须回退会话 ID 高水位，不能留下不可见空洞。
+        board.on_change = None
+        assert board.occupy(1, staff_id=1).id == 1
+
+    def test_上灶订单严格写失败回滚会话与快照(self):
+        _clock, _repo, svc, board = make()
+        order = svc.place_order(table_id=1, items=[("D-QJRS", 1)])
+        item = order.items[0]
+        board.dispatch_pending()
+        recorder = RecordingRecorder()
+        board.recorder = recorder
+        observed = []
+        board.on_change = lambda: observed.append(
+            (board.station_state(1), item.state))
+
+        def fail_order_sink(_order, _event):
+            raise OSError("order sink failed")
+
+        svc._sink = fail_order_sink
+        with pytest.raises(OSError, match="order sink failed"):
+            board.occupy(1, staff_id=1, item_id=item.id)
+
+        assert board.station_state(1) == "reserved"
+        assert board.occupancy_of(1) is None
+        assert item.state is ItemState.DISPATCHED
+        assert observed[-1] == ("reserved", ItemState.DISPATCHED)
+        assert not recorder.rows[1].open
+        assert recorder.rows[1].ended_at is not None
+
+    def test_上灶数据库旁路失败回滚(self):
+        _clock, _repo, _svc, board = make()
+        board.recorder = RejectingRecorder()
+        with pytest.raises(OSError, match="占用会话落库失败"):
+            board.occupy(1, staff_id=1)
+        assert board.station_state(1) == "idle"
+        assert board.occupancy_of(1) is None
+
+    def test_释放快照失败回滚(self):
+        _clock, _repo, _svc, board = make()
+        recorder = RecordingRecorder()
+        board.recorder = recorder
+        board.occupy(1, staff_id=1)
+
+        def fail_snapshot():
+            raise OSError("snapshot failed")
+
+        board.on_change = fail_snapshot
+        with pytest.raises(OSError, match="snapshot failed"):
+            board.close(1)
+        assert board.station_state(1) == "busy"
+        assert board.occupancy_of(1).open
+        assert recorder.rows[1].open
+
+    def test_释放数据库旁路失败回滚(self):
+        _clock, _repo, _svc, board = make()
+        board.occupy(1, staff_id=1)
+        board.recorder = RejectingRecorder()
+        with pytest.raises(OSError, match="占用会话落库失败"):
+            board.close(1)
+        assert board.station_state(1) == "busy"
+        assert board.occupancy_of(1).open
+
+    def test_点火快照失败回滚(self):
+        _clock, _repo, _svc, board = make()
+        recorder = RecordingRecorder()
+        board.recorder = recorder
+        board.occupy(1, staff_id=1)
+        board.observe_flame(1, 0.9)
+
+        def fail_snapshot():
+            raise OSError("snapshot failed")
+
+        board.on_change = fail_snapshot
+        with pytest.raises(OSError, match="snapshot failed"):
+            board.flame_check(1)
+        assert not board.occupancy_of(1).flame_verified
+        assert not recorder.rows[1].flame_verified
+
+    def test_点火数据库旁路失败回滚(self):
+        _clock, _repo, _svc, board = make()
+        board.occupy(1, staff_id=1)
+        board.observe_flame(1, 0.9)
+        board.recorder = RejectingRecorder()
+        with pytest.raises(OSError, match="占用会话落库失败"):
+            board.flame_check(1)
+        assert not board.occupancy_of(1).flame_verified

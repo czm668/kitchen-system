@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -37,6 +38,29 @@ __all__ = ["RuleTicket", "RuleTicketBoard", "RULE_TICKET_TYPE", "DEFAULT_SLA_SEC
 RULE_TICKET_TYPE = "rule_alarm"
 #: 默认处置时限：30 分钟。与传感器工单同量级，够值班组长到场。
 DEFAULT_SLA_SEC = 1800.0
+
+WORK_ORDER_PREFIXES = ("WO-RL", "WO-SF", "WO-DI", "WO-RD")
+
+
+def work_order_high_water(prefix: str, order_numbers=(), *, recorder: Any = None) -> int:
+    """Recover the greatest numeric suffix, including closed/gapped legacy rows."""
+    highest = 0
+    pattern = re.compile(rf"^{re.escape(prefix)}-(\d+)$")
+    for raw in order_numbers:
+        match = pattern.fullmatch(str(raw or "").strip())
+        if match:
+            highest = max(highest, int(match.group(1)))
+    if recorder is not None:
+        with recorder._lock:
+            rows = recorder.conn.query(
+                "SELECT order_no FROM work_orders WHERE order_no LIKE ?",
+                [f"{prefix}-%"],
+            )
+        for row in rows:
+            match = pattern.fullmatch(str(row[0] or "").strip())
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return highest
 
 
 @dataclass
@@ -104,6 +128,12 @@ class RuleTicketBoard:
         self._tickets: dict[int, RuleTicket] = {}
         self._active: dict[tuple[str, str, str], int] = {}
         self._next_id = 1
+
+    def recover_high_water(self, order_numbers=()) -> int:
+        with self._lock:
+            self._next_id = max(self._next_id, work_order_high_water(
+                "WO-RL", order_numbers, recorder=self.recorder) + 1)
+            return self._next_id
 
     # ---------------------------------------------------------------- 开单
     def open(

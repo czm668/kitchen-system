@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from api_support import call, data_of, login, make_server, make_state
@@ -14,7 +16,11 @@ from api_support import call, data_of, login, make_server, make_state
 
 @pytest.fixture()
 def server(tmp_path):
-    return make_server(tmp_path)
+    server = make_server(tmp_path)
+    # 本模块测读写接口契约，不测出餐门禁（配菜核验/CCP 由 test_api_cooking 覆盖）；
+    # 直接走状态机，避免每次出餐都要先补齐验证数据。
+    server.state.orders.ready_gate = None
+    return server
 
 
 @pytest.fixture()
@@ -36,6 +42,10 @@ class TestViews:
             assert key in data
         assert set(data["channels"]) >= {"CH1", "CH2", "CH3"}
         assert len(data["telemetry"]) == 12
+        assert {"recent_events", "pending_tickets", "metric_limits", "environment"} <= set(data)
+        assert data["environment"]["demo_enabled"] is True
+        assert data["channels"]["CH1"]["restore_action"] == "gas_valve_open"
+        assert data["metric_limits"]["gas_level"]["protection_max"] == 0.55
 
     def test_遥测曲线定长(self, server, admin):
         state = server.state
@@ -208,6 +218,21 @@ class TestOrderFlow:
                          client_event_id="evt-1")["order"]
         assert first["id"] == second["id"]
 
+    def test_派单与催菜接口透传幂等键(self, server, admin):
+        order = data_of(server, "POST", "/api/orders", session=admin,
+                        items=[{"code": "D-QJRS", "qty": 1}])["order"]
+        item_id = order["items"][0]["id"]
+        for _ in range(2):
+            dispatched = data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
+                                 session=admin, station_id=1,
+                                 client_event_id="dispatch-retry")
+            assert dispatched["item"]["state"] == "dispatched"
+        for _ in range(2):
+            urged = data_of(server, "POST", f"/api/orders/items/{item_id}/urge",
+                            session=admin, client_event_id="urge-retry")
+            assert urged["urge_count"] == 1
+        assert len(server.state.orders.events(order["id"])) == 3
+
     def test_沽清开关(self, server, admin):
         data = data_of(server, "POST", "/api/dishes/1/soldout", session=admin,
                        sold_out=True)
@@ -304,12 +329,108 @@ class TestParams:
         assert entry.before[key] == rule["upper_bound"]
         assert entry.after[key] == 123.0
 
+    def test_并发阈值保存合并而非互相覆盖(self, server, admin, monkeypatch):
+        before = data_of(server, "GET", "/api/params", session=admin)
+        rules = [row for row in before["rules"] if row["duration_sec"] is not None][:2]
+        assert len(rules) == 2
+        original = server.state.runtime.apply_config
+        guard = threading.Lock()
+        start = threading.Barrier(2)
+        first_inside = threading.Event()
+        second_inside = threading.Event()
+        first_completed = threading.Event()
+        entered = 0
+        overlapped = False
+        results = []
+
+        def tracked(config):
+            nonlocal entered, overlapped
+            with guard:
+                entered += 1
+                call_no = entered
+                if call_no >= 2 and not first_completed.is_set():
+                    overlapped = True
+                if call_no == 1:
+                    first_inside.set()
+                else:
+                    second_inside.set()
+            if call_no == 1:
+                second_inside.wait(0.5)
+            result = original(config)
+            if call_no == 1:
+                first_completed.set()
+            return result
+
+        monkeypatch.setattr(server.state.runtime, "apply_config", tracked)
+
+        def save(index):
+            start.wait()
+            rule = rules[index]
+            results.append(call(
+                server, "PUT", "/api/params", session=admin,
+                rules=[{"id": rule["id"], "duration_sec": rule["duration_sec"] + 11 + index}],
+            ))
+
+        threads = [threading.Thread(target=save, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        assert all(not thread.is_alive() for thread in threads)
+        assert first_inside.is_set() and second_inside.is_set()
+        assert not overlapped, "阈值读改写必须串行"
+        assert [status for status, _ in results] == [200, 200]
+        after = data_of(server, "GET", "/api/params", session=admin)
+        saved = {row["id"]: row for row in after["rules"]}
+        for index, rule in enumerate(rules):
+            assert saved[rule["id"]]["duration_sec"] == rule["duration_sec"] + 11 + index
+        assert after["version"] == before["version"] + 2
+        assert len(server.state.audit.filter(action="param.save")) == 2
+
     def test_没变化时不写审计(self, server, admin):
         before = data_of(server, "GET", "/api/params", session=admin)
         rule = next(row for row in before["rules"] if row["upper_bound"] is not None)
         data = data_of(server, "PUT", "/api/params", session=admin,
                        rules=[{"id": rule["id"], "upper_bound": rule["upper_bound"]}])
         assert data["changed"] == {}
+        assert not server.state.audit.filter(action="param.save")
+
+    def test_非法阈值不污染配置且后续合法保存可恢复(self, server, admin):
+        before = data_of(server, "GET", "/api/params", session=admin)
+        rule = next(row for row in before["rules"] if row["window_sec"] is not None)
+        status, _ = call(server, "PUT", "/api/params", session=admin,
+                         rules=[{"id": rule["id"], "window_sec": 0}])
+        assert status == 400
+        after_failure = data_of(server, "GET", "/api/params", session=admin)
+        assert after_failure["rules"] == before["rules"]
+        assert after_failure["version"] == before["version"]
+        assert not server.state.audit.filter(action="param.save")
+
+        duration_rule = next(row for row in before["rules"] if row["duration_sec"] is not None)
+        status, payload = call(
+            server, "PUT", "/api/params", session=admin,
+            rules=[{"id": duration_rule["id"],
+                    "duration_sec": duration_rule["duration_sec"] + 1}],
+        )
+        assert status == 200, payload
+        payload = payload["data"]
+        assert payload["version"] == before["version"] + 1
+        saved = {row["id"]: row for row in data_of(
+            server, "GET", "/api/params", session=admin)["rules"]}
+        assert saved[duration_rule["id"]]["duration_sec"] == duration_rule["duration_sec"] + 1
+
+    def test_非法边界字符串被拒且不污染配置(self, server, admin):
+        before = data_of(server, "GET", "/api/params", session=admin)
+        rule = next(row for row in before["rules"] if str(row["id"]) == "14")
+        status, payload = call(
+            server, "PUT", "/api/params", session=admin,
+            rules=[{"id": rule["id"], "lower_bound": "bad"}],
+        )
+        assert status == 400, payload
+        assert "数值字段" in payload["detail"]
+        after = data_of(server, "GET", "/api/params", session=admin)
+        assert after["rules"] == before["rules"]
+        assert after["version"] == before["version"]
         assert not server.state.audit.filter(action="param.save")
 
     def test_未知阈值id被拒(self, server, admin):
@@ -337,9 +458,12 @@ class TestParams:
         assert before["rules"] == after["rules"], "演示加速绝不能改阈值"
         assert "没有任何一条因为演示被改小" in after["demo_map"]["hard_rule"]
 
-    def test_非法加速因子被拒(self, server, admin):
-        assert call(server, "POST", "/api/params/time-scale", session=admin,
-                    time_scale=0)[0] == 400
+    @pytest.mark.parametrize("scale", [0, 3601, 10 ** 400])
+    def test_非法加速因子被拒(self, server, admin, scale):
+        status, payload = call(server, "POST", "/api/params/time-scale", session=admin,
+                               time_scale=scale)
+        assert status == 400
+        assert "1~3600" in payload["detail"]
 
     def test_断网后降级报告说是离线(self, server, admin):
         data = data_of(server, "POST", "/api/network", session=admin, online=False)
@@ -396,6 +520,18 @@ class TestDemoAndAudit:
         data = data_of(server, "POST", "/api/demo/orders", session=admin)
         assert data["created"] >= 1
         assert isinstance(data["skipped"], list)
+
+    def test_生产模式管理员也不能写演示数据(self, tmp_path):
+        production = make_server(tmp_path, state=make_state(tmp_path, demo_enabled=False))
+        admin = login(production, "admin")
+        for path, body in (("/api/demo/orders", {}), ("/api/demo/inject", {"metrics": {"gas_level": 0.9}})):
+            status, payload = call(production, "POST", path, session=admin, **body)
+            assert status == 403
+            assert "演示写入已关闭" in payload["detail"]
+        status, payload = call(production, "POST", "/api/params/time-scale",
+                               session=admin, time_scale=60)
+        assert status == 403
+        assert "演示加速已关闭" in payload["detail"]
 
     def test_信号注入产出告警(self, server, admin):
         data = data_of(server, "POST", "/api/demo/inject", session=admin,

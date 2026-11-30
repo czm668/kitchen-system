@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from kitchen.domain import CST, DomainError
+from kitchen.domain import CST, DomainError, NotFoundError
 
 from .models import (
     ItemState,
@@ -76,6 +76,10 @@ class NotReadyError(DomainError):
     def __init__(self, blockers: tuple[str, ...]) -> None:
         self.blockers = blockers
         super().__init__("不能出餐：" + "；".join(blockers))
+
+
+class _ProcessEventWriteError(OSError):
+    """过程事件未落库，调用方必须回滚本次内存业务状态。"""
 
 
 @dataclass(frozen=True)
@@ -150,7 +154,7 @@ class CookingSession:
         self.orders = orders
         self._clock = clock or (lambda: datetime.now(CST))
         self.min_abs_g = float(min_abs_g)
-        #: 业务落库写器（A23）：每次 _emit 后把过程事件追加进 process_events。
+        #: 业务落库写器（A23）：_emit 先写过程事件，再触发运行快照持久化。
         self.recorder = recorder
 
         order, item = orders.item(item_id)
@@ -166,6 +170,12 @@ class CookingSession:
         self._confirmed: list[int] = []
         self._events: list[ProcessEvent] = []
         self._next_event = 1
+        self.on_change = None
+        self._active = True
+
+    def _require_active(self) -> None:
+        if not self._active:
+            raise WeighError("工序会话已结束，请刷新后重试")
 
     # ------------------------------------------------------------ 状态
     def now(self) -> datetime:
@@ -206,38 +216,48 @@ class CookingSession:
         staff_id: int | None = None,
     ) -> WeighCheck:
         """核验一味料的实际克重。**不通过时锁下一步**，但保留已有结论。"""
-        target = self._find_recipe_item(ingredient)
-        value = float(measured_g)
-        if value < 0:
-            raise WeighError(f"读数为负（{value}g）——HX711 未去皮或传感器未接好")
-        low, high = target.bounds(min_abs_g=self.min_abs_g)
-        ok = low <= value <= high
-        if ok:
-            detail = "在容差内"
-        elif value > high:
-            detail = f"多了 {value - high:.1f}g，请取出一部分后重新称"
-        else:
-            detail = f"少了 {low - value:.1f}g，请补足后重新称"
-        check = WeighCheck(
-            ingredient=target.ingredient,
-            target_g=target.weight_g,
-            measured_g=round(value, 1),
-            tolerance_pct=target.tolerance_pct,
-            low_g=round(low, 1),
-            high_g=round(high, 1),
-            ok=ok,
-            detail=detail,
-        )
-        self._weighs[target.ingredient] = check
-        self._emit("weigh", check.state_text, {
-            "ingredient": check.ingredient,
-            "target_g": check.target_g,
-            "measured_g": check.measured_g,
-            "delta_pct": check.delta_pct,
-            "ok": check.ok,
-        }, staff_id=staff_id)
-        log.info("称重：%s", check.describe())
-        return check
+        with self.orders.state_lock:
+            self._require_active()
+            target = self._find_recipe_item(ingredient)
+            value = float(measured_g)
+            if value < 0:
+                raise WeighError(f"读数为负（{value}g）——HX711 未去皮或传感器未接好")
+            low, high = target.bounds(min_abs_g=self.min_abs_g)
+            ok = low <= value <= high
+            if ok:
+                detail = "在容差内"
+            elif value > high:
+                detail = f"多了 {value - high:.1f}g，请取出一部分后重新称"
+            else:
+                detail = f"少了 {low - value:.1f}g，请补足后重新称"
+            check = WeighCheck(
+                ingredient=target.ingredient,
+                target_g=target.weight_g,
+                measured_g=round(value, 1),
+                tolerance_pct=target.tolerance_pct,
+                low_g=round(low, 1),
+                high_g=round(high, 1),
+                ok=ok,
+                detail=detail,
+            )
+            previous = self._weighs.get(target.ingredient)
+            self._weighs[target.ingredient] = check
+            try:
+                self._emit("weigh", check.state_text, {
+                    "ingredient": check.ingredient,
+                    "target_g": check.target_g,
+                    "measured_g": check.measured_g,
+                    "delta_pct": check.delta_pct,
+                    "ok": check.ok,
+                }, staff_id=staff_id)
+            except _ProcessEventWriteError:
+                if previous is None:
+                    self._weighs.pop(target.ingredient, None)
+                else:
+                    self._weighs[target.ingredient] = previous
+                raise
+            log.info("称重：%s", check.describe())
+            return check
 
     def _find_recipe_item(self, ingredient: str) -> RecipeItem:
         key = str(ingredient).strip()
@@ -250,57 +270,65 @@ class CookingSession:
     # ------------------------------------------------------------ #13 SOP
     def confirm(self, step_no: int, staff_id: int | None = None) -> StepConfirm:
         """确认一步。顺序、锁定、身份三道检查都在这里。"""
-        step = next((row for row in self.steps if row.step_no == int(step_no)), None)
-        if step is None:
-            known = "、".join(str(row.step_no) for row in self.steps) or "（无）"
-            raise WeighError(f"步骤 {step_no} 不在本单 SOP 里；有效步骤：{known}")
-        if step.step_no in self._confirmed:
-            # 重复确认是幂等的：TFT 双击、现场回刷都常见，报错会让人以为没生效
-            return StepConfirm(step.step_no, step.title, step.ccp, staff_id, True,
-                               "该步骤此前已确认")
-        if self.locked:
-            pending = "、".join(check.ingredient for check in self.locked_checks())
-            raise StepLockedError(f"配菜称重未通过（{pending}），补足或更正后才能继续")
+        with self.orders.state_lock:
+            self._require_active()
+            step = next((row for row in self.steps if row.step_no == int(step_no)), None)
+            if step is None:
+                known = "、".join(str(row.step_no) for row in self.steps) or "（无）"
+                raise WeighError(f"步骤 {step_no} 不在本单 SOP 里；有效步骤：{known}")
+            if step.step_no in self._confirmed:
+                # 重复确认是幂等的：TFT 双击、现场回刷都常见，报错会让人以为没生效
+                return StepConfirm(step.step_no, step.title, step.ccp, staff_id, True,
+                                   "该步骤此前已确认")
+            if self.locked:
+                pending = "、".join(check.ingredient for check in self.locked_checks())
+                raise StepLockedError(f"配菜称重未通过（{pending}），补足或更正后才能继续")
 
-        pending_step = self.next_step()
-        if pending_step is not None and pending_step.step_no != step.step_no:
-            raise WeighError(
-                f"下一步应确认步骤 {pending_step.step_no}「{pending_step.title}」，"
-                f"不能跳到 {step.step_no}"
-            )
-        if step.requires_card and staff_id is None:
-            raise WeighError(f"步骤 {step.step_no}「{step.title}」必须刷卡确认（需身份留痕）")
+            pending_step = self.next_step()
+            if pending_step is not None and pending_step.step_no != step.step_no:
+                raise WeighError(
+                    f"下一步应确认步骤 {pending_step.step_no}「{pending_step.title}」，"
+                    f"不能跳到 {step.step_no}"
+                )
+            if step.requires_card and staff_id is None:
+                raise WeighError(f"步骤 {step.step_no}「{step.title}」必须刷卡确认（需身份留痕）")
 
-        self._confirmed.append(step.step_no)
-        result = StepConfirm(step.step_no, step.title, step.ccp, staff_id, True,
-                             step.instruction)
-        self._emit("sop_step", "confirmed", {
-            "step_no": step.step_no,
-            "title": step.title,
-            "ccp": step.ccp,
-            "instruction": step.instruction,
-        }, staff_id=staff_id)
-        log.info("SOP：%s", result.describe())
-        return result
+            self._confirmed.append(step.step_no)
+            result = StepConfirm(step.step_no, step.title, step.ccp, staff_id, True,
+                                 step.instruction)
+            try:
+                self._emit("sop_step", "confirmed", {
+                    "step_no": step.step_no,
+                    "title": step.title,
+                    "ccp": step.ccp,
+                    "instruction": step.instruction,
+                }, staff_id=staff_id)
+            except _ProcessEventWriteError:
+                self._confirmed.pop()
+                raise
+            log.info("SOP：%s", result.describe())
+            return result
 
     # ------------------------------------------------------------ 出餐门禁
     def blockers(self) -> tuple[str, ...]:
         """出餐前必须满足的条件，**一次列全**。"""
-        reasons: list[str] = []
-        missing = [row.ingredient for row in self.recipe_items
-                   if row.ingredient not in self._weighs]
-        if missing:
-            reasons.append("配菜未核验：" + "、".join(missing))
-        bad = [check for check in self.locked_checks()]
-        if bad:
-            reasons.append("配菜超差：" + "、".join(
-                f"{check.ingredient}{check.delta_g:+.1f}g" for check in bad))
-        open_ccp = [row for row in self.steps
-                    if row.ccp and row.step_no not in self._confirmed]
-        if open_ccp:
-            reasons.append("关键控制点未确认：" + "、".join(
-                f"#{row.step_no} {row.title}" for row in open_ccp))
-        return tuple(reasons)
+        with self.orders.state_lock:
+            self._require_active()
+            reasons: list[str] = []
+            missing = [row.ingredient for row in self.recipe_items
+                       if row.ingredient not in self._weighs]
+            if missing:
+                reasons.append("配菜未核验：" + "、".join(missing))
+            bad = [check for check in self.locked_checks()]
+            if bad:
+                reasons.append("配菜超差：" + "、".join(
+                    f"{check.ingredient}{check.delta_g:+.1f}g" for check in bad))
+            open_ccp = [row for row in self.steps
+                        if row.ccp and row.step_no not in self._confirmed]
+            if open_ccp:
+                reasons.append("关键控制点未确认：" + "、".join(
+                    f"#{row.step_no} {row.title}" for row in open_ccp))
+            return tuple(reasons)
 
     @property
     def ready(self) -> bool:
@@ -313,16 +341,18 @@ class CookingSession:
         动作。合成一步，出餐时长统计里就混进了传菜时间，而 #13 的复核要看的
         恰恰是「菜什么时候离火」。
         """
-        blockers = self.blockers()
-        if blockers:
-            raise NotReadyError(blockers)
-        order = self.orders.mark_ready(
-            self.item.id, actor=str(staff_id or ""), channel=channel, now=self.now(),
-            detail={"action": "serve", "session_uid": self.session_uid},
-        )
-        self._emit("sop_step", "ready", {"blockers": []}, staff_id=staff_id)
-        log.info("出餐：%s（%s）", self.item.dish_name, self.order.order_no)
-        return order
+        with self.orders.state_lock:
+            self._require_active()
+            blockers = self.blockers()
+            if blockers:
+                raise NotReadyError(blockers)
+            order = self.orders.mark_ready(
+                self.item.id, actor=str(staff_id or ""), channel=channel, now=self.now(),
+                detail={"action": "serve", "session_uid": self.session_uid},
+            )
+            self._emit("sop_step", "ready", {"blockers": []}, staff_id=staff_id)
+            log.info("出餐：%s（%s）", self.item.dish_name, self.order.order_no)
+            return order
 
     # ------------------------------------------------------------ 内部
     def _emit(self, kind: str, state: str, payload: dict, *,
@@ -342,10 +372,21 @@ class CookingSession:
         self._events.append(event)
         if self.recorder is not None:
             try:
-                self.recorder.append_process_event(event)
-            except Exception:  # pragma: no cover - 写器内已吞错，双保险
+                written = self.recorder.append_process_event(event)
+            except Exception as exc:
+                self._events.pop()
+                self._next_event = event.id
                 log.warning("工序事件落库异常（%s #%s）", event.kind, event.id,
                             exc_info=True)
+                raise _ProcessEventWriteError(
+                    f"工序事件落库失败（{event.kind} #{event.id}）") from exc
+            if written is False:
+                self._events.pop()
+                self._next_event = event.id
+                raise _ProcessEventWriteError(
+                    f"工序事件落库失败（{event.kind} #{event.id}）")
+        if self.on_change is not None:
+            self.on_change()
         return event
 
     def summary(self) -> dict[str, object]:
@@ -396,7 +437,38 @@ class CookingBoard:
         self._clock = clock
         #: 业务落库写器（A23），由 `api/state.py` 装配后注入并传给会话
         self.recorder: Any = None
+        self.on_change: Callable[[], None] | None = None
         self._sessions: dict[int, CookingSession] = {}
+
+    # ------------------------------------------------------------ 重启恢复
+    def export_runtime(self) -> list[dict]:
+        return [
+            {"item_id": item_id, "session_uid": session.session_uid,
+             "confirmed": list(session.confirmed_steps),
+             "weighs": [
+                 {"ingredient": check.ingredient, "target_g": check.target_g,
+                  "measured_g": check.measured_g, "tolerance_pct": check.tolerance_pct,
+                  "low_g": check.low_g, "high_g": check.high_g, "ok": check.ok,
+                  "detail": check.detail}
+                 for check in session._weighs.values()
+             ]}
+            for item_id, session in sorted(self._sessions.items())
+        ]
+
+    def restore_runtime(self, rows: list[dict]) -> None:
+        restored = False
+        for row in rows or []:
+            try:
+                session = self.ensure(int(row["item_id"]), session_uid=row.get("session_uid"))
+            except (WeighError, NotFoundError):
+                continue
+            session._confirmed = [int(value) for value in row.get("confirmed") or []]
+            for raw in row.get("weighs") or []:
+                check = WeighCheck(**raw)
+                session._weighs[check.ingredient] = check
+            restored = True
+        if restored and self.on_change is not None:
+            self.on_change()
 
     # ------------------------------------------------------------ 会话
     def session(self, item_id: int) -> CookingSession | None:
@@ -407,58 +479,83 @@ class CookingBoard:
     def ensure(self, item_id: int, *, session_uid: str | None = None) -> CookingSession:
         """取会话；没有就开。已有会话**不会**被 session_uid 覆盖（重开等于
         把进度清零，必须显式 `reset()`）。"""
-        key = int(item_id)
-        found = self._sessions.get(key)
-        if found is not None:
-            return found
-        made = CookingSession(
-            self.repo, self.orders, key,
-            session_uid=session_uid, clock=self._clock, recorder=self.recorder,
-        )
-        self._sessions[key] = made
-        return made
+        with self.orders.state_lock:
+            key = int(item_id)
+            found = self._sessions.get(key)
+            if found is not None:
+                return found
+            _, item = self.orders.item(key)
+            if item.state in (ItemState.READY, ItemState.SERVED, ItemState.CANCELLED):
+                raise WeighError(f"「{item.dish_name}」已结束制作，不能开启工序会话")
+            made = CookingSession(
+                self.repo, self.orders, key,
+                session_uid=session_uid, clock=self._clock, recorder=self.recorder,
+            )
+            made.on_change = self.on_change
+            self._sessions[key] = made
+            if self.on_change is not None:
+                self.on_change()
+            return made
 
     def reset(self, item_id: int) -> CookingSession:
         """显式重开（进度清零）。称重全错要重来时用。"""
-        key = int(item_id)
-        self._sessions.pop(key, None)
-        made = CookingSession(
-            self.repo, self.orders, key, clock=self._clock, recorder=self.recorder,
-        )
-        self._sessions[key] = made
-        return made
+        with self.orders.state_lock:
+            key = int(item_id)
+            _, item = self.orders.item(key)
+            if item.state in (ItemState.READY, ItemState.SERVED, ItemState.CANCELLED):
+                raise WeighError(f"「{item.dish_name}」已结束制作，不能重开工序会话")
+            old = self._sessions.pop(key, None)
+            if old is not None:
+                old._active = False
+            made = CookingSession(
+                self.repo, self.orders, key, clock=self._clock, recorder=self.recorder,
+            )
+            made.on_change = self.on_change
+            self._sessions[key] = made
+            if self.on_change is not None:
+                self.on_change()
+            return made
 
     def close(self, item_id: int) -> None:
         """出餐/取消后删会话（见类注释「会话什么时候结束」）。"""
-        self._sessions.pop(int(item_id), None)
+        with self.orders.state_lock:
+            old = self._sessions.pop(int(item_id), None)
+            if old is None:
+                return
+            old._active = False
+            if self.on_change is not None:
+                self.on_change()
 
     # ------------------------------------------------------------ 操作
     def weigh(self, item_id: int, ingredient: str, measured_g: float,
               *, staff_id: int | None = None) -> WeighCheck:
-        return self.ensure(item_id).weigh(
-            ingredient, measured_g, staff_id=staff_id,
-        )
+        with self.orders.state_lock:
+            return self.ensure(item_id).weigh(
+                ingredient, measured_g, staff_id=staff_id,
+            )
 
     def confirm(self, item_id: int, step_no: int,
                 *, staff_id: int | None = None) -> StepConfirm:
-        return self.ensure(item_id).confirm(step_no, staff_id=staff_id)
+        with self.orders.state_lock:
+            return self.ensure(item_id).confirm(step_no, staff_id=staff_id)
 
     def serve(self, item_id: int, *, staff_id: int | None = None,
               channel: str = "tft") -> Order:
-        session = self.ensure(item_id)
-        order = session.serve(staff_id=staff_id, channel=channel)
-        self.close(item_id)
-        return order
+        with self.orders.state_lock:
+            session = self.ensure(item_id)
+            order = session.serve(staff_id=staff_id, channel=channel)
+            self.close(item_id)
+            return order
 
     def blockers(self, item_id: int) -> tuple[str, ...]:
-        session = self.session(item_id)
-        if session is None:
-            # 没开会话也算一种「没准备好」：配料一克没称、一步没确认
-            session = self.ensure(item_id)
-        blockers = session.blockers()
-        if not self._sessions.get(int(item_id)):
-            self.close(item_id)
-        return blockers
+        with self.orders.state_lock:
+            session = self.session(item_id)
+            if session is None:
+                session = self.ensure(item_id)
+            blockers = session.blockers()
+            if not self._sessions.get(int(item_id)):
+                self.close(item_id)
+            return blockers
 
     # ------------------------------------------------------------ 视图
     def detail(self, item_id: int) -> dict[str, Any]:

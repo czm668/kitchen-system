@@ -44,10 +44,12 @@
 from __future__ import annotations
 
 import gzip
+import ipaddress
 import json
 import logging
 import mimetypes
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -66,6 +68,13 @@ from .sse import SSE_HEADERS, format_event, hello_frame, ping_frame, retry_frame
 log = logging.getLogger("kitchen.api.server")
 
 __all__ = ["ApiServer", "create_server", "MAX_BODY_BYTES", "MAX_SSE_CLIENTS"]
+
+#: 生产密钥最少熵占位长度；真正的随机密钥建议至少 32 字节。
+MIN_PRODUCTION_SECRET_CHARS = 32
+_PLACEHOLDER_SECRET_MARKERS = (
+    "changeme", "replaceme", "yoursecret", "password", "placeholder",
+    "example", "secret", "testsecret", "devsecret",
+)
 
 MAX_BODY_BYTES = 1 << 20          # 1MB
 MAX_SSE_CLIENTS = 8
@@ -87,6 +96,41 @@ _GZIP_TYPES = frozenset({
     "application/javascript", "application/json", "application/xml",
     "image/svg+xml", "application/manifest+json",
 })
+
+
+def _validated_secret(state, secret: str | None) -> str:
+    """生产强制强密钥；开发环境保留随机进程级密钥的便捷回退。"""
+    configured = secret if secret is not None else os.environ.get("KITCHEN_API_SECRET", "")
+    value = str(configured or "").strip()
+    if getattr(state, "production", False):
+        if not value:
+            raise ValueError("生产环境必须设置 KITCHEN_API_SECRET")
+        if len(value) < MIN_PRODUCTION_SECRET_CHARS:
+            raise ValueError(
+                f"生产环境 KITCHEN_API_SECRET 至少 {MIN_PRODUCTION_SECRET_CHARS} 个字符"
+            )
+        normalized = "".join(char for char in value.lower() if char.isalnum())
+        if any(marker in normalized for marker in _PLACEHOLDER_SECRET_MARKERS):
+            raise ValueError("生产环境 KITCHEN_API_SECRET 不能使用示例或占位密钥")
+        return value
+    return value
+
+
+def _parse_trusted_proxies(value: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """解析显式代理白名单；禁止通配全网，避免重新引入无条件信任。"""
+    networks = []
+    for item in str(value or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            network = ipaddress.ip_network(item, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"KITCHEN_TRUSTED_PROXIES 含非法 IP/CIDR：{item}") from exc
+        if network.prefixlen == 0:
+            raise ValueError("KITCHEN_TRUSTED_PROXIES 禁止 0.0.0.0/0 或 ::/0 通配")
+        networks.append(network)
+    return tuple(networks)
 
 
 def _compressible(ctype: str) -> bool:
@@ -204,20 +248,24 @@ class ApiServer:
         allow_origin: str = "",
         sse_limit: int = MAX_SSE_CLIENTS,
         trust_proxy_headers: bool = False,
+        trusted_proxies: str | None = None,
         httpd_cls=_HttpServer,
     ) -> None:
         self.state = state
-        # 登录限流的来源键取自这里（A5）：默认**只信 TCP 对端地址**——
-        # X-Forwarded-For 是请求头，客户端可以随便填；只有在可信反代
-        # （nginx 会覆盖/追加 XFF）后面才打开 trust_proxy_headers，
-        # 否则攻击者伪造 XFF 每次换一个键，登录锁定形同虚设。
-        self.trust_proxy_headers = bool(trust_proxy_headers)
-        # 密钥：显式传入 > 环境变量 > 进程启动时随机生成（重启后令牌全部失效）
-        secret = secret or os.environ.get("KITCHEN_API_SECRET", "")
-        self.secret = secret or f"ephemeral-{os.getpid()}-{int(time.time())}"
-        if not secret:
+        # 只有 TCP 对端本身位于显式白名单时才读取 XFF；从右向左取首个
+        # 非可信跳点，避免追加式转发链里的客户端伪造地址改变限流键。
+        proxy_value = (os.environ.get("KITCHEN_TRUSTED_PROXIES", "")
+                       if trusted_proxies is None else trusted_proxies)
+        self.trusted_proxy_networks = _parse_trusted_proxies(proxy_value)
+        self.trust_proxy_headers = bool(trust_proxy_headers or self.trusted_proxy_networks)
+        if trust_proxy_headers and not self.trusted_proxy_networks:
+            raise ValueError("--trust-proxy 必须同时配置显式 KITCHEN_TRUSTED_PROXIES")
+        # 密钥：显式传入 > 环境变量 > 开发环境进程启动时随机生成。
+        configured_secret = _validated_secret(state, secret)
+        self.secret = configured_secret or secrets.token_urlsafe(32)
+        if not configured_secret:
             log.warning(
-                "未设置 KITCHEN_API_SECRET，使用进程级临时密钥；"
+                "未设置 KITCHEN_API_SECRET，使用随机进程级临时密钥；"
                 "重启后所有令牌失效（多实例部署会互相不认令牌）"
             )
         self.signer = TokenSigner(self.secret, ttl_sec=token_ttl_sec)
@@ -237,8 +285,50 @@ class ApiServer:
         self.images = ImageStore(upload_root)
         self.allow_origin = str(allow_origin or "")
         self.sse_budget = _SseBudget(sse_limit)
+        self._sse_tickets: dict[str, tuple[float, str]] = {}
+        self._sse_ticket_lock = threading.Lock()
         self._httpd = httpd_cls((host, int(port)), _make_handler(self))
         self._thread: threading.Thread | None = None
+
+    def issue_stream_ticket(self, token: str, *, ttl: float = 30.0) -> str:
+        ticket = secrets.token_urlsafe(32)
+        with self._sse_ticket_lock:
+            now = time.monotonic()
+            expired = [key for key, (deadline, _) in self._sse_tickets.items()
+                       if deadline <= now]
+            for key in expired:
+                self._sse_tickets.pop(key, None)
+            self._sse_tickets[ticket] = (now + ttl, token)
+        return ticket
+
+    def consume_stream_ticket(self, ticket: str) -> str:
+        with self._sse_ticket_lock:
+            row = self._sse_tickets.pop(ticket, None)
+        if row is None or row[0] <= time.monotonic():
+            return ""
+        return row[1]
+
+    # ------------------------------------------------------------ 请求来源
+    def client_ip(self, peer: str, forwarded: str = "") -> str:
+        """返回登录限流键：直连只认 peer，反代只从可信对端解析转发链。"""
+        try:
+            peer_ip = ipaddress.ip_address(str(peer or "").strip())
+        except ValueError:
+            return str(peer or "")
+        if not self.trust_proxy_headers or not any(
+                peer_ip in network for network in self.trusted_proxy_networks):
+            return str(peer_ip)
+        if not forwarded.strip():
+            return str(peer_ip)
+        try:
+            hops = [ipaddress.ip_address(item.strip())
+                    for item in forwarded.split(",")]
+        except ValueError:
+            return str(peer_ip)  # 整条链必须合法，不能跳过坏跳点采信伪造值
+        for hop in reversed(hops):
+            if not any(hop in network for network in self.trusted_proxy_networks):
+                return str(hop)
+        return str(peer_ip)
 
     # ------------------------------------------------------------ 静态压缩
     def gzipped(self, target: Path, raw: bytes) -> bytes:
@@ -339,13 +429,10 @@ def _make_handler(server: ApiServer):
             log.debug("%s - %s", self.address_string(), _redact(fmt % args))
 
         def _client_ip(self) -> str:
-            # XFF 只在可信反代后面才认（A5）：默认直连场景下攻击者可以
-            # 伪造这个头绕过登录限流，所以必须 server 开关控制。
-            if server.trust_proxy_headers:
-                forwarded = self.headers.get("X-Forwarded-For", "")
-                if forwarded:
-                    return forwarded.split(",")[0].strip()
-            return self.client_address[0] if self.client_address else ""
+            return server.client_ip(
+                self.client_address[0] if self.client_address else "",
+                self.headers.get("X-Forwarded-For", ""),
+            )
 
         def _cors(self) -> None:
             if not server.allow_origin:
@@ -449,8 +536,27 @@ def _make_handler(server: ApiServer):
             self._static(parsed.path)
 
         def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/stream/ticket":
+                try:
+                    self._read_body()
+                except ValueError as exc:
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "BadRequest",
+                                          "detail": str(exc)})
+                    return
+                token = self._token({})
+                if not token or self._session({}) is None:
+                    self._send_json(401, {"ok": False, "error": "AuthError",
+                                          "detail": "申请实时通道票据需要登录"})
+                    return
+                self._send_json(200, {"ok": True, "data": {
+                    "ticket": server.issue_stream_ticket(token),
+                    "expires_in": 30,
+                }})
+                return
             # 二进制 body 上传同样从 _BINARY_ENDPOINTS 注册，不走 JSON Router。
-            binary = _BINARY_ENDPOINTS.get(("POST", urlparse(self.path).path))
+            binary = _BINARY_ENDPOINTS.get(("POST", parsed.path))
             if binary is not None:
                 handler, with_query = binary
                 if with_query:
@@ -639,10 +745,17 @@ def _make_handler(server: ApiServer):
 
         # ---------------------------------------------------- SSE
         def _stream(self, query: dict[str, list[str]]) -> None:
-            session = self._session(query)
+            ticket = (query.get("ticket") or [""])[0]
+            token = server.consume_stream_ticket(ticket) if ticket else ""
+            session = None
+            if token:
+                try:
+                    session = server.signer.verify(token)
+                except AuthError:
+                    pass
             if session is None:
-                self._send_json(401, {"ok": False, "error": "TokenInvalid",
-                                      "detail": "SSE 需要 ?token=<登录令牌>"})
+                self._send_json(401, {"ok": False, "error": "TicketInvalid",
+                                      "detail": "SSE 需要一次性 ?ticket=（30 秒有效）"})
                 return
             if not server.sse_budget.acquire():
                 self._send_json(503, {
@@ -700,7 +813,9 @@ def _make_handler(server: ApiServer):
                         last_ping = time.monotonic()
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     return
-                time.sleep(SSE_POLL_SEC)
+                # 满批说明仍有积压，立即排空；仅空批等待，不能跨过前 200 条。
+                if len(rows) < 200:
+                    time.sleep(SSE_POLL_SEC)
 
     return Handler
 
@@ -728,11 +843,13 @@ def create_server(
     secret: str | None = None,
     allow_origin: str = "",
     trust_proxy_headers: bool = False,
+    trusted_proxies: str | None = None,
 ) -> ApiServer:
     """建一个服务（`port=0` 自动选空闲端口，单测用）。"""
     return ApiServer(state, host=host, port=port, static_dir=static_dir,
-                     secret=secret or "test-secret", allow_origin=allow_origin,
-                     trust_proxy_headers=trust_proxy_headers)
+                     secret=secret, allow_origin=allow_origin,
+                     trust_proxy_headers=trust_proxy_headers,
+                     trusted_proxies=trusted_proxies)
 
 
 def _free_port() -> int:
@@ -756,8 +873,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     parser.add_argument("--offline", action="store_true", help="以离线模式启动")
     parser.add_argument("--allow-origin", default="", help="开发期 CORS 白名单")
     parser.add_argument("--no-seed", action="store_true", help="不造演示订单")
+    parser.add_argument("--demo", action="store_true",
+                        help="显式启用演示数据写入（KITCHEN_ENV=production 时仍强制关闭）")
     parser.add_argument("--seed-demo", action="store_true",
-                        help="即使运行时库已有订单，也再播种一批演示单（仅演示用）")
+                        help="即使运行时库已有订单，也再播种一批演示单（须同时 --demo）")
     parser.add_argument("--db", default="",
                         help="运行时库路径（A1；空 = 纯内存，如 var/runtime.db）")
     parser.add_argument("--db-url", default=os.environ.get("KITCHEN_DB_URL", ""),
@@ -765,11 +884,21 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
                              "也可用 KITCHEN_DB_URL 环境变量；非空时优先于 --db 走 MySQL")
     parser.add_argument("--schedule", action="store_true",
                         help="开启定时任务托管（A3：留样到期扫描 + 证件每日扫描）")
+    parser.add_argument("--vision-mjpeg-url",
+                        default=os.environ.get("KITCHEN_VISION_MJPEG_URL", ""),
+                        help="生产视觉 MJPEG 地址；配置后启动活性 manifest 模型链")
+    parser.add_argument("--vision-rois-json",
+                        default=os.environ.get("KITCHEN_VISION_ROIS_JSON", ""),
+                        help="视觉 ROI JSON 数组，启用视觉时必填")
+    parser.add_argument("--vision-fps", type=float,
+                        default=float(os.environ.get("KITCHEN_VISION_FPS", "5.0")),
+                        help="视觉实测帧率，用于折算去抖与遮挡阈值")
     parser.add_argument("--secret", default="",
                         help="令牌签名密钥（A5；也可用 KITCHEN_API_SECRET 环境变量）")
     parser.add_argument("--trust-proxy", action="store_true",
-                        help="仅当部署在可信反代（nginx 会覆盖 X-Forwarded-For）后时开启，"
-                             "登录限流才按转发链首地址取来源；直连场景务必关闭（默认）")
+                        help="启用 XFF 解析（必须同时用 KITCHEN_TRUSTED_PROXIES "
+                             "指定可信代理 IP/CIDR）；只配置白名单也会自动启用。"
+                             "直连场景保持白名单为空，默认只认 TCP 对端")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -785,6 +914,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         db_path=Path(args.db) if args.db else None,
         db_url=args.db_url or None,
         scheduler_enabled=args.schedule,
+        demo_enabled=args.demo or args.seed_demo or args.time_scale != 1.0,
     )
     state = AppState(
         config=config,
@@ -798,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         max_order, max_item = state.recorder.order_id_bounds()
         state.orders.align_ids(max_order, max_item)
         prior_orders = max_order
-    if not args.no_seed:
+    if not args.no_seed and state.demo_enabled:
         # 只在「库里还没有订单」时播种演示单（首次启动）。旧行为是每次启动都
         # 造 3 单，于是容器每重启一次就多 3 条假单——答辩当天重启几次，订单
         # 列表里全是时间对不上的脏数据，也不符合「生产系统不自己造假单」。
@@ -808,25 +938,50 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         else:
             log.info("运行时库已有 %d 条订单快照，跳过自动播种演示单"
                      "（需要就点「生成演示订单」或加 --seed-demo）", prior_orders)
-    state.start()
+    vision_runtime = None
 
-    server = ApiServer(
-        state, host=args.host, port=args.port,
-        static_dir=static if static.is_dir() else None,
-        allow_origin=args.allow_origin,
-        secret=args.secret or None,
-        trust_proxy_headers=args.trust_proxy,
-    )
+    try:
+        state.start()
+        if bool(args.vision_mjpeg_url) != bool(args.vision_rois_json):
+            raise ValueError("视觉 MJPEG 地址与 ROI 配置必须同时提供")
+        if args.vision_mjpeg_url:
+            if os.environ.get("KITCHEN_VISION_RUNTIME_SUPPORTED") == "0":
+                raise RuntimeError(
+                    "标准生产镜像未包含视觉推理依赖与受控模型资产；"
+                    "视觉模式请使用裸机 Python 3.11 运行时，或移除视觉参数")
+            from ..vision.bootstrap import build_vision_runtime, parse_rois
+
+            vision_runtime = build_vision_runtime(
+                args.vision_mjpeg_url, parse_rois(args.vision_rois_json),
+                fps=args.vision_fps, on_tick=state.observe_vision_tick)
+            state.attach_vision_runtime(vision_runtime)
+        server = ApiServer(
+            state, host=args.host, port=args.port,
+            static_dir=static if static.is_dir() else None,
+            allow_origin=args.allow_origin,
+            secret=args.secret or None,
+            trust_proxy_headers=args.trust_proxy,
+            trusted_proxies=os.environ.get("KITCHEN_TRUSTED_PROXIES", ""),
+        )
+    except Exception:
+        # 构造会起后台采样/定时器并占用资源；失败路径也必须关闭，不能泄漏线程。
+        if vision_runtime is not None:
+            vision_runtime.stop()
+        state.stop()
+        raise
     host, port = server.address
     log.info("管理端已启动：%s（静态目录：%s）", server.url,
              static if static.is_dir() else "未提供，仅 API")
-    log.info("演示账号：admin / lead01 / chef01 / guest，默认口令 kitchen2026")
+    if server.accounts.source == "default":
+        log.warning("当前为隔离演示账号模式；生产请设 KITCHEN_ENV=production 与 KITCHEN_ACCOUNTS")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         log.info("收到中断，正在停止")
     finally:
         server.stop()
+        if vision_runtime is not None:
+            vision_runtime.stop()
         state.stop()
     return 0
 

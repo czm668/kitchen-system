@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
 
 from kitchen.api.accounts import DEFAULT_PASSWORD, AccountStore, LoginService
+from kitchen.api.server import ApiServer, create_server
 from kitchen.api.auth import (
     ROLES,
     AuthError,
@@ -25,7 +27,34 @@ from kitchen.api.auth import (
     require,
 )
 
-from api_support import PASSWORD, force_session, login, token_of
+from api_support import PASSWORD, force_session, login, make_state, token_of
+
+
+# =========================================================== 服务密钥
+def test_ephemeral_secret_is_random_and_not_pid_time_predictable(tmp_path, monkeypatch):
+    monkeypatch.delenv("KITCHEN_API_SECRET", raising=False)
+    state = make_state(tmp_path)
+    first = ApiServer(state, port=0)
+    second = ApiServer(state, port=0)
+    predicted = f"ephemeral-{os.getpid()}-{int(time.time())}"
+    assert first.secret != second.secret
+    assert first.secret != predicted
+    forged = TokenSigner(predicted).issue("attacker", "manager")
+    with pytest.raises(TokenInvalid):
+        first.signer.verify(forged)
+    first._httpd.server_close()
+    second._httpd.server_close()
+    state.stop()
+
+
+def test_production_requires_explicit_api_secret(tmp_path, monkeypatch):
+    monkeypatch.delenv("KITCHEN_API_SECRET", raising=False)
+    state = make_state(tmp_path, production=True)
+    with pytest.raises(ValueError, match="KITCHEN_API_SECRET"):
+        ApiServer(state, port=0)
+    with pytest.raises(ValueError, match="KITCHEN_API_SECRET"):
+        create_server(state, port=0)
+    state.stop()
 
 
 # =========================================================== 令牌
@@ -213,8 +242,33 @@ class TestAccounts:
         store = AccountStore(TokenSigner("s"))
         assert store.check("admin", "much-better-pass") is not None
         assert store.check("admin", DEFAULT_PASSWORD) is None
-        # 其它账号不受影响
-        assert store.check("chef01", DEFAULT_PASSWORD) is not None
+        # 覆盖内置口令时必须覆盖全部账号，不能留下公开默认口令入口
+        assert store.check("chef01", "much-better-pass") is not None
+        assert store.check("chef01", DEFAULT_PASSWORD) is None
+        assert store.check("lead01", DEFAULT_PASSWORD) is None
+        assert store.check("guest", DEFAULT_PASSWORD) is None
+
+    def test_生产缺账号表拒绝启动(self, monkeypatch):
+        monkeypatch.setenv("KITCHEN_ENV", "production")
+        monkeypatch.delenv("KITCHEN_ACCOUNTS", raising=False)
+        with pytest.raises(RuntimeError, match="KITCHEN_ACCOUNTS"):
+            AccountStore(TokenSigner("s"))
+
+    def test_生产坏账号表拒绝回落演示账号(self, monkeypatch):
+        monkeypatch.setenv("KITCHEN_ENV", "prod")
+        monkeypatch.setenv("KITCHEN_ACCOUNTS", "{不是 json")
+        with pytest.raises(RuntimeError, match="拒绝回落"):
+            AccountStore(TokenSigner("s"))
+
+    def test_生产完整账号表不含演示账号(self, monkeypatch):
+        monkeypatch.setenv("KITCHEN_ENV", "production")
+        monkeypatch.setenv("KITCHEN_ACCOUNTS", json.dumps([
+            {"subject": "ops", "role": "manager", "password": "unique-secret"},
+        ]))
+        store = AccountStore(TokenSigner("s"))
+        assert store.source == "env"
+        assert store.check("ops", "unique-secret") is not None
+        assert store.check("admin", DEFAULT_PASSWORD) is None
 
 
 class TestLoginService:

@@ -216,6 +216,7 @@ class DispatchBoard:
         #: 业务落库写器（A23）：占用会话开/关/点火确认各落一次快照。
         #: None = 纯内存（既有默认）。
         self.recorder: Any = None
+        self.on_change: Callable[[], None] | None = None
 
         self._occupancies: dict[int, StationOccupancy] = {}   # 会话 id → 会话
         self._open_by_station: dict[int, int] = {}            # 工位 → 会话 id
@@ -229,14 +230,33 @@ class DispatchBoard:
     def now(self) -> datetime:
         return self._clock()
 
-    def _persist(self, session: "StationOccupancy") -> None:
-        """占用会话快照落库（A23 旁路）：失败只计数，不影响主路径。"""
-        if self.recorder is None:
-            return
+    def _persist(self, session: "StationOccupancy", *,
+                 progress: dict[str, bool] | None = None) -> None:
+        """先提交 DB 快照，再发布运行态快照；任一失败都由调用方回滚。
+
+        `BusinessRecorderMixin` 的既有语义是失败返回 `False` 而不抛异常，因此
+        这里必须把显式 `False` 也当作提交失败，不能继续发布半次状态。
+        `progress` 只供调用方判断是否已经写入外部存储，避免 DB 失败后再次补偿。
+        """
+        if self.recorder is not None:
+            try:
+                persisted = self.recorder.upsert_occupancy(session)
+            except Exception as exc:
+                raise OSError(f"占用会话落库失败（会话 {session.id}）") from exc
+            if persisted is False:
+                raise OSError(f"占用会话落库失败（会话 {session.id}）")
+        if progress is not None:
+            progress["persisted"] = True
+        if self.on_change is not None:
+            self.on_change()
+
+    def _rollback_persist(self, session: "StationOccupancy", action: str) -> None:
+        """尽力把外部快照恢复到回滚后的状态；原始异常仍由调用方抛出。"""
         try:
-            self.recorder.upsert_occupancy(session)
-        except Exception:  # pragma: no cover - 双保险
-            log.warning("占用会话落库异常（会话 %s）", session.id, exc_info=True)
+            self._persist(session)
+        except Exception:
+            log.warning("占用会话回滚同步失败（会话 %s，%s）",
+                        session.id, action, exc_info=True)
 
     # ------------------------------------------------------------ 工位视图
     def station_state(self, station_id: int) -> str:
@@ -317,15 +337,45 @@ class DispatchBoard:
             state="open",
             flame_verified=False,
         )
+        previous_next_occ = self._next_occ
+        had_reserved = station.id in self._reserved
+        reserved_item = self._reserved.get(station.id)
+        had_assigned = item_id is not None and int(item_id) in self._assigned
+        assigned_staff = self._assigned.get(int(item_id)) if item_id is not None else None
+
         self._next_occ += 1
         self._occupancies[session.id] = session
         self._open_by_station[station.id] = session.id
-        self._persist(session)
-        if item_id is not None:
-            self._reserved.pop(station.id, None)
-            self._assigned.pop(item_id, None)
-            self.orders.start_cooking(item_id, actor=str(staff_id), channel="tft", now=moment,
-                                      detail={"action": "occupy", "station_id": station.id})
+        progress = {"persisted": False}
+        try:
+            # 提交顺序固定为：内存暂存 → 消费预约/指派 → DB → 运行态快照
+            # → 订单严格写。任一步失败都由上层 except 完整回滚。
+            if item_id is not None:
+                self._reserved.pop(station.id, None)
+                self._assigned.pop(int(item_id), None)
+            self._persist(session, progress=progress)
+            if item_id is not None:
+                self.orders.start_cooking(
+                    item_id, actor=str(staff_id), channel="tft", now=moment,
+                    detail={"action": "occupy", "station_id": station.id})
+        except Exception:
+            self._occupancies.pop(session.id, None)
+            self._open_by_station.pop(station.id, None)
+            self._next_occ = previous_next_occ
+            if had_reserved:
+                self._reserved[station.id] = reserved_item
+            else:
+                self._reserved.pop(station.id, None)
+            if item_id is not None:
+                if had_assigned:
+                    self._assigned[int(item_id)] = assigned_staff
+                else:
+                    self._assigned.pop(int(item_id), None)
+            if progress["persisted"]:
+                # DB 没有删除会话的通用契约；用关闭行撤销刚提交的 open 行，
+                # 防止订单严格写失败后重启仍看到幽灵占用。
+                self._rollback_persist(session.close(moment), "上灶回滚")
+            raise
         log.info("上灶：%s", session.describe())
         return session
 
@@ -338,13 +388,29 @@ class DispatchBoard:
     ) -> StationOccupancy:
         """出餐确认 → 关会话、释放工位。没有活动会话时报错（不静默通过）。"""
         moment = now or self.now()
-        session_id = self._open_by_station.pop(int(station_id), None)
+        station_id = int(station_id)
+        session_id = self._open_by_station.get(station_id)
         if session_id is None:
             raise NotFoundError(f"工位 {station_id} 没有活动占用，无需释放")
-        session = self._occupancies[session_id].close(moment)
+        previous = self._occupancies[session_id]
+        session = previous.close(moment)
+        had_flame = station_id in self._flame
+        flame = self._flame.get(station_id)
+
         self._occupancies[session_id] = session
-        self._flame.pop(int(station_id), None)
-        self._persist(session)
+        self._open_by_station.pop(station_id)
+        self._flame.pop(station_id, None)
+        progress = {"persisted": False}
+        try:
+            self._persist(session, progress=progress)
+        except Exception:
+            self._occupancies[session_id] = previous
+            self._open_by_station[station_id] = session_id
+            if had_flame:
+                self._flame[station_id] = flame
+            if progress["persisted"]:
+                self._rollback_persist(previous, "释放回滚")
+            raise
         log.info("出餐释放：ST%s（%s，占用 %.0fs）", station_id, reason,
                  session.elapsed_sec(moment))
         return session
@@ -372,8 +438,16 @@ class DispatchBoard:
         value = self._flame.get(int(station_id))
         if session.flame_verified or (value is not None and value >= self.flame_threshold):
             if not session.flame_verified:
-                self._occupancies[session.id] = replace(session, flame_verified=True)
-                self._persist(self._occupancies[session.id])
+                verified = replace(session, flame_verified=True)
+                self._occupancies[session.id] = verified
+                progress = {"persisted": False}
+                try:
+                    self._persist(verified, progress=progress)
+                except Exception:
+                    self._occupancies[session.id] = session
+                    if progress["persisted"]:
+                        self._rollback_persist(session, "点火确认回滚")
+                    raise
             return FlameVerdict(int(station_id), True, True, waited,
                                 f"火焰 {value:.2f} ≥ {self.flame_threshold}")
         if waited < self.flame_grace_sec:
@@ -582,6 +656,7 @@ class DispatchBoard:
         moment = now or self.now()
         decisions: list[DispatchDecision] = []
         queue = list(self.queue())
+        missing = object()
         for index, item in enumerate(queue):
             order = self.orders.order(item.order_id)
             if limit is not None and len([d for d in decisions if d.ok]) >= limit:
@@ -617,13 +692,29 @@ class DispatchBoard:
                 detail["staff_id"] = staff_id
             if reassigned is not None:
                 detail["reassigned_from"] = reassigned
-            self.orders.dispatch_item(
-                item.id, station.id, actor="dispatcher", channel="server", now=moment,
-                detail=detail,
-            )
+            # 订单严格写会同步刷运行态快照，因此预约/指派必须先于它可见；
+            # 写失败则恢复本次派单前的看板状态，避免留下无法派单的预约。
+            previous_reserved = self._reserved.get(station.id, missing)
+            previous_assigned = self._assigned.get(item.id, missing)
             self._reserved[station.id] = item.id
             if staff_id is not None:
                 self._assigned[item.id] = int(staff_id)
+            try:
+                self.orders.dispatch_item(
+                    item.id, station.id, actor="dispatcher", channel="server",
+                    now=moment, detail=detail,
+                )
+            except Exception:
+                if previous_reserved is missing:
+                    self._reserved.pop(station.id, None)
+                else:
+                    self._reserved[station.id] = previous_reserved
+                if staff_id is not None:
+                    if previous_assigned is missing:
+                        self._assigned.pop(item.id, None)
+                    else:
+                        self._assigned[item.id] = previous_assigned
+                raise
             reason = (f"交期 {order.due_at.strftime('%H:%M')}"
                       f"（{'超时 %.0f' % -wait_min if wait_min < 0 else '剩余 %.0f' % wait_min} 分）")
             if staff_note:
@@ -653,6 +744,76 @@ class DispatchBoard:
             "pending_flame": [verdict.describe()
                               for verdict in self.pending_flame_checks(now=now)],
         }
+
+    def export_runtime(self) -> dict[str, Any]:
+        """导出占用、预约与指派；JSON 往返后键类型仍可无歧义恢复。"""
+        return {
+            "occupancies": [
+                {"id": row.id, "station_id": row.station_id,
+                 "order_item_id": row.order_item_id, "staff_id": row.staff_id,
+                 "device_id": row.device_id, "state": row.state,
+                 "flame_verified": row.flame_verified,
+                 "started_at": row.started_at.isoformat(),
+                 "ended_at": row.ended_at.isoformat() if row.ended_at else None}
+                for row in self.occupancies()
+            ],
+            "reserved": {station_id: self._reserved[station_id]
+                         for station_id in sorted(self._reserved)},
+            "assigned": {item_id: self._assigned[item_id]
+                         for item_id in sorted(self._assigned)},
+        }
+
+    def restore_runtime(self, rows: list[dict] | dict[str, Any]) -> None:
+        """恢复运行态；旧版纯占用列表仍从订单重建预约。"""
+        from kitchen.domain import parse_datetime
+
+        if isinstance(rows, dict):
+            occupancy_rows = rows.get("occupancies") or []
+            reserved_raw = rows.get("reserved")
+            assigned_raw = rows.get("assigned") or {}
+        else:
+            # 旧快照只有 occupancy 列表，没有 reserved/assigned 字段。
+            occupancy_rows = rows or []
+            reserved_raw = None
+            assigned_raw = {}
+
+        self._occupancies.clear()
+        self._open_by_station.clear()
+        self._reserved.clear()
+        self._assigned.clear()
+
+        for raw in occupancy_rows:
+            row = StationOccupancy(
+                id=int(raw["id"]), station_id=int(raw["station_id"]),
+                order_item_id=raw.get("order_item_id"),
+                staff_id=int(raw.get("staff_id") or 0),
+                device_id=str(raw.get("device_id") or ""),
+                state=str(raw.get("state") or "open"),
+                flame_verified=bool(raw.get("flame_verified")),
+                started_at=parse_datetime(raw["started_at"]),
+                ended_at=parse_datetime(raw["ended_at"]) if raw.get("ended_at") else None,
+            )
+            self._occupancies[row.id] = row
+            self._next_occ = max(self._next_occ, row.id + 1)
+            if row.open:
+                self._open_by_station[row.station_id] = row.id
+
+        if reserved_raw is None:
+            for order in self.orders.orders():
+                for item in order.items:
+                    if (item.station_id is not None
+                            and item.state in (ItemState.DISPATCHED, ItemState.COOKING)):
+                        self._reserved[item.station_id] = item.id
+        else:
+            self._reserved = {int(station_id): int(item_id)
+                              for station_id, item_id in reserved_raw.items()}
+        self._assigned = {int(item_id): int(staff_id)
+                          for item_id, staff_id in assigned_raw.items()}
+
+    def recover_high_water(self, maximum_id: int = 0) -> int:
+        """Advance past DB-only occupancy rows before accepting new sessions."""
+        self._next_occ = max(self._next_occ, int(maximum_id or 0) + 1)
+        return self._next_occ
 
     def reset(self) -> None:
         """测试/现场检修：清空全部会话与预约。"""

@@ -23,6 +23,7 @@ import json
 from datetime import datetime
 from typing import Any, Mapping
 
+from ..application.order_dispatch import DispatchCommand
 from ..domain import CST
 from ..process.journal import (
     journal_batch_payload,
@@ -32,7 +33,7 @@ from ..process.journal import (
     journal_trace_payload,
 )
 from ..process.models import ItemState
-from .auth import Session, require
+from .auth import PermissionDenied, Session, require
 
 __all__ = ["dispatch", "ACTIONS"]
 
@@ -79,28 +80,38 @@ def place_order(state, session: Session, params, body) -> dict[str, Any]:
 
 
 def dispatch_item(state, session: Session, params, body) -> dict[str, Any]:
-    """派单到工位。**候选集来自 `DispatchBoard` 的资质校验**，不在这里判。"""
+    """派单到工位。"""
     require(session.role, "order.write")
     item_id = int(params["item_id"])
     station_id = int(body.get("station_id") or 0)
-    if station_id <= 0:
-        raise ValueError("dispatch 需要 station_id")
-    order = state.board.orders.dispatch_item(item_id, station_id)
-    item = state.orders.item(item_id)[1]
-    _audit(state, session, "order.dispatch", target=f"item#{item_id}",
-           before={"state": "pending"},
-           after={"state": item.state.value, "station_id": station_id})
-    state.emit("order", {"item_id": item_id, "station_id": station_id,
-                         "state": item.state.value, "by": session.subject})
+    client_event_id = str(body.get("client_event_id") or "").strip() or None
+    expected_version = (int(body["expected_version"])
+                        if body.get("expected_version") not in (None, "") else None)
+    order, item = state.order_dispatch.dispatch(DispatchCommand(
+        item_id=item_id,
+        station_id=station_id,
+        actor=session.subject,
+        role=session.role,
+        channel=str(body.get("channel") or "web"),
+        client_event_id=client_event_id,
+        expected_version=expected_version,
+        source=str(body.get("source") or ""),
+    ))
     return {"order": _order_brief(state, order.id), "item": _item_brief(item)}
 
 
 def urge_item(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "order.write")
     item_id = int(params["item_id"])
-    order = state.orders.urge(item_id, actor=session.subject,
-                             now=state.to_datetime())
+    client_event_id = str(body.get("client_event_id") or "").strip() or None
+    expected_version = (int(body["expected_version"])
+                        if body.get("expected_version") not in (None, "") else None)
     item = state.orders.item(item_id)[1]
+    order = state.orders.urge(
+        item_id, actor=session.subject, now=state.to_datetime(),
+        channel=str(body.get("channel") or "web"),
+        client_event_id=client_event_id, expected_version=expected_version,
+    )
     _audit(state, session, "order.urge", target=f"item#{item_id}",
            after={"urge_count": item.urge_count})
     state.emit("order", {"item_id": item_id, "urge": item.urge_count,
@@ -116,9 +127,13 @@ def move_item(state, session: Session, params, body) -> dict[str, Any]:
     if target not in _ITEM_STATE:
         raise ValueError(f"未知目标状态 {target!r}，允许：{list(_ITEM_STATE)}")
     before = state.orders.item(item_id)[1].state.value
+    client_event_id = str(body.get("client_event_id") or "").strip() or None
+    expected_version = (int(body["expected_version"])
+                        if body.get("expected_version") not in (None, "") else None)
     order = state.orders.move_item(
         item_id, _ITEM_STATE[target], actor=session.subject,
         channel=str(body.get("channel") or "web"), now=state.to_datetime(),
+        client_event_id=client_event_id, expected_version=expected_version,
     )
     _audit(state, session, "order.move", target=f"item#{item_id}",
            before={"state": before}, after={"state": target})
@@ -644,25 +659,29 @@ def ack_ticket(state, session: Session, params, body) -> dict[str, Any]:
 
 def close_ticket(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "ticket.write")
+    note = str(body.get("note") or "").strip()
+    if not note:
+        raise ValueError("关单必须填写处置说明")
     ticket_id = str(params["ticket_id"])
     if ticket_id.startswith("rule-"):
         before = state.rule_tickets.ticket(int(ticket_id[5:]))
         ticket = state.rule_tickets.close(
             int(ticket_id[5:]), reviewer=session.subject,
-            note=str(body.get("note") or ""), wall_epoch=state.wall_epoch())
+            note=note, wall_epoch=state.wall_epoch())
         _audit(state, session, "ticket.close", target=f"#{ticket_id}",
                before={"state": None if before is None else before.state},
-               after={"state": ticket.state}, detail=str(body.get("note") or ""))
+               after={"state": ticket.state}, detail=note,
+               source=str(body.get("source") or ""))
         state.emit("ticket", {"id": ticket_id, "state": ticket.state})
         return {"ticket": ticket.to_payload()}
     before = state.health.ticket(int(ticket_id))
     ticket = state.health.close(
         int(ticket_id), reviewer=session.subject,
-        note=str(body.get("note") or ""), wall_epoch=state.wall_epoch(),
+        note=note, wall_epoch=state.wall_epoch(),
     )
     _audit(state, session, "ticket.close", target=f"#{ticket_id}",
            before={"state": None if before is None else before.state},
-           after={"state": ticket.state}, detail=str(body.get("note") or ""))
+           after={"state": ticket.state}, detail=note)
     state.emit("ticket", {"id": ticket_id, "state": ticket.state})
     return {"ticket": ticket.to_payload()}
 
@@ -679,10 +698,16 @@ def channel_action(state, session: Session, params, body) -> dict[str, Any]:
     if binding is None:
         raise UnknownActionError(f"未登记的动作 {action!r}")
     require(session.role, "channel.restore" if binding.is_restore else "channel.trip")
+    channel = str(params.get("channel") or "").strip()
+    if not channel:
+        raise ValueError("channel action 需要路径通道")
+    if "channel" in body and str(body["channel"]).strip() != channel:
+        # 路径/正文不一致属于请求错误，必须在状态变更与审计之前拒绝。
+        raise ValueError("动作目标通道与请求路径不一致")
     confirmed = bool(body.get("manual_confirmed", False))
     try:
         payload = state.channel_action(
-            action, reviewer=session.subject, manual_confirmed=confirmed,
+            action, channel=channel, reviewer=session.subject, manual_confirmed=confirmed,
         )
     except Exception as exc:
         # **失败也要留痕**：被拒的复位请求比成功的那次更值得记
@@ -694,10 +719,40 @@ def channel_action(state, session: Session, params, body) -> dict[str, Any]:
     return payload
 
 
+def acknowledge_restart_unknown(state, session: Session, params, body) -> dict[str, Any]:
+    """确认重启状态未知：身份取会话，处置说明必填，成功与失败都留痕。"""
+    require(session.role, "channel.restore")
+    channel = str(params.get("channel") or "").strip()
+    body_channel = str(body.get("channel") or "").strip()
+    if body_channel and body_channel != channel:
+        raise ValueError("确认通道必须与请求路径一致")
+    event_detail = str(body.get("event_detail") or "").strip()
+    try:
+        before = {
+            "state": state.controller.channel_state(channel),
+            "sources": state.controller.active_sources(channel),
+        }
+        payload = state.acknowledge_restart_unknown(
+            channel, reviewer=session.subject, event_detail=event_detail,
+        )
+    except Exception as exc:
+        _audit(state, session, "channel.acknowledge_restart_unknown", target=channel,
+               result="blocked", detail=str(exc))
+        raise
+    _audit(state, session, "channel.acknowledge_restart_unknown", target=channel,
+           before=before,
+           after={"state": payload["state"], "sources": payload["sources"]},
+           detail=event_detail)
+    return payload
+
+
 def channel_review(state, session: Session, params, body) -> dict[str, Any]:
     """双通道复核：只登记一票，不产生动作。"""
     require(session.role, "channel.review")
-    channel = str(body.get("channel") or params.get("channel") or "")
+    channel = str(params.get("channel") or "").strip()
+    body_channel = str(body.get("channel") or "").strip()
+    if body_channel and body_channel != channel:
+        raise ValueError("复核通道必须与请求路径一致")
     payload = state.review_channel(channel, reviewer=session.subject)
     _audit(state, session, "channel.review", target=channel,
            after={"reviewers": payload["reviewers"]})
@@ -711,53 +766,58 @@ def save_params(state, session: Session, params, body) -> dict[str, Any]:
     rows = body.get("rules")
     if not isinstance(rows, list) or not rows:
         raise ValueError("save_params 需要 rules 数组")
-    before_rows = {str(row.get("id")): row for row in state.runtime.config.threshold_rows}
-    merged = []
-    changed: dict[str, Any] = {}
-    for row in state.runtime.config.threshold_rows:
-        merged.append(dict(row))
-    index = {str(row.get("id")): i for i, row in enumerate(merged)}
-    for patch in rows:
-        key = str(patch.get("id"))
-        if key not in index:
-            raise ValueError(f"未知阈值 id {key!r}")
-        slot = merged[index[key]]
-        for field in ("lower_bound", "upper_bound", "duration_sec",
-                      "window_sec", "level", "enabled"):
-            if field in patch:
-                old, new = slot.get(field), patch[field]
-                if old != new:
-                    changed[f"{key}.{field}"] = [old, new]
-                slot[field] = new
-    if not changed:
-        return {"changed": {}, "note": "没有字段变化"}
-    import dataclasses
+    with state._lock:
+        before_rows = {str(row.get("id")): row for row in state.runtime.config.threshold_rows}
+        merged = [dict(row) for row in state.runtime.config.threshold_rows]
+        changed: dict[str, Any] = {}
+        index = {str(row.get("id")): i for i, row in enumerate(merged)}
+        for patch in rows:
+            key = str(patch.get("id"))
+            if key not in index:
+                raise ValueError(f"未知阈值 id {key!r}")
+            slot = merged[index[key]]
+            for field in ("lower_bound", "upper_bound", "duration_sec",
+                          "window_sec", "level", "enabled"):
+                if field in patch:
+                    old, new = slot.get(field), patch[field]
+                    if old != new:
+                        changed[f"{key}.{field}"] = [old, new]
+                    slot[field] = new
+        if not changed:
+            return {"changed": {}, "note": "没有字段变化"}
+        import dataclasses
 
-    config = state.runtime.config
-    state.runtime.apply_config(dataclasses.replace(
-        config, threshold_rows=tuple(merged), version=int(config.version) + 1,
-    ))
+        config = state.runtime.config
+        state.runtime.apply_config(dataclasses.replace(
+            config, threshold_rows=tuple(merged), version=int(config.version) + 1,
+        ))
+        result = {
+            "changed": changed,
+            "profile": state.runtime.engine.profile,
+            "version": state.runtime.config.version,
+            "before_rows": len(before_rows),
+            "demo_map": state.demo_map(),
+        }
     _audit(state, session, "param.save", target="env_thresholds",
            before={key: pair[0] for key, pair in changed.items()},
            after={key: pair[1] for key, pair in changed.items()})
     state.emit("param", {"changed": sorted(changed)})
-    return {
-        "changed": changed,
-        "profile": state.runtime.engine.profile,
-        "version": state.runtime.config.version,
-        "before_rows": len(before_rows),
-        "demo_map": state.demo_map(),
-    }
+    return result
 
 
 def set_time_scale(state, session: Session, params, body) -> dict[str, Any]:
+    if not state.demo_enabled:
+        raise PermissionDenied("演示加速已关闭；生产环境使用真实时间轴")
     require(session.role, "param.write")
     # **不能用 `or`**：`body.get("time_scale") or 1.0` 会把 0 悄悄变成 1.0，
     # 于是「传 0 应被拒绝」的用例得到 200，而现场表现是「滑杆拖到 0 反而正常」。
     raw = body.get("time_scale")
     if raw is None:
         raise ValueError("需要 time_scale")
-    scale = float(raw)
+    try:
+        scale = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("time_scale 必须是 1~3600 之间的数字") from exc
     before = state.config.time_scale
     payload = state.set_time_scale(scale)
     _audit(state, session, "param.time_scale", target="time_scale",
@@ -785,7 +845,9 @@ def flush_queue(state, session: Session, params, body) -> dict[str, Any]:
 
 # --------------------------------------------------------------------- 演示
 def seed_orders(state, session: Session, params, body) -> dict[str, Any]:
-    """造一批演示订单。答辩演练用；生产环境该接口应被关掉。"""
+    """生成演示订单。服务端与界面同受演示环境开关约束。"""
+    if not state.demo_enabled:
+        raise PermissionDenied("演示写入已关闭；仅限显式启用的非生产演示环境")
     require(session.role, "order.write")
     codes = body.get("dish_codes") or []
     payload = state.demo.seed_orders([str(code) for code in codes])
@@ -800,6 +862,8 @@ def inject_signal(state, session: Session, params, body) -> dict[str, Any]:
     注入**只影响下一帧的采样值**，不改阈值、不改保护逻辑；注入的帧会被打上
     `demo` 标记进事件流，事后能从审计里看出「这次报警是注入演出来的」。
     """
+    if not state.demo_enabled:
+        raise PermissionDenied("演示写入已关闭；仅限显式启用的非生产演示环境")
     require(session.role, "channel.trip")
     frame = body.get("metrics") or {}
     if not isinstance(frame, Mapping) or not frame:
@@ -863,6 +927,7 @@ ACTIONS: dict[str, Any] = {
     "ticket.ack": ack_ticket,
     "ticket.close": close_ticket,
     "channel.action": channel_action,
+    "channel.acknowledge_restart_unknown": acknowledge_restart_unknown,
     "channel.review": channel_review,
     "recipe.version": save_recipe_version,
     "recipe.dish": create_dish,

@@ -113,13 +113,17 @@ def test_inproc_下行动作与设备端ACK闭环(tmp_path: Path) -> None:
     result = state.channel_action("gas_valve_close", reviewer="tester",
                                   manual_confirmed=False, source="mqtt-test")
     gateway.send_action(result)
-    # 设备端替身收到下行动作
+    first_action = dict(publisher.last_action)
+    gateway.send_action(result)
+    # 设备端替身收到下行动作；同一回执重发使用同一 seq，固件可幂等去重。
     assert publisher.last_action is not None
     assert publisher.last_action["action"] == "gas_valve_close"
+    assert publisher.last_action["seq"] == result["seq"] > 0
+    assert publisher.last_action == first_action
     # ACK 回到 events topic，网关转成业务事件
     time.sleep(0.05)
     snap = gateway.stats.snapshot()
-    assert snap["actions_out"] == 1
+    assert snap["actions_out"] == 2
     assert snap["events_in"] >= 1
     acks = [e for e in state.events() if e["kind"] == "action-ack"]
     assert acks and acks[-1]["action"] == "gas_valve_close"

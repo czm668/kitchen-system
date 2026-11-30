@@ -47,6 +47,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from .rule_tickets import work_order_high_water
+
 log = logging.getLogger("kitchen.resilience.health")
 
 __all__ = [
@@ -282,6 +284,11 @@ class SensorHealthMonitor:
         #: 的 time_scale 逆变换（口径同 api/state.wall_from_monotonic，审查
         #: P1-1）。未传时退化为 `self._clock` 本身（墙钟直跑的场景两者等价）。
         self._persist_wall = persist_wall
+
+    def recover_high_water(self, order_numbers=()) -> int:
+        self._next_id = max(self._next_id, work_order_high_water(
+            "WO-SF", order_numbers, recorder=self.recorder) + 1)
+        return self._next_id
 
     # ---------------------------------------------------------------- 观测
     def observe(

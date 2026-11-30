@@ -27,13 +27,15 @@
 
 ## 出库门禁
 
-`outbound_blockers()` 把 #15 的「该批餐具禁止出库」与「批次过期」并到一起。
+`outbound_blockers()` 把 #15 的「该批餐具禁止出库」、批次/原料过期与检测结论并到一起。
 门禁放在溯源层而不是消毒层：出库这个动作同时要看**食品安全**（过期）与
 **合规**（消毒未达标），分两处判，迟早有一处漏。
 """
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -58,6 +60,88 @@ class TraceError(DomainError):
     """溯源数据不完整或操作不合法。"""
 
 
+_INSPECTION_META = {
+    "检验员", "报告", "报告号", "项目", "备注", "dish", "ingredients",
+    "batch_no", "supplier", "license_no",
+}
+_PENDING_RESULTS = {"未检测", "待检测", "未送检", "暂无", "暂无记录", "待检验", "pending", "unknown"}
+_FAILED_RESULTS = {
+    "不合格", "不通过", "未通过", "失败", "超标", "异常", "阳性", "不符合",
+    "不符合要求", "failed", "fail", "rejected",
+}
+_QUALIFIED_RESULTS = {
+    "合格", "通过", "检测合格", "检验合格", "符合", "符合要求", "ok", "pass", "passed",
+}
+
+
+def _aggregate_inspection(states: list[str]) -> str:
+    if "failed" in states:
+        return "failed"
+    if not states:
+        return "pending"
+    if any(state != "qualified" for state in states):
+        return "unknown"
+    return "qualified"
+
+
+def _inspection_state(value: object) -> str:
+    if isinstance(value, bool):
+        return "failed" if not value else "unknown"
+    if isinstance(value, Mapping):
+        return _aggregate_inspection([
+            _inspection_state(value[key]) for key in value if key not in _INSPECTION_META
+        ])
+    if isinstance(value, (list, tuple)):
+        return _aggregate_inspection([_inspection_state(item) for item in value])
+    text = str(value or "").strip().lower()
+    if not text or text in _PENDING_RESULTS:
+        return "pending"
+    if text in _FAILED_RESULTS:
+        return "failed"
+    if text in _QUALIFIED_RESULTS:
+        return "qualified"
+    return "unknown"
+
+
+def _qualification_token_valid(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text:
+        return False
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return True
+    if isinstance(parsed, str):
+        return _qualification_token_valid(parsed)
+    if isinstance(parsed, list):
+        return bool(parsed) and all(_qualification_token_valid(item) for item in parsed)
+    return False
+
+
+def _supplier_qualifications_valid(value: object) -> bool:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return False
+        try:
+            value = json.loads(text)
+        except (TypeError, ValueError):
+            return not text.startswith(("[", "{")) and _qualification_token_valid(text)
+    if not isinstance(value, (list, tuple)):
+        return False
+    return bool(value) and all(_qualification_token_valid(item) for item in value)
+
+
+def _inspection_summary(value: object) -> str:
+    if not isinstance(value, Mapping):
+        return "pending"
+    return _aggregate_inspection([
+        _inspection_state(item) for key, item in value.items() if key not in _INSPECTION_META
+    ])
+
+
 @dataclass(frozen=True)
 class TraceView:
     """扫码结果一屏。字段名与顾客端页面一一对应，不做二次映射。"""
@@ -78,6 +162,7 @@ class TraceView:
     ingredients: tuple[dict[str, object], ...] = ()
     recipe: dict[str, object] | None = None
     proof: dict[str, object] | None = None
+    qualification_evidence_valid: bool = False
 
     @property
     def expired(self) -> bool:
@@ -187,6 +272,7 @@ class TraceService:
             ingredients=ingredients,
             recipe=recipe_meta,
             proof=proof,
+            qualification_evidence_valid=_supplier_qualifications_valid(qualifications),
         )
 
     def _ingredient_trace(
@@ -320,8 +406,29 @@ class TraceService:
             reasons.append(f"已过保质期（{view.expire_at:%Y-%m-%d %H:%M}）")
         if view.supplier is None:
             reasons.append("供应商未登记，追溯链不完整")
-        if not view.inspection:
-            reasons.append("无检测记录，不能出库")
+        elif not view.qualification_evidence_valid:
+            reasons.append("供应商资质缺失或无效，追溯链不完整")
+        inspection = _inspection_summary(view.inspection)
+        if inspection == "failed":
+            reasons.append("检测结论不合格，不能出库")
+        elif inspection != "qualified":
+            reasons.append("检测结论未确认合格，不能出库")
+        for ingredient in view.ingredients:
+            name = str(ingredient.get("name") or "未命名原料")
+            ingredient_expiry = ingredient.get("expire_at")
+            try:
+                expired = ingredient_expiry is not None and datetime.fromisoformat(
+                    str(ingredient_expiry)
+                ) < moment
+            except ValueError:
+                expired = False
+            if expired:
+                reasons.append(f"原料{name}已过期，不能出库")
+            ingredient_inspection = _inspection_summary(ingredient.get("inspection"))
+            if ingredient_inspection == "failed":
+                reasons.append(f"原料{name}检疫不合格，不能出库")
+            elif ingredient_inspection != "qualified":
+                reasons.append(f"原料{name}检疫结论未确认合格，不能出库")
         return tuple(reasons)
 
     # ------------------------------------------------------------ 标签

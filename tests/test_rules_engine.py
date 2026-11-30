@@ -687,6 +687,18 @@ class TestLoader:
             load_rows(rows)
         assert "env_thresholds.id=7" in str(excinfo.value)
 
+    def test_非法数值不得静默归一化为空边界(self):
+        for value in ("bad", float("nan"), float("inf"), True, 10 ** 400):
+            rows = [{"id": 14, "metric": "fridge_temp", "kind": "range",
+                     "lower_bound": value, "upper_bound": 8.0, "level": 1}]
+            with pytest.raises(RuleError, match="数值字段"):
+                load_rows(rows)
+        active, _ = load_rows([{
+            "id": 14, "metric": "fridge_temp", "kind": "range",
+            "lower_bound": "NULL", "upper_bound": "8", "level": 1,
+        }])
+        assert active[0].lower is None and active[0].threshold == 8.0
+
     def test_规则id重复报错(self):
         rows = [
             {"id": 1, "metric": "t", "upper_bound": 35.0, "level": 1},

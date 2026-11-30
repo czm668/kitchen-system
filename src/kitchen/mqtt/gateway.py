@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """MQTT 网关（A2）：上行帧的订阅端。
 
-收到遥测帧 → `AppState.tick(metrics)` → 规则引擎判定 →（AppState 内部）
+收到遥测帧 → `TelemetryIngress.tick(metrics)` → 规则引擎判定 →（接入端内部）
 → 运行时库落库（A1 的 recorder）。收到事件帧（第 13 类信号）→
-`AppState.emit()` 转成业务事件流。
+`TelemetryIngress.emit()` 转成业务事件流。
 
 设计纪律（承 A10 联调教训：字段级一致，不是接口通）：
 - 帧校验按 `METRIC_META` 的 12 指标口径——缺字段/类型错的帧丢弃并计数，
@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from ..api.state import AppState, METRIC_META
+from ..telemetry import METRIC_META, TelemetryIngress
 from .transport import Handler, Transport, topic_actions, topic_events, topic_telemetry
 
 
@@ -44,7 +44,7 @@ class GatewayStats:
 
 
 class MqttGateway:
-    """订阅某 device_id 的上行 topic，把 MQTT 流量接入 AppState。
+    """订阅某 device_id 的上行 topic，把 MQTT 流量接入遥测端口。
 
     用法（真 broker）::
 
@@ -58,16 +58,15 @@ class MqttGateway:
     只换 Transport，不换网关代码。
     """
 
-    def __init__(self, state: AppState, transport: Transport,
+    def __init__(self, state: TelemetryIngress, transport: Transport,
                  device_id: str | None = None, root: str = "kitchen") -> None:
         self.state = state
         self.transport = transport
-        # 默认取 AppStateConfig.device_id——网关订阅的 topic 必须和
-        # 落库/事件流里的设备身份一致（字段级一致口径）。
-        self.device_id = device_id or state.config.device_id
+        # 默认取接入端设备身份——网关订阅的 topic 必须和落库/事件流里的设备身份一致。
+        self.device_id = device_id or state.device_id
         self.root = root
         self.stats = GatewayStats()
-        self._action_topic = topic_actions(device_id, root)
+        self._action_topic = topic_actions(self.device_id, root)
         self._started = False
 
     # ------------------------------------------------------------ 生命周期
@@ -118,17 +117,21 @@ class MqttGateway:
 
     # ------------------------------------------------------------ 下行
     def send_action(self, result: dict[str, Any]) -> None:
-        """把 `AppState.channel_action()` 的裁决结果下发到设备 topic。
+        """把通道动作的裁决结果下发到设备 topic。
 
         下行 payload 带 action/channel/state——设备端按它驱动继电器，
         并应回 ACK 到 events topic（演示口径：ack 由模拟器回，见 publisher）。
         """
+        seq = result.get("seq")
+        if type(seq) is not int or not 1 <= seq <= 0xFFFFFFFF:
+            raise ValueError("下行动作 seq 必须为 1..4294967295 的整数")
         payload = {
             "kind": "action",
             "action": result.get("action"),
             "channel": result.get("channel"),
             "label": result.get("label"),
             "state": result.get("state"),
+            "seq": seq,
         }
         self.transport.publish(self._action_topic, payload)
         self.stats.bump("actions_out")

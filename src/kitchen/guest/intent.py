@@ -34,6 +34,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .handoff import allergy_reaction
+
 __all__ = ["INTENTS", "SUBS", "ORDER_DISH_VERBS", "classify_intent", "intent_result"]
 
 INTENTS = ("complaint", "urge", "order_query", "menu_query", "chitchat", "other")
@@ -43,12 +45,14 @@ SUBS = (
     # menu_query
     "list", "recommend", "price", "taste", "allergy", "eta", "soldout",
     "portion", "combo", "nutrition", "store_info", "takeaway", "howto",
-    "payment", "order_dish",
+    "payment", "order_dish", "drink",
     # order_query
     "status", "add", "cancel", "missing", "wrong", "table_change", "lost",
     "queue",
     # urge
     "escalate",
+    # other
+    "service",
 )
 
 #: 强投诉信号：命中任一即判 complaint（优先级最高）
@@ -57,24 +61,47 @@ _COMPLAINT_STRONG = (
     # 「玻璃」「塑料」已移出：它们是包装材质词，裸词会把「打包用塑料盒吗」
     # 判成投诉。真食安（「菜里有玻璃」「吃出塑料片」）由 handoff 的
     # 语境判定接住——那边要求词附近出现「吃/喝/里/这」等体感词。
-    "变质", "馊", "发霉", "吃坏", "食物中毒", "拉肚子", "过敏", "进医院",
-    "态度差", "态度恶劣", "骂人", "凶", "不理人", "太差了", "太失望",
-    "要退款", "要赔偿", "赔钱", "不敢吃", "卫生",
+    "变质", "馊", "发霉", "吃坏", "食物中毒", "拉肚子", "进医院",
+    # 食安异物要具体到物：裸「卫生」会把「卫生间在哪」判成投诉，
+    # 所以只收「不卫生/卫生差」这类带贬义的说法。
+    "不卫生", "卫生差", "卫生问题", "卫生状况",
+    "沙子", "沙粒", "石子",
+    # 态度类要带贬义才算：只收「态度差」不收裸「态度」，
+    # 否则「你们服务态度很好」会被判成投诉。
+    "态度差", "态度太差", "态度很差", "态度恶劣", "态度不好", "态度烂",
+    "骂人", "凶", "不理人", "太差了", "太失望",
+    "要退款", "要赔偿", "赔钱", "不敢吃",
+    # 「过敏」不在这里：购买前问「我对花生过敏」是选菜问题。
+    # 事故与询问由 `allergy_reaction()`（与 handoff 同一口径）区分。
     # 明确表达「等太久」的不满，是投诉而非普通催菜。注意「还要多久」
     # 单独出现仍是催菜（见 _URGE），这里只收带不满时长的说法。
     "等了很久", "等太久", "很久没上", "很久还没上", "等半天", "催了好几次",
+    "等了一个", "等了半个",
+    # 叫了服务员一直没人来，是服务失约，不是普通现场请求。
+    "没人",
 )
-#: 中等投诉信号：配合不满语气时算投诉
-_COMPLAINT_MID = ("难吃", "咸", "淡", "糊", "不熟", "生的", "凉了", "冷了",
-                  "脏", "少辣做错", "上错菜", "漏送", "少上", "等太久", "很久还没上")
+#: 一出现就是投诉的负向事实词，不需要语气词配合（温度词本身就是事实）。
+_COMPLAINT_HARD = ("难吃", "不熟", "生的", "凉了", "凉的", "冷了", "冷的",
+                   "脏", "少辣做错", "上错菜", "漏送", "少上", "等太久",
+                   "很久还没上", "糊了", "不新鲜",
+                   # 口味/分量的负向事实：带「太」本身就是不满。
+                   # 裸「辣」仍是口味询问（见 _MENU_SUBS 的 taste）。
+                   # 「太咸」不列：已由 _COMPLAINT_SOFT + _NEGATIVE_TONE 接住。
+                   # 放 hard 不放 strong：strong 不认否定，「不太辣」会被误判。
+                   "太辣", "辣得", "太油", "太少")
+#: 需要配合不满语气（不/太/很/没/错/差）才算投诉：「咸/淡/糊」单独出现
+#: 可能是在问口味（「有清淡点的菜吗」），不能一律判投诉。
+_COMPLAINT_SOFT = ("咸", "淡", "糊")
+_NEGATIVE_TONE = ("不", "太", "很", "没", "错", "差")
 
 _URGE = ("催", "催菜", "快一点", "快点", "还要多久", "还要多长时间", "怎么还不",
-         "什么时候上", "催一下", "加急", "赶紧上")
+         "怎么还没", "什么时候上", "催一下", "加急", "赶紧上")
 _ORDER_QUERY = ("我的订单", "订单状态", "单到哪", "查订单", "查单", "送到哪",
-                "出餐了吗", "做好了没", "还要等几号", "订单进度")
+                "出餐了吗", "做好了没", "做好了吗", "好了吗", "好了没", "好没好",
+                "上齐", "齐了吗", "还要等几号", "订单进度")
 _MENU_QUERY = ("菜单", "有什么菜", "推荐", "多少钱", "价格", "招牌", "特色菜",
-               "有什么好吃", " calorie", "热量", "忌口", "素食", "营业时间",
-               "几点开门", "几点关门", "怎么点菜", "怎么下单")
+               "有什么好吃", " calorie", "热量", "忌口", "素食", "素菜",
+               "营业时间", "几点开门", "几点关门", "怎么点菜", "怎么下单")
 _CHITCHAT = ("谢谢", "感谢", "好的", "你好", "您好", "在吗", "嗨", "hi", "hello",
              "辛苦了", "不客气", "再见", "拜拜")
 
@@ -84,15 +111,19 @@ _CHITCHAT = ("谢谢", "感谢", "好的", "你好", "您好", "在吗", "嗨", 
 #: `store_info` / `payment` 子意图，由 `chat` 层给专门答复。
 #: 注意用「店在哪/门店」而不是裸「在哪」：裸词会把「我的菜在哪」也吞进来。
 _STORE_INFO_QUERY = (
-    "营业", "几点开", "几点关", "打烊", "休息日", "开门",
+    "营业", "几点开", "几点关", "几点下", "下班", "打烊", "休息日", "开门",
     "地址", "门店在哪", "店在哪", "地址在哪", "怎么走", "停车",
-    "电话", "预订", "订位", "包间", "包厢", "宝宝椅", "儿童椅",
-    "宠物", "wifi", "wi-fi", "无线网", "洗手间", "厕所",
+    "电话", "预订", "订位", "包间", "包厢", "宝宝椅", "儿童椅", "儿童座椅",
+    "宠物", "带狗", "带猫", "wifi", "wi-fi", "无线网", "洗手间", "厕所", "卫生间",
+    "优惠", "打折", "会员", "折扣",
+    # 做法/新鲜度也属门店事实：没有记录就如实说问一下，别把一句咨询变成投诉。
+    "现做", "现炒", "预制", "新鲜",
 )
 #: 支付问法。与门店事实分开列，避免「能开发票吗」被 `store_info` 先命中。
 _PAYMENT_QUERY = (
     "发票", "刷卡", "团购", "付款", "付钱", "结账", "买单", "支付",
-    "扫码付", "支付方式", "怎么付",
+    "扫码付", "支付方式", "怎么付", "信用卡", "花呗", "微信", "云闪付",
+    "美团", "抖音", "代金券", "券",
 )
 #: 合并表只用于「是否算 menu_query」的粗判；子意图判定各引各的，不再抄第二份。
 _STORE_QUERY = _STORE_INFO_QUERY + _PAYMENT_QUERY
@@ -106,26 +137,44 @@ _MENU_SUBS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("howto", ("怎么点", "怎么下单", "如何下单", "哪下单", "在哪点", "怎么买")),
     # 不含「不吃」：把「我不吃辣」判成忌口会让 AI 去念配料表，它其实是在说口味。
     # 不含「咸/淡」：那是投诉信号（太咸/太淡），归 `_COMPLAINT_MID`，别被菜单抢走。
-    ("allergy", ("过敏", "忌口", "素食", "清真")),
+    ("allergy", ("过敏", "忌口", "素食", "吃素", "清真",
+                 # 食材咨询与忌口同一答案层：念配方主料、不承诺「绝对不含」。
+                 # 「里有」要求「菜里有花生吗」这种完整说法，裸「有」不收。
+                 "里有", "配料", "食材")),
     ("nutrition", ("热量", "卡路里", "卡路", "低脂", "减肥", "减脂", "健身")),
     ("takeaway", ("打包", "外卖", "带走", "外带")),
     ("price", ("多少钱", "价格", "多贵", "便宜", "价位", "收费")),
-    ("soldout", ("还有吗", "卖完", "沽清", "售完", "没了吗")),
+    ("soldout", ("还有吗", "有吗", "还有没有", "卖完", "卖光", "沽清", "售完", "没了吗")),
     ("eta", ("多久", "等多长", "几分钟", "多长时间", "快吗", "来得及")),
-    ("recommend", ("推荐", "招牌", "特色", "好吃", "必点")),
-    ("combo", ("几个人", "怎么配", "套餐", "搭配")),
-    ("portion", ("分量", "多少克", "几两", "够吃")),
-    ("taste", ("辣", "口味", "葱", "蒜", "甜")),
+    ("recommend", ("推荐", "招牌", "特色", "好吃", "必点", "清淡")),
+    ("combo", ("几个人", "怎么配", "套餐", "搭配", "点什么")),
+    ("portion", ("分量", "份量", "多少克", "几两", "够吃", "够不够",
+                 "够两", "够三", "够四", "够五")),
+    ("taste", ("辣", "口味", "葱", "蒜", "甜", "咸", "太油", "油腻", "少油")),
 )
+
+#: 饮品：菜单里**没有**上架任何饮料（菜品表只有菜/汤/主食）。
+#: 诚实回答「小程序点不了，跟服务员点」，不能编一个「已加购」。
+_DRINK = ("饮料", "可乐", "雪碧", "芬达", "啤酒", "白酒", "红酒", "果汁",
+          "茶水", "茶", "咖啡", "矿泉水", "汽水", "酸梅汤")
+
+#: 现场服务请求：需要服务员到桌，AI 派不了人，但也不能变成客诉工单。
+#: 「没人」不在这里——那是服务失约，已进 `_COMPLAINT_STRONG`。
+_SERVICE = ("服务员", "叫服务", "加水", "倒水", "续水", "点水", "开水",
+            "热水", "凉水", "杯水", "接水", "餐具", "筷子", "勺子", "叉子",
+            "刀叉", "纸巾", "湿巾", "牙签", "收拾", "清理", "擦桌", "抹布",
+            "空调", "风扇", "暖气", "换位置", "换个位", "换个座", "换座", "换个桌", "换桌",
+            "吵", "音乐", "声音", "拍照", "拍张", "合影", "充电", "插座",
+            "先别上", "晚点再上", "等会再上")
 
 #: 订单子意图：同序优先。`cancel` 在 `wrong` 前——「点错了」是要撤单，
 #: 「上错菜」才是错菜，前者更常见。
 _ORDER_SUBS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("queue", ("排队", "等位", "人多", "满了吗")),
+    ("queue", ("排队", "等位", "人多", "满了吗", "还有位置", "有位置", "空位", "有座")),
     ("add", ("加菜", "再加", "补一个", "加个", "追加")),
-    ("cancel", ("退菜", "取消", "不要了", "点错")),
+    ("cancel", ("退菜", "取消", "不要了", "点错", "不要这个", "不想要")),
     ("wrong", ("上错", "不是我点", "上错菜")),
-    ("missing", ("少一个", "漏", "没上齐", "差一个", "还差")),
+    ("missing", ("少一个", "漏", "没上齐", "差一个", "还差", "少上", "没上")),
     ("table_change", ("换桌", "并桌", "拼桌", "换到")),
     ("lost", ("找不到订单", "单没了", "看不到订单", "订单没了")),
 )
@@ -178,6 +227,13 @@ def classify_intent(text: Any, *, has_order: bool = False,
         return {"intent": "complaint", "sub": "", "confidence": 0.95,
                 "signals": strong[:3]}
 
+    # 1.5) 过敏事故（已经吃下去/已经有反应）——与 handoff 同一把尺子。
+    #      购买前问「我对花生过敏」不算，继续往下走，会落到 allergy 子意图。
+    reacted = allergy_reaction(raw)
+    if reacted:
+        return {"intent": "complaint", "sub": "", "confidence": 0.95,
+                "signals": reacted[:3]}
+
     # 2) 明确的功能性请求（催菜/查单/菜单/门店）——命中即返回，不建工单
     #    子意图关键词也算命中：顾客说「能打包吗」「要排队吗」时，
     #    旧词表里一个都没有，会掉进 other 甚至被判成 complaint。
@@ -191,6 +247,26 @@ def classify_intent(text: Any, *, has_order: bool = False,
     if order_q or order_sub:
         return {"intent": "order_query", "sub": order_sub or "status",
                 "confidence": 0.88, "signals": order_q[:3]}
+
+    # 2.4) 投诉负向事实词——必须早于菜单与菜名。
+    #      「米饭是凉的」含菜名、可能是点单；「水煮鱼太咸了」含菜名，
+    #      旧顺序会把它们导进 order_dish 去报价。温度/变质类事实先行，
+    #      语气类（咸/淡/糊）再看有没有不满语气。
+    # 「不太辣/不要太油」是要口味轻一点，不是投诉：否定词紧贴时摘掉该词。
+    # 逐词判断，避免「不太辣，但太油了」连「太油」一起放过。
+    _mild = ("不太辣", "别太辣", "不要太辣", "不太油", "别太油", "不要太油",
+             "不太少", "别太少")
+    hard = [w for w in _COMPLAINT_HARD
+            if w in raw and not any(w in m and m in raw for m in _mild)]
+    if hard:
+        return {"intent": "complaint", "sub": "", "confidence": 0.85,
+                "signals": hard[:3]}
+    soft = [w for w in _COMPLAINT_SOFT if w in raw
+            and not any((p + w) in raw for p in ("不太", "别太", "不要太"))]
+    if soft and any(w in raw for w in _NEGATIVE_TONE):
+        return {"intent": "complaint", "sub": "", "confidence": 0.75,
+                "signals": soft[:3]}
+
     menu_q = [w for w in _MENU_QUERY if w in raw]
     store_q = [w for w in _STORE_QUERY if w in raw or w in low]
     menu_sub = _first_sub(raw, _MENU_SUBS, "")
@@ -202,16 +278,28 @@ def classify_intent(text: Any, *, has_order: bool = False,
 
     # 2.6) 在售菜名 → 点单子意图。放在菜单子意图**之后**，
     #      否则「水煮鱼多少钱」的 price、「推荐个不辣的」的 recommend 会被菜名抢走。
-    #      强投诉已在第 1 步返回，所以「青椒肉丝里有头发」不会被这里接走。
+    #      强投诉/负向事实已在前面返回，所以「青椒肉丝里有头发」「米饭是凉的」
+    #      不会被这里接走。
     #      带点单动词（点/来一份/我要…）才置 wants=True，chat 层据此决定是否真下单。
     if dish_names:
         hit = max((str(n) for n in dish_names if str(n) and str(n) in raw),
                   key=len, default="")
         if hit:
             wants = any(v in raw for v in ORDER_DISH_VERBS)
+            # 「米饭还有吗/今天有吗」问的是**有没有**，不是报价，更不是下单。
+            # 带明确购买动词时仍按点单（「有米饭吗，来一碗」想的是点）。
+            if "吗" in raw and not wants:
+                return {"intent": "menu_query", "sub": "soldout",
+                        "confidence": 0.8, "signals": [hit, "availability"]}
             return {"intent": "menu_query", "sub": "order_dish",
                     "confidence": 0.92 if wants else 0.82,
                     "signals": [hit, "order_intent" if wants else "dish_mention"]}
+
+    # 2.65) 饮品：菜单没上架，诚实引导到服务员，不建工单、也不假下单。
+    drink = [w for w in _DRINK if w in raw]
+    if drink:
+        return {"intent": "menu_query", "sub": "drink", "confidence": 0.8,
+                "signals": drink[:3]}
 
     # 2.7) 明确说要下单、但还没提菜名 → 也归点单，由 chat 引导说菜名。
     #      「我要下单 / 点菜」不含疑问词，不会命中 howto，旧逻辑直接掉兜底变客诉。
@@ -219,11 +307,12 @@ def classify_intent(text: Any, *, has_order: bool = False,
         return {"intent": "menu_query", "sub": "order_dish",
                 "confidence": 0.8, "signals": ["order_intent_no_dish"]}
 
-    # 3) 中等投诉信号 + 不满语气 → 投诉
-    mid = [w for w in _COMPLAINT_MID if w in raw]
-    if mid and any(w in raw for w in ("不", "太", "很", "没", "错", "差")):
-        return {"intent": "complaint", "sub": "", "confidence": 0.75,
-                "signals": mid[:3]}
+    # 2.8) 现场服务请求（加水/餐具/叫服务员/调空调）——需要人到桌，
+    #      但 AI 派不了人，也不该把「要双筷子」变成一张客诉单。
+    service = [w for w in _SERVICE if w in raw]
+    if service:
+        return {"intent": "other", "sub": "service", "confidence": 0.8,
+                "signals": service[:3]}
 
     # 4) 纯闲聊（整句都很短且只含致谢词）
     chit = [w for w in _CHITCHAT if w in raw]

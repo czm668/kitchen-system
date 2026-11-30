@@ -328,7 +328,8 @@ class InterlockSupervisor:
         view = self.controller.snapshot()
         for channel in RELAY_CHANNELS:
             body = view[channel.value]
-            body["last_sources"] = list(self._last_sources.get(channel, ()))
+            body["last_sources"] = list(
+                self._last_sources.get(channel) or body["trigger_history"])
             body["restore_action"] = RESTORE_ACTION[channel]
         return view
 

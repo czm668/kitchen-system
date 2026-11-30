@@ -54,7 +54,7 @@ def _frontend_calls() -> dict[str, set[str]]:
 
 #: `Router` 只覆盖「一问一答」的 JSON 接口。SSE 要在 HTTP 层一直握着连接写流，
 #: 走的是 `ApiServer` 里的专用分支，所以路由表里查不到——这是设计如此，不是漏注册。
-NOT_IN_ROUTER = {"/api/stream"}
+NOT_IN_ROUTER = {"/api/stream", "/api/stream/ticket"}
 
 
 def _server_paths(server) -> set[str]:
@@ -63,7 +63,8 @@ def _server_paths(server) -> set[str]:
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    state = AppState(config=AppStateConfig(var_dir=tmp_path_factory.mktemp("contract")))
+    state = AppState(config=AppStateConfig(
+        var_dir=tmp_path_factory.mktemp("contract"), demo_enabled=True))
     return create_server(state, secret="contract")
 
 
@@ -106,6 +107,7 @@ class TestApiPaths:
             # A9 顾客端小程序接口（miniapp/ 调用，Web 管理端刻意无入口：
             # 顾客点餐不进后厨管理界面）
             "/api/customer/session", "/api/customer/orders",
+            "/api/customer/table",      # 换桌：小程序购物车页调用
             "/api/customer/orders/items/{item_id}/urge",
             # A11 扩展模块：客诉提交/补证只由小程序 service 页调用，
             # 管理端只做审批（对应 POST 已在 GuestView.vue 里有入口）
@@ -115,6 +117,10 @@ class TestApiPaths:
             "/api/customer/guest/complaints/{complaint_id}/feedback",
             # 对话式客服（小程序 chat 页调用，管理端无入口）
             "/api/customer/guest/chat",
+            # L1 只读判断与兼容入口由后端闭环调用；Web 默认页只用 frontline。
+            "/api/ai/advise/anomaly", "/api/ai/advise/dispatch",
+            "/api/ai/advise/compliance", "/api/ai/advise/violation",
+            "/api/ai/advise/anomaly/act",
         }
         used = set(_frontend_calls())
         missing = [

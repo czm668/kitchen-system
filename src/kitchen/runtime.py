@@ -35,11 +35,11 @@
 """
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Any
 
 from .channels import ACTION_BINDINGS
@@ -89,7 +89,7 @@ class TickResult:
 
 
 class KitchenRuntime:
-    """端侧一站式运行时（线程安全由 `RuleEngine` 内部的锁保证）。"""
+    """端侧一站式运行时（规则判定由 `RuleEngine` 锁保护，配置热更新串行）。"""
 
     #: #2 的档位语义只在厨房场景成立；其它场景不带档位表时按「无档位」跑
     SCHEDULE_METRIC = "hood_temp"
@@ -115,6 +115,7 @@ class KitchenRuntime:
             config.scenario_rules if scenario_rules is None else scenario_rules
         )
         self.device_id = device_id
+        self._config_lock = RLock()
         self._wall_clock = wall_clock or time.time
         self.engine = RuleEngine(
             device_id=device_id,
@@ -138,14 +139,18 @@ class KitchenRuntime:
 
         重装的代价见模块 docstring 第 1 条：去抖计时归零 + 窗口裁剪。
         """
-        rows = self.config.rows_for()          # profile=None → 全量
-        active, disabled = load_rows(rows, scenario_rules=self.scenario_rules)
-        self._assert_actions_known(active)
-        if self._validate_profiles:
-            self._assert_profiles_known(active)
+        active, disabled = self._prepare_rules(self.config)
         self.engine.set_rules(active)
         self.engine.set_dataset(self.config.dataset)
         self._disabled = disabled
+
+    def _prepare_rules(self, config: KitchenConfig) -> tuple[list[Rule], list[Rule]]:
+        rows = config.rows_for()
+        active, disabled = load_rows(rows, scenario_rules=self.scenario_rules)
+        self._assert_actions_known(active)
+        if self._validate_profiles:
+            self._assert_profiles_known(active, config)
+        return active, disabled
 
     def _assert_actions_known(self, rules: Sequence[Rule]) -> None:
         known = set(ACTION_BINDINGS)
@@ -161,13 +166,13 @@ class KitchenRuntime:
                 + f"\n允许的动作：{sorted(known)}"
             )
 
-    def _assert_profiles_known(self, rules: Sequence[Rule]) -> None:
+    def _assert_profiles_known(self, rules: Sequence[Rule], config: KitchenConfig) -> None:
         """档位表的每个档位都必须有规则，否则切过去等于「一条都不判」。"""
         known = {rule.profile for rule in rules if rule.profile_kind == "tier"}
         if not known:
             return  # 这套配置不含档位规则，档位表不参与判定，不校验
         try:
-            self.config.schedule.validate(known)
+            config.schedule.validate(known)
         except Exception as exc:  # ScheduleError → 统一成本层的错误
             raise RuntimeConfigError(
                 f"档位表与规则集不一致：{exc}"
@@ -179,38 +184,23 @@ class KitchenRuntime:
 
         返回是否重装了规则（便于调用方决定要不要记一条审计）。
         """
-        old_signature = self._signature(self.config)
-        new_signature = self._signature(config)
-        self.config = config
-        self.engine.set_dataset(config.dataset)
-        reloaded = old_signature != new_signature
-        if reloaded:
-            self._load_rules()
-        # 无论是否重装，档位都要按新表 + 当前时间重算：排班表可能只改了时段
-        self.engine.set_profile(config.schedule.profile_at(self._wall_clock()))
-        log.info("配置更新：%s（重装规则=%s）", config.describe(), reloaded)
-        return reloaded
-
-    @staticmethod
-    def _signature(config: KitchenConfig) -> tuple:
-        """判定「规则集是否等价」的指纹。
-
-        档位表**不进**指纹：只改时段不该触发规则重装（重装会重置去抖）。
-        """
-        rows = sorted(
-            (str(row.get("id")), str(row.get("kind")), str(row.get("profile")),
-             str(row.get("lower_bound")), str(row.get("upper_bound")),
-             str(row.get("duration_sec")), str(row.get("window_sec")),
-             str(row.get("level")), str(row.get("enabled")))
-            for row in config.threshold_rows
-        )
-        # 动作语义也要进指纹：管理端把「营业档只播报」改成「也关阀」，这属于
-        # 规则变了，必须重装，否则新动作要等重启才生效。
-        scenario = tuple(sorted(
-            (name, json.dumps(body, ensure_ascii=False, sort_keys=True))
-            for name, body in config.scenario_rules.items()
-        ))
-        return (config.dataset, tuple(rows), scenario)
+        with self._config_lock:
+            active, disabled = self._prepare_rules(config)
+            current_active = self.engine.get_rules(include_disabled=True)
+            reloaded = (
+                tuple(active) != tuple(current_active)
+                or tuple(disabled) != tuple(self._disabled)
+            )
+            profile = config.schedule.profile_at(self._wall_clock())
+            if reloaded:
+                self.engine.set_rules(active)
+            self.config = config
+            if reloaded:
+                self._disabled = disabled
+            self.engine.set_dataset(config.dataset)
+            self.engine.set_profile(profile)
+            log.info("配置更新：%s（重装规则=%s）", config.describe(), reloaded)
+            return reloaded
 
     # ---------------------------------------------------------------- 判定
     def profile_at(self, now: float | None = None) -> str:
@@ -232,10 +222,9 @@ class KitchenRuntime:
         永远落在闭店档——档位表写了等于没写。
         """
         moment = None if now is None else float(now)
-        wall_now = (
-            float(wall_epoch) if wall_epoch is not None
-            else (self._wall_clock() if moment is None else moment)
-        )
+        # now 可能来自 time.monotonic()；没有显式 wall_epoch 时必须另读墙钟，
+        # 不能把开机后经过的秒数拿去猜“现在是几点”。
+        wall_now = float(wall_epoch) if wall_epoch is not None else self._wall_clock()
         wanted = self.config.schedule.profile_at(wall_now)
         previous = self.engine.profile
         changed = wanted != previous

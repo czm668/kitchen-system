@@ -207,6 +207,66 @@ class TestSop:
         assert event.payload["ccp"] is True
 
 
+# ================================================================ 持久化顺序
+class TestPersistenceOrdering:
+    @pytest.mark.parametrize("failure", ["false", "raise"])
+    def test_确认事件写失败不落虚假快照且可重试(self, ctx, failure):
+        _repo, _svc, session = ctx
+        calls = []
+
+        class Recorder:
+            fail = True
+
+            def append_process_event(self, event):
+                calls.append(("event", event.id))
+                if not self.fail:
+                    return True
+                if failure == "raise":
+                    raise OSError("injected process event failure")
+                return False
+
+        recorder = Recorder()
+        session.recorder = recorder
+        session.on_change = lambda: calls.append(("snapshot", session.confirmed_steps))
+
+        with pytest.raises(OSError, match="工序事件落库失败"):
+            session.confirm(1, staff_id=1)
+
+        assert calls == [("event", 1)]
+        assert session.confirmed_steps == ()
+        assert session.events == ()
+
+        recorder.fail = False
+        assert session.confirm(1, staff_id=1).ok
+        assert calls == [("event", 1), ("event", 1), ("snapshot", (1,))]
+        assert [event.id for event in session.events] == [1]
+
+        again = session.confirm(1, staff_id=1)
+        assert again.ok and "此前已确认" in again.detail
+        assert len(calls) == 3
+
+    def test_称重事件写失败恢复上次结论(self, ctx):
+        _repo, _svc, session = ctx
+        session.weigh("猪里脊", 165.0)
+        previous = session.weighed("猪里脊")
+        previous_events = session.events
+        snapshots = []
+
+        class Recorder:
+            def append_process_event(self, event):
+                return False
+
+        session.recorder = Recorder()
+        session.on_change = lambda: snapshots.append(session.weighed("猪里脊"))
+
+        with pytest.raises(OSError, match="工序事件落库失败"):
+            session.weigh("猪里脊", 150.0)
+
+        assert session.weighed("猪里脊") is previous
+        assert session.events == previous_events
+        assert snapshots == []
+
+
 # ================================================================ 出餐门禁
 class TestServeGate:
     def test_跳过CCP无法出餐(self, ctx):

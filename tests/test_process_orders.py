@@ -13,6 +13,7 @@ import pytest
 
 from kitchen.domain import CST, DomainError, InvalidTransition, NotFoundError, StaleVersionError
 from kitchen.process import (
+    DispatchBoard,
     ItemState,
     MemoryProcessRepository,
     OrderError,
@@ -202,6 +203,119 @@ class TestIdempotency:
         assert first.id == second.id
         assert len(svc.orders()) == 1
 
+    def test_建单持久化失败隐藏可重试暂存且旧幂等不受影响(self, svc):
+        existing = svc.place_order(table_id=1, items=[("D-QJRS", 1)],
+                                   channel="web", client_event_id="existing")
+        orders_before = svc.orders()
+        events_before = svc.events(existing.id)
+        idem_before = dict(svc._idem)
+        snapshots_before = dict(svc._idem_snapshots)
+        next_order, next_item = svc._next_order, svc._next_item
+        attempts = []
+
+        def fail_sink(order, event):
+            attempts.append((order.id, event.client_event_id))
+            raise OSError("injected place failure")
+
+        svc._sink = fail_sink
+        with pytest.raises(OSError, match="injected place failure"):
+            svc.place_order(table_id=2, items=[("D-QJRS", 2)],
+                            channel="customer", client_event_id="failed",
+                            request_snapshot="cart-2")
+
+        # 暂存只供同键重试；正常业务读视图不能看到顾客已收到错误的幻影订单。
+        assert svc.orders() == orders_before
+        assert svc.open_orders() == orders_before
+        assert svc.events(existing.id) == events_before
+        assert svc._events[existing.id] == list(events_before)
+        assert len(svc._events[next_order]) == 1
+        assert svc.events(next_order) == ()
+        with pytest.raises(NotFoundError):
+            svc.order(next_order)
+        with pytest.raises(NotFoundError):
+            svc.item(next_item)
+        runtime = svc.export_runtime()
+        assert [row["id"] for row in runtime["orders"]] == [existing.id]
+        assert all(row["order_id"] != next_order for row in runtime["events"])
+        assert all(row["order_id"] != next_order for row in runtime["idem"])
+        assert set(svc._idem) == set(idem_before) | {("customer", "failed")}
+        assert svc._idem_snapshots == {**snapshots_before, ("customer", "failed"): "cart-2"}
+        assert svc._uncommitted == {("customer", "failed")}
+        assert (svc._next_order, svc._next_item) == (next_order + 1, next_item + 1)
+        assert len(attempts) == 1
+
+        # 已提交的旧幂等结果不能被新 placement 的失败污染，也不重复写 sink。
+        assert svc.place_order(table_id=1, items=[("D-QJRS", 1)],
+                               channel="web", client_event_id="existing") is existing
+        assert len(attempts) == 1
+
+        committed = []
+        svc._sink = lambda order, event: committed.append((order.id, event.client_event_id))
+        retried = svc.place_order(table_id=2, items=[("D-QJRS", 2)],
+                                  channel="customer", client_event_id="failed",
+                                  request_snapshot="cart-2")
+        assert retried.id == next_order
+        assert retried.items[0].id == next_item
+        assert svc.orders() == (*orders_before, retried)
+        assert len(svc.events(retried.id)) == 1
+        assert retried.version == 1
+        assert committed == [(next_order, "failed")]
+        assert svc._uncommitted == set()
+
+    def test_未提交旧暂存时新键不产生可见重复(self, repo, clock, svc):
+        def fail_sink(order, event):
+            raise OSError("injected place failure")
+
+        svc._sink = fail_sink
+        with pytest.raises(OSError, match="injected place failure"):
+            svc.place_order(table_id=2, items=[("D-QJRS", 1)],
+                            channel="customer", client_event_id="old-pending")
+
+        svc._sink = lambda order, event: None
+        visible = svc.place_order(table_id=2, items=[("D-QJRS", 1)],
+                                  channel="customer", client_event_id="new-key")
+        board = DispatchBoard(repo, svc, clock=clock)
+        assert [order.id for order in svc.orders()] == [visible.id]
+        assert [order.id for order in svc.open_orders()] == [visible.id]
+        assert [item.id for item in board.queue()] == [visible.items[0].id]
+        assert [row.item_id for row in board.dispatch_pending(limit=0)] == [visible.items[0].id]
+
+        retried = svc.place_order(table_id=2, items=[("D-QJRS", 1)],
+                                  channel="customer", client_event_id="old-pending")
+        assert retried.id != visible.id
+        assert [order.id for order in svc.orders()] == [retried.id, visible.id]
+        assert len(svc.orders()) == 2
+        assert len(svc.events(retried.id)) == len(svc.events(visible.id)) == 1
+
+    def test_恢复未提交placement仍隐藏且同键重试后可见(self, repo, clock):
+        source = OrderService(repo, clock=clock)
+        placed = source.place_order(table_id=2, items=[("D-QJRS", 1)],
+                                    channel="customer", client_event_id="pending-restore")
+        snapshot = source.export_runtime()
+        snapshot["idem"][0]["committed"] = False
+
+        restored = OrderService(repo, clock=clock)
+        restored.restore_runtime(snapshot)
+        assert restored.orders() == ()
+        assert restored.open_orders() == ()
+        assert restored.events(placed.id) == ()
+        with pytest.raises(NotFoundError):
+            restored.order(placed.id)
+        with pytest.raises(NotFoundError):
+            restored.item(placed.items[0].id)
+        assert restored.export_runtime()["orders"] == []
+        assert DispatchBoard(repo, restored, clock=clock).queue() == ()
+
+        committed = []
+        restored._sink = lambda order, event: committed.append((order.id, event.client_event_id))
+        retried = restored.place_order(table_id=2, items=[("D-QJRS", 1)],
+                                       channel="customer", client_event_id="pending-restore")
+        assert retried.id == placed.id
+        assert restored.orders() == (retried,)
+        assert len(restored.events(retried.id)) == 1
+        assert committed == [(placed.id, "pending-restore")]
+        assert restored._uncommitted == set()
+
 
 # ================================================================ 乐观锁
 class TestOptimisticLock:
@@ -253,6 +367,15 @@ class TestReplay:
         assert events[-1].from_state == "created"
         assert events[-1].to_state == "queued"
         assert events[-1].detail["item_to"] == "dispatched"
+
+    def test_催菜事件不参与子项状态重放(self, svc):
+        order = simple_order(svc)
+        item = order.items[0]
+        svc.dispatch_item(item.id, 1)
+        svc.urge(item.id)
+        replayed = replay_events(svc.events(order.id))
+        assert replayed["items"] == {item.id: ItemState.DISPATCHED}
+        assert replayed["state"] is OrderState.QUEUED
 
 
 # ================================================================ 催菜 / 沽清 / 退菜

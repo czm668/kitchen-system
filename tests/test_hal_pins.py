@@ -43,9 +43,25 @@ def test_expected_peripherals_are_all_present():
     names = {u.peripheral for u in pins.PIN_PLAN}
     for expected in ("TFT", "RC522", "MAX6675_CH1", "MAX6675_CH2", "HX711",
                      "DHT11", "DS18B20", "FLAME_A", "FLAME_B", "MQ2", "SCT013",
-                     "RELAY_CH1", "RELAY_CH2", "RELAY_CH3",
+                     "RELAY_CH1", "FAN_DRIVER", "RELAY_CH3",
                      "BUZZER", "LED"):
         assert expected in names, f"分配表缺少 {expected}"
+
+
+def test_max6675_ch2_uses_gpio18_after_gpio39_link_failure():
+    usage = next(item for item in pins.PIN_PLAN if item.peripheral == "MAX6675_CH2")
+    assert usage.gpio == 18
+    assert all(item.gpio != 39 for item in pins.PIN_PLAN)
+
+
+def test_fan_driver_is_direct_gpio41_with_safe_boot_level():
+    usage = next(item for item in pins.PIN_PLAN if item.gpio == 41)
+    assert usage.peripheral == "FAN_DRIVER"
+    assert usage.signal == "GPIO"
+    assert usage.role == pins.DIGITAL_OUT
+    assert usage.boot_level == "high"
+    assert "低电平" in usage.note
+    assert "CH2/IN2 不接" in usage.note
 
 
 # --------------------------------------------------------------------------

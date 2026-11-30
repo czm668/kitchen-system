@@ -23,6 +23,7 @@ FrameReader.read()           一帧（时间戳已单调化）
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,6 +43,10 @@ __all__ = ["VisionPipeline", "TickResult", "BLIND_FRAMES", "tuning_for_fps"]
 
 #: 连续这么多空帧才判「视觉被遮挡」。5fps 下约 4 秒
 BLIND_FRAMES = 20
+
+#: 抓拍回读时按帧序号缓存的帧对象上限。证据窗口默认 5 帧、证据包上限 12 张，
+#: 取 20 帧（与真机帧源 keep 对齐）足够覆盖；多留无益且与真机内存口径一致。
+EVIDENCE_FRAME_CACHE = 20
 
 
 def tuning_for_fps(fps: float) -> tuple[ViolationPolicy, int]:
@@ -122,6 +127,10 @@ class VisionPipeline:
         self.blind_frames = int(blind_frames)
         self.on_tick = on_tick
         self._empty_streak = 0
+        # 流经本循环的帧对象（按 seq）。抓拍回读靠它按序号定位，而不是去翻
+        # 帧源的 frames 属性——那是 MemoryFrameSource 的实现细节，真机
+        # MjpegFrameSource 只在内部保留最近 keep 帧的像素，没有 frames。
+        self._frame_cache: OrderedDict[int, Frame] = OrderedDict()
 
     @classmethod
     def from_fps(cls, reader: FrameReader, detector: Detector, fps: float,
@@ -147,6 +156,7 @@ class VisionPipeline:
         frame = self.reader.read()
         if frame is None:
             return None
+        self._remember_frame(frame)
         payload = self.reader.read_bytes(frame)
         detections = self.detector.detect(frame, payload)
         vision = analyze(detections, frame, self.rois, self.policy)
@@ -186,7 +196,10 @@ class VisionPipeline:
             link=link_result, blind=blind, health=self.reader.health,
         )
         if self.on_tick is not None:
-            self.on_tick(result)
+            try:
+                self.on_tick(result)
+            except Exception:  # noqa: BLE001 - 观测回调失败不能丢弃已完成的检测帧
+                log.exception("视觉观测回调失败，检测结果仍继续返回")
         return result
 
     def run(self, *, max_frames: int | None = None) -> list[TickResult]:
@@ -226,17 +239,34 @@ class VisionPipeline:
         out.append((current.seq, current.ts))
         return out
 
+    def _remember_frame(self, frame: Frame) -> None:
+        """记住流过的帧对象，供抓拍按序号回读。
+
+        两种帧源的唯一共同契约是 `read_bytes(frame)`：回放源按 frame.uri 查
+        字典、真机源按 uri 查内部 `_pixels`。所以这里只缓存帧对象本身，不缓存
+        像素——像素的取法交给帧源，回放与真机自动走同一条路径，不必让证据层
+        知道底层是哪一种源。
+        """
+        self._frame_cache[frame.seq] = frame
+        self._frame_cache.move_to_end(frame.seq)
+        while len(self._frame_cache) > EVIDENCE_FRAME_CACHE:
+            self._frame_cache.popitem(last=False)
+
     def _read_seq(self, seq: int) -> bytes:
-        """按帧序号取像素。回放场景（`MemoryFrameSource`）能直接取；真机只能
-        取到最后 N 帧的缓存，取不到就返回空字节（证据层会跳过）。"""
-        source = self.reader.source
-        frames = getattr(source, "frames", None)
-        if frames is None:
+        """按帧序号回读像素：定位帧对象 → 走帧源 `read_bytes`。
+
+        从本循环自己的帧缓存取 `Frame`，再交给 `reader.read_bytes(frame)`。
+        这修掉了「真机抓拍必失败」的确定性 bug：旧实现直接翻
+        `source.frames`，而真机 `MjpegFrameSource` 没有该属性（只在内部留
+        最近 keep 帧的像素），导致违规抓拍一律返回空字节、证据包拒绝生成。
+
+        缓存未命中（帧已滑出窗口）时返回空字节，由证据层按既有逻辑跳过该帧；
+        不改变 `evidence.py` / `disposal.py` 的任何契约。
+        """
+        frame = self._frame_cache.get(int(seq))
+        if frame is None:
             return b""
-        for frame in frames:
-            if frame.seq == seq:
-                return self.reader.read_bytes(frame)
-        return b""
+        return self.reader.read_bytes(frame)
 
     def _stream_online(self) -> bool:
         return bool(self.reader.health.online)

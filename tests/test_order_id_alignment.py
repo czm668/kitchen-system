@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from kitchen.process.orders import OrderService
 from kitchen.process.repository import MemoryProcessRepository
 from kitchen.staff.repository import MemoryStaffRepository
@@ -73,6 +75,18 @@ def test_order_id_bounds_reads_max_from_db(tmp_path):
     # 再下一单后最大值应推进
     c = svc.place_order(items=[(1, 1)])
     assert rec.order_id_bounds()[0] == c.id
+
+
+def test_order_id_bounds_query_failure_is_not_treated_as_empty(tmp_path, monkeypatch):
+    rec = SqliteRecorder(tmp_path / "broken.db", device_id="kitchen-node-01")
+
+    def fail_query(*args, **kwargs):
+        raise OSError("injected max-id failure")
+
+    monkeypatch.setattr(rec.conn, "query", fail_query)
+    with pytest.raises(OSError, match="injected max-id failure"):
+        rec.order_id_bounds()
+    rec.close()
 
 
 def test_restart_does_not_overwrite_history(tmp_path):

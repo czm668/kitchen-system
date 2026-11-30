@@ -143,6 +143,7 @@ class RuntimeDB:
             cur.close()
 
     def query(self, sql: str, args: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
+        """独立只读查询；MySQL 分支读取后回滚，收尾 SELECT 隐式开启的事务。"""
         if self.dialect == "sqlite":
             return self._raw.execute(sql, args).fetchall()
         cur = self._raw.cursor()
@@ -153,14 +154,27 @@ class RuntimeDB:
             cur.close()
             # MySQL 在 autocommit=False 下，SELECT 也会隐式开启事务；只读场景必须
             # 显式收尾，否则事务一直挂着（持有一致性读快照、undo 不回收）。
-            # 本模块 query 只用于 stats/history 这类只读查询，不在 transaction()
-            # 内调用，rollback 安全；连接已关（_closed）时跳过即可。
+            # transaction() 内的读取必须改用 query_in_transaction()，否则这里
+            # 的 rollback 会把同一事务里尚未提交的写入全部丢弃。
             if not self._closed:
                 try:
                     self._raw.rollback()
                 except Exception:  # noqa: BLE001 - 只读收尾失败不影响已取到的结果集；连接真坏了下次查询会先报
                     pass
         return rows
+
+    def query_in_transaction(
+        self, sql: str, args: Sequence[Any] = ()
+    ) -> list[tuple[Any, ...]]:
+        """在已建立的事务内读取，不提交或隐式回滚。"""
+        if self.dialect == "sqlite":
+            return self._raw.execute(sql, args).fetchall()
+        cur = self._raw.cursor()
+        try:
+            cur.execute(self._sql(sql), args)
+            return cur.fetchall()
+        finally:
+            cur.close()
 
     # ------------------------------------------------------------ 幂等写
     def insert_ignore(self, table: str, columns: Sequence[str],

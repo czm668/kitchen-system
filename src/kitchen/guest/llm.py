@@ -35,17 +35,21 @@ degraded_reason，答辩能解释「这条画像是怎么来的」。
 - dev（默认）：零依赖、零成本、确定性输出，CI 不需要网络。
 - prod：设 `KITCHEN_LLM_API_KEY`（必填）、`KITCHEN_LLM_BASE_URL`、
   `KITCHEN_LLM_MODEL`、`KITCHEN_LLM_TIMEOUT_SEC`。key 只从环境变量读，
-  **绝不写进配置文件或前端代码包**。
+  **绝不写进代码包或版本库**。运行期由管理端在页面配置，服务端落到
+  gitignored 的 `var/ai_api_config.json`（0600），前端只拿脱敏串。
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
@@ -53,8 +57,8 @@ __all__ = [
     "PROMPT_VERSION", "CATEGORIES", "SENTIMENTS", "TAGS", "COMPENSATIONS",
     "COMPENSATION_LABELS",
     "LLMError", "LLMUnavailable", "LLMParseError", "AiResult", "AdvSpec",
-    "RuleProvider", "DeepSeekProvider", "make_provider", "run_guarded",
-    "sanitize_user_text", "validate_payload", "llm_run_row",
+    "RuleProvider", "DeepSeekProvider", "RuntimeProvider", "make_provider", "run_guarded",
+    "sanitize_user_text", "sanitize_outbound_facts", "validate_payload", "llm_run_row",
 ]
 
 PROMPT_VERSION = "guest-v4"
@@ -87,6 +91,14 @@ TAGS = (
     "常点午餐", "常点晚餐", "高频", "催菜多", "客诉多",
 )
 MIN_SAMPLE_ORDERS = 3
+
+#: 出网前的结构化事实黑名单。大小写不敏感，嵌套 dict/list 每层都过滤。
+SENSITIVE_FACT_KEYS = frozenset({
+    "customer_token", "openid", "phone", "guest_key", "token", "api_key",
+    "password", "secret", "authorization",
+})
+
+log = logging.getLogger("kitchen.llm")
 
 RULE_MODEL = "rule-engine-v1"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
@@ -123,7 +135,11 @@ class LLMError(RuntimeError):
 
 
 class LLMUnavailable(LLMError):
-    """在线模型不可用（网络/超时/鉴权/限流）。"""
+    """在线模型不可用。`reason` 给状态机用，不把 HTTP 文案当分支条件。"""
+
+    def __init__(self, message: str, *, reason: str = "network") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class LLMParseError(LLMError):
@@ -147,6 +163,9 @@ class AdvSpec:
     categories: tuple[str, ...]
     tags: tuple[str, ...] = ()
     rule: Any = None  # Callable[[Mapping[str, Any]], dict[str, Any]]
+    #: 可选：从原始输出里解析「可执行方案」等结构化副产物。
+    #: 只解析、不执行；执行必须由业务层核验后走既有受控通道（见 ai/actions.py）。
+    extra_parser: Any = None  # Callable[[dict, Mapping], dict]
 
 
 @dataclass(frozen=True)
@@ -166,6 +185,9 @@ class AiResult:
     degraded_reason: str = ""
     latency_ms: int = 0
     injection_suspected: bool = False
+    #: AI 提议的结构化动作方案（如处置动作白名单）。**只是提议**：
+    #: 没有 approve/decision/amount，业务层核验后自行决定是否经既有通道执行。
+    proposal: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -178,10 +200,34 @@ class AiResult:
             "degraded_reason": self.degraded_reason,
             "latency_ms": self.latency_ms,
             "injection_suspected": self.injection_suspected,
+            "proposal": dict(self.proposal),
         }
 
 
 # ---------------------------------------------------------------- 护栏
+def _is_sensitive_fact_key(key: Any) -> bool:
+    normalized = str(key).strip().lower().replace("-", "_")
+    return normalized in SENSITIVE_FACT_KEYS
+
+
+def sanitize_outbound_facts(value: Any) -> Any:
+    """递归复制并移除敏感键，保留嵌套结构中的 benign 数据。
+
+    只处理结构化字段；字符串正文不做关键词删除，避免篡改顾客原文。
+    """
+    if isinstance(value, Mapping):
+        return {
+            key: sanitize_outbound_facts(item)
+            for key, item in value.items()
+            if not _is_sensitive_fact_key(key)
+        }
+    if isinstance(value, list):
+        return [sanitize_outbound_facts(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(sanitize_outbound_facts(item) for item in value)
+    return value
+
+
 def sanitize_user_text(text: Any, limit: int = 500) -> tuple[str, bool]:
     """顾客原文清洗。**不改写字词**（改了就是篡改证据），只做三件事：
 
@@ -396,9 +442,8 @@ class DeepSeekProvider:
 
     def complete(self, scenario: str, facts: Mapping[str, Any], *,
                  system_prompt: str | None = None) -> dict[str, Any]:
-        # 隐私护栏：与客服场景同一份过滤名单，新场景同样不喂 openid/手机号。
-        safe_facts = {k: v for k, v in facts.items()
-                      if k not in ("customer_token", "openid", "phone", "guest_key")}
+        # 隐私护栏：出网前递归过滤，嵌套 dict/list 里的敏感键也不能漏出。
+        safe_facts = sanitize_outbound_facts(facts)
         if system_prompt is not None:
             # 多融合场景：自定义 system + 只传结构化 facts（不包 USER_TEXT，
             # 因为这些场景没有顾客自由文本，包了反而诱导模型当客诉处理）。
@@ -427,6 +472,7 @@ class DeepSeekProvider:
                      "Authorization": f"Bearer {self._key}"},
         )
         last: Exception | None = None
+        reason = "network"
         for _ in range(2):
             try:
                 opener = self._opener or urllib.request
@@ -434,10 +480,197 @@ class DeepSeekProvider:
                     raw = json.loads(response.read().decode("utf-8"))
                 content = raw["choices"][0]["message"]["content"]
                 return json.loads(content)
+            except urllib.error.HTTPError as exc:
+                last = exc
+                reason = ("quota" if exc.code == 429 else
+                          "http_5xx" if 500 <= exc.code <= 599 else "http_error")
+                # 配额/鉴权/请求错误重试也不会自愈，别让用户白等一个超时。
+                break
             except (urllib.error.URLError, TimeoutError, OSError,
                     KeyError, IndexError, ValueError) as exc:
                 last = exc
-        raise LLMUnavailable(f"在线模型不可用：{type(last).__name__}")
+                reason = ("timeout" if isinstance(exc, TimeoutError)
+                          or "timed out" in str(exc).lower() else "network")
+        raise LLMUnavailable(f"在线模型不可用：{type(last).__name__}", reason=reason)
+
+
+class RuntimeProvider:
+    """热切换代理 + 在线健康状态机；离线规则是正常产品态，不是故障。
+
+    `UNCONFIGURED → PREFLIGHT → ONLINE_READY → DEGRADED → CIRCUIT_OPEN`。
+    连续失败才熔断；熔断后仅人工 `reset()` 恢复，绝不靠后台请求自动探活。
+    灰度是每次调用的确定性哈希分桶，避免同一输入在 live/rule 间抖动。
+    """
+    UNCONFIGURED = "UNCONFIGURED"
+    PREFLIGHT = "PREFLIGHT"
+    ONLINE_READY = "ONLINE_READY"
+    DEGRADED = "DEGRADED"
+    CIRCUIT_OPEN = "CIRCUIT_OPEN"
+    OFFLINE_RULE = "OFFLINE_RULE"
+    _FAILURE_REASONS = frozenset(("timeout", "http_5xx", "quota"))
+
+    def __init__(self, provider: LLMProvider, *, failure_threshold: int = 3) -> None:
+        self._provider = provider
+        self._lock = threading.RLock()
+        self._state = (self.UNCONFIGURED if getattr(provider, "mode", "rule") == "live"
+                       else self.OFFLINE_RULE)
+        self._consecutive_failures = 0
+        self._failure_threshold = max(1, int(failure_threshold))
+        self._last_error = ""
+        self._last_transition = ""
+        self._checked_at = 0.0
+        self._rollout: dict[str, int] = {}
+
+    @property
+    def mode(self) -> str:
+        with self._lock:
+            return getattr(self._provider, "mode", "rule")
+
+    @property
+    def model(self) -> str:
+        with self._lock:
+            return getattr(self._provider, "model", RULE_MODEL)
+
+    def current(self) -> LLMProvider:
+        """当前内层 provider（只读诊断用，别拿它绕过护栏）。"""
+        with self._lock:
+            return self._provider
+
+    def swap(self, provider: LLMProvider) -> None:
+        """配置变更即一次新部署：清掉旧 provider 的失败计数，不隐式发网络请求。"""
+        with self._lock:
+            self._provider = provider
+            self._state = (self.UNCONFIGURED if getattr(provider, "mode", "rule") == "live"
+                           else self.OFFLINE_RULE)
+            self._consecutive_failures = 0
+            self._last_error = ""
+            self._checked_at = 0.0
+            self._last_transition = "config_changed"
+
+    def set_rollout(self, rollout: Mapping[str, Any] | None) -> None:
+        clean: dict[str, int] = {}
+        for scenario, percent in dict(rollout or {}).items():
+            clean[str(scenario)] = max(0, min(100, int(percent)))
+        with self._lock:
+            self._rollout = clean
+
+    def status(self) -> dict[str, Any]:
+        """路由可直接下发的健康视图，无 key、无请求体、无内部异常栈。"""
+        with self._lock:
+            return {
+                "state": self._state, "mode": self.mode, "model": self.model,
+                "consecutive_failures": self._consecutive_failures,
+                "failure_threshold": self._failure_threshold,
+                "last_error": self._last_error,
+                "last_transition": self._last_transition,
+                "checked_at": self._checked_at,
+                "rollout": dict(self._rollout),
+                "is_fault": self._state in (self.DEGRADED, self.CIRCUIT_OPEN),
+                "manual_reset_required": self._state == self.CIRCUIT_OPEN,
+            }
+
+    def _transition(self, state: str, event: str) -> None:
+        self._state = state
+        self._last_transition = event
+        self._checked_at = time.time()
+
+    def _allows_live(self, scenario: str, facts: Mapping[str, Any]) -> bool:
+        percent = self._rollout.get(scenario, 100)
+        if percent <= 0:
+            return False
+        if percent >= 100:
+            return True
+        # 同一场景/请求键固定分桶；缺 request_id 时按 facts 哈希，不用 random。
+        identity = facts.get("request_id") or facts.get("client_event_id")
+        material = (f"{scenario}\0{identity}" if identity is not None else
+                    scenario + "\0" + json.dumps(dict(facts), ensure_ascii=False,
+                                                 sort_keys=True, default=str))
+        bucket = int.from_bytes(hashlib.sha256(material.encode("utf-8")).digest()[:8], "big") % 100
+        return bucket < percent
+
+    def preflight(self) -> dict[str, Any]:
+        """显式在线预检：只造一次最小请求，不落库；结果用于 READY/DEGRADED。"""
+        with self._lock:
+            if self.mode != "live":
+                self._transition(self.OFFLINE_RULE, "offline_rule")
+                return self.status()
+            if self._state == self.CIRCUIT_OPEN:
+                raise LLMUnavailable("熔断中，需人工复位", reason="circuit_open")
+            provider = self._provider
+            self._transition(self.PREFLIGHT, "preflight_started")
+        try:
+            # 直接调内层：预检失败只进入 DEGRADED，不把一次探测当业务连续失败。
+            provider.complete("preflight", {"text": "ping"})
+        except LLMError as exc:
+            with self._lock:
+                self._last_error = f"{type(exc).__name__}:{getattr(exc, 'reason', 'network')}"[:120]
+                self._transition(self.DEGRADED, "preflight_failed")
+            raise
+        with self._lock:
+            self._consecutive_failures = 0
+            self._last_error = ""
+            self._transition(self.ONLINE_READY, "preflight_ok")
+            return self.status()
+
+    def _record_failure(self, exc: LLMError) -> None:
+        reason = str(getattr(exc, "reason", "network") or "network")
+        with self._lock:
+            if self.mode != "live":
+                return
+            # 解析失败可能是模型内容错误，不直接等同服务不可用；但计入健康审计。
+            self._last_error = f"{type(exc).__name__}:{reason}"[:120]
+            if reason not in self._FAILURE_REASONS:
+                self._transition(self.DEGRADED, "invalid_response")
+                return
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= self._failure_threshold:
+                self._transition(self.CIRCUIT_OPEN, "failure_threshold")
+            else:
+                self._transition(self.DEGRADED, reason)
+
+    def _record_success(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._last_error = ""
+            self._transition(self.ONLINE_READY, "request_ok")
+
+    def reset(self) -> dict[str, Any]:
+        """人工复位：回到待预检，不假称在线已经恢复健康。"""
+        with self._lock:
+            if self.mode != "live":
+                self._transition(self.OFFLINE_RULE, "manual_reset")
+            else:
+                self._consecutive_failures = 0
+                self._last_error = ""
+                self._transition(self.UNCONFIGURED, "manual_reset")
+            return self.status()
+
+    def complete(self, scenario: str, facts: Mapping[str, Any], *,
+                 system_prompt: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if self.mode != "live":
+                self._state = self.OFFLINE_RULE
+                provider = self._provider
+            elif self._state == self.CIRCUIT_OPEN:
+                raise LLMUnavailable("在线模型熔断中，需人工复位", reason="circuit_open")
+            elif self._state in (self.UNCONFIGURED, self.PREFLIGHT):
+                # 配置保存不等于连接已验证。硬门禁防止未预检的 key/地址直接出网。
+                raise LLMUnavailable("在线模型尚未预检", reason="precheck_required")
+            elif not self._allows_live(scenario, facts):
+                # 灰度走规则是正常分流：返回规则结果及 mode=rule，不记在线成功。
+                return RuleProvider().complete(scenario, facts,
+                                               system_prompt=system_prompt)
+            else:
+                provider = self._provider
+        try:
+            raw = provider.complete(scenario, facts, system_prompt=system_prompt)
+        except LLMError as exc:
+            if provider is self._provider and self.mode == "live":
+                self._record_failure(exc)
+            raise
+        if provider is self._provider and self.mode == "live":
+            self._record_success()
+        return raw
 
 
 def _load_local_env() -> None:
@@ -468,10 +701,19 @@ def _load_local_env() -> None:
 
 
 def make_provider(env: Mapping[str, str] | None = None) -> LLMProvider:
-    """工厂：没配 key 就返回离线规则层，绝不因为缺配置而起不来。"""
+    """工厂：没配 key 就返回离线规则层，绝不因为缺配置而起不来。
+
+    - 显式传 `env`：返回**具体** provider，保持既有单测/注入语义；
+    - 不传 `env`：返回共享 `RuntimeProvider` 代理，管理端改配置时
+      只 `swap()` 内层实例，八个场景一起生效、无需重启或改文件。
+    """
     if env is None:
         _load_local_env()
-    source = env if env is not None else os.environ
+        return RuntimeProvider(_make_concrete(os.environ))
+    return _make_concrete(env)
+
+
+def _make_concrete(source: Mapping[str, str]) -> LLMProvider:
     key = str(source.get("KITCHEN_LLM_API_KEY") or "").strip()
     if not key:
         return RuleProvider()
@@ -499,8 +741,20 @@ def run_guarded(provider: LLMProvider, scenario: str,
     """
     started = time.monotonic()
     degraded = ""
+    # 配置模式与实际输出分开：未预检/熔断降级、灰度规则分流都标 rule，
+    # 不伪报一次在线调用；门禁与熔断原因保留在 degraded_reason。
     mode, model = provider.mode, provider.model
+    if hasattr(provider, "_allows_live") and getattr(provider, "mode", "") == "live":
+        with provider._lock:
+            allowed_live = provider._allows_live(scenario, facts)
+        if not allowed_live:
+            mode, model = "rule", RULE_MODEL
+        elif provider.status().get("state") in (
+                RuntimeProvider.UNCONFIGURED, RuntimeProvider.PREFLIGHT,
+                RuntimeProvider.CIRCUIT_OPEN):
+            mode, model = "rule", RULE_MODEL
     payload: dict[str, Any] | None = None
+    raw_payload: dict[str, Any] | None = None
 
     def _offline() -> dict[str, Any]:
         """场景自己的确定性降级，没有 rule 就回落到规则层客服逻辑。"""
@@ -512,7 +766,8 @@ def run_guarded(provider: LLMProvider, scenario: str,
     # 离线层"的情形下不能调它的客服兜底 _support——那会给 anomaly 场景返回
     # 客诉模板。有 spec 就直接走场景自己的规则层，与在线失败降级同一条路径。
     if spec is not None and getattr(provider, "mode", "") != "live":
-        payload = validate_payload(_offline(), scenario, spec)
+        raw_payload = _offline()
+        payload = validate_payload(raw_payload, scenario, spec)
     else:
         try:
             if spec is not None:
@@ -520,16 +775,29 @@ def run_guarded(provider: LLMProvider, scenario: str,
                                         system_prompt=spec.system_prompt)
             else:
                 raw = provider.complete(scenario, facts)
+            raw_payload = raw
             payload = validate_payload(raw, scenario, spec)
         except LLMError as exc:
+            if isinstance(exc, LLMParseError) and hasattr(provider, "_record_failure"):
+                provider._record_failure(exc)
             degraded = f"{type(exc).__name__}: {str(exc)[:80]}"
             mode, model = "rule", RULE_MODEL
             try:
-                payload = validate_payload(_offline(), scenario, spec)
+                raw_payload = _offline()
+                payload = validate_payload(raw_payload, scenario, spec)
             except LLMError:  # 规则层是确定性的，走到这里说明 facts 形状有问题
                 raise
 
     assert payload is not None
+    # 结构化副产物（如可执行动作方案）只解析、不执行。解析失败不推翻已校验的
+    # 主结论，但会在审计里留痕——方案缺失时业务层不会执行任何动作。
+    proposal: dict[str, Any] = {}
+    if spec is not None and spec.extra_parser is not None and raw_payload is not None:
+        try:
+            proposal = spec.extra_parser(raw_payload, facts)
+        except Exception:  # noqa: BLE001 - 提议解析失败不该让整条建议链路 500
+            log.warning("场景 %s 的方案解析失败，按无方案处理", scenario, exc_info=True)
+            degraded = (degraded + " proposal_parse_failed").strip()
     latency = int((time.monotonic() - started) * 1000)
     return AiResult(
         scenario=scenario, category=payload["category"],
@@ -540,4 +808,5 @@ def run_guarded(provider: LLMProvider, scenario: str,
         latency_ms=latency,
         prompt_version=spec.prompt_version if spec is not None else PROMPT_VERSION,
         injection_suspected=bool(facts.get("injection_suspected")),
+        proposal=proposal,
     )

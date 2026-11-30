@@ -21,6 +21,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import wraps
+import json
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any
 
 # kitchen.json 中 relay3ch 绑定的设备；commands 表无 scenario 列，靠设备归属隔离（§2.6）
 RELAY_DEVICE_ID = "kitchen-node-01"
@@ -29,9 +36,9 @@ RELAY_DEVICE_ID = "kitchen-node-01"
 class Channel(str, Enum):
     """执行末端。GPIO_SIGNAL 是独立通道，不参与三路互锁。"""
 
-    CH1 = "CH1"  # 燃气电磁阀（12V 常闭）
-    CH2 = "CH2"  # 排风扇
-    CH3 = "CH3"  # 工位插座电源（10A/250V 独立回路）
+    CH1 = "CH1"  # 燃气电磁阀（5V 常闭，继电器 CH1）
+    CH2 = "CH2"  # 排风扇逻辑互锁通道（GPIO41 直控低电平驱动板）
+    CH3 = "CH3"  # 工位插座电源（继电器 CH3）
     GPIO_SIGNAL = "GPIO_SIGNAL"  # 声光（语音改为电脑端播放）
 
 
@@ -56,6 +63,7 @@ LATCHED = "latched"
 RELEASING = "releasing"
 MANUAL_RESET_REQUIRED = "manual_reset_required"
 DEGRADED = "degraded"
+_CHANNEL_STATES = frozenset({NORMAL, LATCHED, RELEASING, MANUAL_RESET_REQUIRED, DEGRADED})
 
 
 class ActuationError(ValueError):
@@ -238,10 +246,26 @@ class _ChannelLatch:
     sources: dict[str, int] = field(default_factory=dict)  # source -> priority
     state: str = NORMAL
     reset_reviewers: set[str] = field(default_factory=set)
+    changed_at: float = field(default_factory=time.time)
+    trigger_history: list[str] = field(default_factory=list)
+    revision: int = 0
+
+
+class InterlockPersistenceError(OSError):
+    """互锁写前日志损坏；必须人工核查，绝不能按正常状态继续。"""
+
+
+def _synchronized(method):
+    """控制器所有公开入口共用一把可重入锁，查询也不能撞见半次状态迁移。"""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 class InterlockController:
-    """三通道互锁裁决器（有状态，但完全在内存，不碰数据库与服务）。
+    """三通道互锁裁决器；可配置写前日志，避免触发后快照前崩溃丢闩锁。
 
     典型用法::
 
@@ -253,63 +277,508 @@ class InterlockController:
         ctrl.request("gas_valve_open", manual_confirmed=True)  # 允许
     """
 
-    def __init__(self, device_id: str = RELAY_DEVICE_ID) -> None:
+    def __init__(
+        self,
+        device_id: str = RELAY_DEVICE_ID,
+        clock=time.time,
+        *,
+        journal_path: str | Path | None = None,
+    ) -> None:
         self.device_id = device_id
+        self._clock = clock
+        self._lock = threading.RLock()
         self._channels: dict[Channel, _ChannelLatch] = {
-            channel: _ChannelLatch() for channel in RELAY_CHANNELS
+            channel: _ChannelLatch(changed_at=float(clock())) for channel in RELAY_CHANNELS
         }
-        self.degraded = False  # 断网降级（契约 §1.4 任一 → degraded）
+        self._degraded = False  # 断网降级（契约 §1.4 任一 → degraded）
+        self._revision = 0
+        self._journal_path = Path(journal_path) if journal_path is not None else None
+        self._journal_records: list[dict[str, Any]] = []
+        self._acknowledgements: dict[str, dict[str, Any]] = {}
+        self._journal_error: str | None = None
+        self._load_journal()
+
+    @property
+    @_synchronized
+    def revision(self) -> int:
+        return self._revision
+
+    @property
+    @_synchronized
+    def degraded(self) -> bool:
+        return self._degraded
+
+    def _changed(self) -> None:
+        revision = self._revision + 1
+        channels = self._runtime_snapshot()
+        for channel in self._channels:
+            row = channels[channel.value]
+            row["revision"] = revision
+        try:
+            self._append_journal({
+                "kind": "state", "revision": revision,
+                "degraded": self._degraded, "channels": channels,
+                "acknowledgements": {
+                    key: dict(value) for key, value in self._acknowledgements.items()
+                },
+                "ts": float(self._clock()),
+            })
+        except Exception as exc:
+            self._journal_error = f"互锁状态日志写入失败：{exc}"
+            self._fail_closed_unknown()
+            if isinstance(exc, InterlockPersistenceError):
+                raise
+            raise InterlockPersistenceError(self._journal_error) from exc
+        self._revision = revision
+        for latch in self._channels.values():
+            latch.revision = revision
+
+    def _load_journal(self) -> None:
+        path = self._journal_path
+        if path is None:
+            return
+        high_path = Path(str(path) + ".high-water")
+        try:
+            high_water = 0
+            if high_path.exists():
+                raw_high = high_path.read_text(encoding="utf-8").strip()
+                if not raw_high.isdigit():
+                    raise ValueError("WAL 高水位非法")
+                high_water = int(raw_high)
+            if not path.exists():
+                if high_water:
+                    raise ValueError("WAL 高水位存在但日志缺失")
+                return
+            content = path.read_text(encoding="utf-8")
+            if content and not content.endswith("\n"):
+                raise ValueError("WAL 末行缺少换行，记录可能未写完")
+            lines = content.splitlines()
+            records: list[dict[str, Any]] = []
+            previous = 0
+            for line_no, line in enumerate(lines, 1):
+                if not line.strip():
+                    raise ValueError(f"第 {line_no} 行为空")
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError(f"第 {line_no} 行不是对象")
+                revision = row.get("revision")
+                if (isinstance(revision, bool) or not isinstance(revision, int)
+                        or revision != previous + 1):
+                    raise ValueError(f"第 {line_no} 行 revision 必须从 1 起逐条连续递增")
+                kind = row.get("kind")
+                if kind == "trip":
+                    channel = Channel(row.get("channel"))
+                    source = str(row.get("source") or "").strip()
+                    priority = row.get("priority")
+                    if not source or isinstance(priority, bool) or not isinstance(priority, int):
+                        raise ValueError(f"第 {line_no} 行 trip 字段非法")
+                    float(row.get("ts"))
+                elif kind == "acknowledge":
+                    channel = Channel(row.get("channel"))
+                    if not str(row.get("reviewer") or "").strip():
+                        raise ValueError(f"第 {line_no} 行缺少复核人")
+                    if not str(row.get("event_detail") or "").strip():
+                        raise ValueError(f"第 {line_no} 行缺少事件详情")
+                    float(row.get("ts"))
+                elif kind == "reset":
+                    Channel(row.get("channel"))
+                    float(row.get("ts"))
+                elif kind == "state":
+                    if not isinstance(row.get("degraded"), bool):
+                        raise ValueError(f"第 {line_no} 行 state.degraded 非法")
+                    channels = row.get("channels")
+                    if not isinstance(channels, dict) or set(channels) != {
+                        channel.value for channel in RELAY_CHANNELS
+                    }:
+                        raise ValueError(f"第 {line_no} 行 state.channels 非法")
+                    for channel in RELAY_CHANNELS:
+                        state_row = channels[channel.value]
+                        if not isinstance(state_row, dict):
+                            raise ValueError(f"第 {line_no} 行 {channel.value} 状态非法")
+                        if state_row.get("state") not in _CHANNEL_STATES:
+                            raise ValueError(f"第 {line_no} 行 {channel.value} 状态值非法")
+                        sources = state_row.get("sources")
+                        if not isinstance(sources, dict) or any(
+                            not str(source).strip()
+                            or isinstance(priority, bool)
+                            or not isinstance(priority, int)
+                            for source, priority in sources.items()
+                        ):
+                            raise ValueError(f"第 {line_no} 行 {channel.value} 触发源非法")
+                        latch_revision = state_row.get("revision")
+                        if (isinstance(latch_revision, bool)
+                                or not isinstance(latch_revision, int)
+                                or latch_revision != revision):
+                            raise ValueError(f"第 {line_no} 行 {channel.value} revision 不一致")
+                        if not isinstance(state_row.get("reset_reviewers"), list) or not isinstance(
+                            state_row.get("trigger_history"), list
+                        ):
+                            raise ValueError(f"第 {line_no} 行 {channel.value} 复核或历史非法")
+                        float(state_row.get("changed_at"))
+                    acknowledgements = row.get("acknowledgements")
+                    if not isinstance(acknowledgements, dict) or any(
+                        not isinstance(record, dict)
+                        for record in acknowledgements.values()
+                    ):
+                        raise ValueError(f"第 {line_no} 行 state.acknowledgements 非法")
+                    float(row.get("ts"))
+                else:
+                    raise ValueError(f"第 {line_no} 行 kind 非法")
+                previous = revision
+                records.append(row)
+            last_revision = records[-1]["revision"] if records else 0
+            if high_path.exists() and high_water != last_revision:
+                raise ValueError(f"WAL 尾部记录与高水位不一致：高水位 {high_water}，实际 {last_revision}")
+            if not high_path.exists() and last_revision:
+                self._write_high_water(last_revision)
+            self._journal_records = records
+        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            self._journal_error = f"互锁写前日志损坏：{exc}"
+            self._fail_closed_unknown()
+
+    def _fail_closed_unknown(self) -> None:
+        for latch in self._channels.values():
+            latch.sources = {"restart_state_unknown": PRIORITY_MANUAL}
+            latch.reset_reviewers.clear()
+            latch.trigger_history.clear()
+            latch.state = MANUAL_RESET_REQUIRED
+            latch.changed_at = float(self._clock())
+            latch.revision = self._revision
+
+    def _write_high_water(self, revision: int) -> None:
+        path = self._journal_path
+        if path is None:
+            return
+        high_path = Path(str(path) + ".high-water")
+        temporary = Path(str(high_path) + ".tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with temporary.open("w", encoding="utf-8") as stream:
+            stream.write(str(revision) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, high_path)
+        self._fsync_directory(path.parent)
+
+    def _append_journal(self, row: dict[str, Any]) -> None:
+        path = self._journal_path
+        if path is None:
+            return
+        if self._journal_error is not None:
+            raise InterlockPersistenceError(self._journal_error)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_high_water(int(row["revision"]))
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            self._fsync_directory(path.parent)
+        except OSError as exc:
+            # 写失败可能已留下半行；宁可全通道待人工核查，也不能继续追加或放行。
+            self._journal_error = f"互锁写前日志写入失败：{exc}"
+            self._fail_closed_unknown()
+            raise InterlockPersistenceError(self._journal_error) from exc
+        self._journal_records.append(row)
+
+    @staticmethod
+    def _fsync_directory(path: Path) -> None:
+        if os.name == "nt":
+            return
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _persist_trip(self, channel: Channel, source: str, priority: int) -> int:
+        revision = self._revision + 1
+        self._append_journal({
+            "kind": "trip", "revision": revision,
+            "channel": channel.value, "source": source, "priority": priority,
+            "ts": float(self._clock()),
+        })
+        return revision
+
+    def _persist_reset(self, channel: Channel) -> int:
+        # reset 同样消耗 revision；不落 WAL 会让后续 trip 的 revision 出现空洞。
+        revision = self._revision + 1
+        self._append_journal({
+            "kind": "reset", "revision": revision,
+            "channel": channel.value, "ts": float(self._clock()),
+        })
+        return revision
+
+    def _apply_reset(self, latch: _ChannelLatch) -> None:
+        latch.sources.clear()
+        latch.reset_reviewers.clear()
+        latch.trigger_history.clear()
+        latch.state = NORMAL
+        latch.changed_at = float(self._clock())
 
     # ------------------------------------------------------------ 状态查询
+    @_synchronized
     def channel_state(self, channel: Channel | str) -> str:
-        return self._channels[Channel(channel)].state
+        latch = self._channels[Channel(channel)]
+        return DEGRADED if self._degraded else latch.state
 
+    @_synchronized
     def is_latched(self, channel: Channel | str) -> bool:
         return bool(self._channels[Channel(channel)].sources)
 
+    @_synchronized
     def active_sources(self, channel: Channel | str) -> dict[str, int]:
         return dict(self._channels[Channel(channel)].sources)
 
-    def snapshot(self) -> dict[str, dict]:
-        """给日志 / 演示页用的只读快照。"""
+    def _runtime_snapshot(self) -> dict[str, dict]:
+        """持久化用快照：state 始终是底层闩锁状态，不叠加断网展示态。"""
         return {
             channel.value: {
                 "state": latch.state,
                 "sources": dict(latch.sources),
                 "reset_reviewers": sorted(latch.reset_reviewers),
+                "changed_at": round(latch.changed_at, 3),
+                "trigger_history": list(latch.trigger_history),
+                "revision": latch.revision,
             }
             for channel, latch in self._channels.items()
         }
 
+    @_synchronized
+    def snapshot(self) -> dict[str, dict]:
+        """给日志 / 演示页用的只读快照。"""
+        channels = self._runtime_snapshot()
+        if self._degraded:
+            for row in channels.values():
+                row["state"] = DEGRADED
+        return channels
+
+    @_synchronized
+    def export_runtime(self) -> dict[str, Any]:
+        return {
+            "degraded": self._degraded,
+            "revision": self._revision,
+            "channels": self._runtime_snapshot(),
+            "journal_error": self._journal_error,
+            "acknowledgements": {key: dict(value) for key, value in self._acknowledgements.items()},
+        }
+
+    @staticmethod
+    def _restored_latch_state(
+        channel: Channel, state: Any, sources: dict[str, int],
+    ) -> str:
+        """把快照 / WAL 状态归一为底层闩锁状态。
+
+        DEGRADED 只是 snapshot() 的展示态；旧记录只有该值时按触发源与
+        CH3 失效安全规则反推，绝不能把它写回 latch.state。
+        """
+        state = str(state or MANUAL_RESET_REQUIRED)
+        if state == DEGRADED:
+            if sources:
+                return MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+            return NORMAL
+        if state not in _CHANNEL_STATES:
+            return MANUAL_RESET_REQUIRED
+        if sources and state == NORMAL:
+            return MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+        return state
+
+    @_synchronized
+    def restore_runtime(self, payload: dict[str, Any]) -> None:
+        """恢复快照，不自动回放日志；启动装配须在恢复后显式调用 replay_trip_intents。"""
+        self._degraded = bool(payload.get("degraded", False))
+        revision = payload.get("revision", 0)
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ValueError("互锁快照 revision 必须为非负整数")
+        rows = payload.get("channels", {})
+        if not isinstance(rows, dict):
+            raise ValueError("互锁快照 channels 必须为对象")
+        acknowledgements = payload.get("acknowledgements", {})
+        if not isinstance(acknowledgements, dict):
+            raise ValueError("互锁快照 acknowledgements 必须为对象")
+        self._acknowledgements = {
+            str(channel): dict(record) for channel, record in acknowledgements.items()
+            if isinstance(record, dict)
+        }
+        for channel in RELAY_CHANNELS:
+            latch = self._channels[channel]
+            row = rows.get(channel.value)
+            if not isinstance(row, dict):
+                latch.sources = {"restart_state_unknown": PRIORITY_MANUAL}
+                latch.reset_reviewers.clear()
+                latch.trigger_history.clear()
+                latch.state = MANUAL_RESET_REQUIRED
+                latch.changed_at = float(self._clock())
+                latch.revision = revision
+                continue
+            sources = row.get("sources")
+            if not isinstance(sources, dict):
+                raise ValueError(f"{channel.value} 触发源快照非法")
+            latch.sources = {str(key): int(value) for key, value in sources.items()}
+            latch_revision = row.get("revision", 0)
+            if (isinstance(latch_revision, bool) or not isinstance(latch_revision, int)
+                    or latch_revision < 0 or latch_revision > revision):
+                raise ValueError(f"{channel.value} 快照 revision 非法")
+            latch.revision = latch_revision
+            latch.state = self._restored_latch_state(channel, row.get("state"), latch.sources)
+            latch.reset_reviewers = {
+                str(value) for value in (row.get("reset_reviewers") or [])
+            }
+            latch.trigger_history = [str(value) for value in (row.get("trigger_history") or [])]
+            try:
+                latch.changed_at = float(row.get("changed_at", self._clock()))
+            except (TypeError, ValueError):
+                latch.changed_at = float(self._clock())
+        self._revision = revision
+        for record in self._journal_records:
+            record_revision = int(record["revision"])
+            if record_revision > revision:
+                continue
+            if record["kind"] == "state":
+                for state_channel in RELAY_CHANNELS:
+                    state_latch = self._channels[state_channel]
+                    if record_revision >= state_latch.revision:
+                        self._apply_state_channel(record, state_channel)
+                continue
+            channel = Channel(record["channel"])
+            latch = self._channels[channel]
+            if record_revision < latch.revision:
+                continue
+            if record["kind"] == "trip":
+                latch.sources[str(record["source"])] = int(record["priority"])
+                self._remember_trigger(latch, str(record["source"]))
+                latch.state = MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+                if channel is Channel.CH3:
+                    latch.reset_reviewers.clear()
+            elif record["kind"] == "acknowledge":
+                self._apply_restart_unknown_acknowledgement(channel, latch)
+                self._acknowledgements[channel.value] = dict(record)
+            else:
+                self._apply_reset(latch)
+            latch.revision = record_revision
+        if self._journal_error is not None:
+            # 快照不能把已经发现的日志损坏“洗白”。
+            self._fail_closed_unknown()
+
+    @_synchronized
+    def replay_trip_intents(self) -> int:
+        """回放 revision 大于当前快照的触发、状态迁移、确认与 reset 记录。"""
+        if self._journal_error is not None:
+            return 0
+        replayed = 0
+        for row in self._journal_records:
+            revision = int(row["revision"])
+            if revision <= self._revision:
+                continue
+            if row["kind"] == "state":
+                self._apply_state_record(row)
+                self._revision = revision
+                replayed += 1
+                continue
+            channel = Channel(row["channel"])
+            latch = self._channels[channel]
+            if row["kind"] == "trip":
+                source = str(row["source"])
+                priority = int(row["priority"])
+                latch.sources[source] = priority
+                self._remember_trigger(latch, source)
+                latch.state = MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+                if channel is Channel.CH3:
+                    latch.reset_reviewers.clear()
+            elif row["kind"] == "acknowledge":
+                self._apply_restart_unknown_acknowledgement(channel, latch)
+                self._acknowledgements[channel.value] = dict(row)
+            else:
+                self._apply_reset(latch)
+            self._revision = revision
+            latch.revision = revision
+            replayed += 1
+        return replayed
+
+    def _apply_state_record(self, record: dict[str, Any]) -> None:
+        revision = int(record["revision"])
+        self._degraded = bool(record["degraded"])
+        self._acknowledgements = {
+            key: dict(value) for key, value in record["acknowledgements"].items()
+        }
+        for channel in RELAY_CHANNELS:
+            self._apply_state_channel(record, channel)
+
+    def _apply_state_channel(self, record: dict[str, Any], channel: Channel) -> None:
+        revision = int(record["revision"])
+        latch = self._channels[channel]
+        row = record["channels"][channel.value]
+        latch.sources = {str(key): int(value) for key, value in row["sources"].items()}
+        latch.state = self._restored_latch_state(channel, row["state"], latch.sources)
+        latch.reset_reviewers = {str(value) for value in row["reset_reviewers"]}
+        latch.trigger_history = [str(value) for value in row["trigger_history"]]
+        latch.changed_at = float(row["changed_at"])
+        latch.revision = revision
+
+    def _apply_restart_unknown_acknowledgement(
+        self, channel: Channel, latch: _ChannelLatch,
+    ) -> None:
+        """live ack 与 WAL 回放共用同一状态迁移，避免两条路径语义漂移。"""
+        latch.sources.pop("restart_state_unknown", None)
+        if not latch.sources:
+            latch.state = RELEASING
+        elif channel is Channel.CH3:
+            latch.state = MANUAL_RESET_REQUIRED
+        else:
+            latch.state = LATCHED
+        latch.changed_at = float(self._clock())
+
     # ------------------------------------------------------------ 触发源管理
+    @_synchronized
     def note_trigger(self, channel: Channel | str, source: str,
                      priority: int = PRIORITY_MANUAL) -> None:
         """登记一个触发源（任一触发即开）。source 为空时用 anonymous。"""
-        latch = self._channels[Channel(channel)]
-        latch.sources[source or "anonymous"] = int(priority)
-        latch.state = LATCHED
+        channel = Channel(channel)
+        source = source or "anonymous"
+        priority = int(priority)
+        revision = self._persist_trip(channel, source, priority)
+        latch = self._channels[channel]
+        latch.sources[source] = priority
+        self._remember_trigger(latch, source)
+        latch.state = MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+        if channel is Channel.CH3:
+            latch.reset_reviewers.clear()
+        self._revision = revision
+        latch.revision = revision
 
+    def _remember_trigger(self, latch: _ChannelLatch, source: str) -> None:
+        if source not in latch.trigger_history:
+            latch.trigger_history.append(source)
+        latch.changed_at = float(self._clock())
+
+    @_synchronized
     def note_recovered(self, channel: Channel | str, source: str) -> bool:
         """触发源恢复；全部恢复后进入 releasing。返回该通道是否完全无触发源。"""
+        if source == "restart_state_unknown":
+            raise InterlockBlocked("restart_state_unknown 只能通过带审计的人工确认解除")
         latch = self._channels[Channel(channel)]
         latch.sources.pop(source, None)
         if not latch.sources and latch.state in (LATCHED, MANUAL_RESET_REQUIRED):
             latch.state = RELEASING
+            latch.changed_at = float(self._clock())
+        self._changed()
         return not latch.sources
 
+    @_synchronized
     def confirm_manual_reset(self, channel: Channel | str, reviewer: str) -> set[str]:
         """CH3 人工复位复核：Web + TFT 双通道齐全才允许 power_restore（§2.4）。"""
         latch = self._channels[Channel(channel)]
         latch.reset_reviewers.add(str(reviewer).strip().lower())
+        self._changed()
         return set(latch.reset_reviewers)
 
+    @_synchronized
     def set_degraded(self, degraded: bool) -> None:
         """断网：端侧按 NVS 最后配置执行保守保护，期间禁止自动恢复。"""
-        self.degraded = bool(degraded)
-        for latch in self._channels.values():
-            latch.state = DEGRADED if self.degraded else latch.state
+        self._degraded = bool(degraded)
+        self._changed()
 
     # ------------------------------------------------------------ 动作裁决
+    @_synchronized
     def request(
         self,
         action: str,
@@ -374,19 +843,68 @@ class InterlockController:
                         f"power_restore 需 Web + TFT 双通道人工复核，缺少：{missing}"
                     )
             latch.state = NORMAL
+            latch.changed_at = float(self._clock())
+            latch.trigger_history.clear()
             latch.reset_reviewers.clear()
+            self._changed()
             return binding
 
-        # trip：登记触发源。CH3 断电后立刻进入「待人工复位」状态（失效安全）
-        latch.sources[source or "anonymous"] = int(priority)
-        latch.state = MANUAL_RESET_REQUIRED if binding.channel is Channel.CH3 else LATCHED
-        if binding.channel is Channel.CH3:
+        # trip：先 fsync 意图，再改内存。快照延迟到 0.2s 也不能丢安全闩锁。
+        channel = binding.channel
+        source = source or "anonymous"
+        priority = int(priority)
+        revision = self._persist_trip(channel, source, priority)
+        latch.sources[source] = priority
+        self._remember_trigger(latch, source)
+        latch.state = MANUAL_RESET_REQUIRED if channel is Channel.CH3 else LATCHED
+        if channel is Channel.CH3:
             latch.reset_reviewers.clear()  # 每次断电都必须重新复核
+        self._revision = revision
+        latch.revision = revision
         return binding
 
+    @_synchronized
+    def acknowledge_restart_unknown(
+        self, channel: Channel | str, *, reviewer: str, event_detail: str,
+    ) -> dict[str, Any]:
+        """显式确认重启状态未知；复核人与事件详情先落审计日志再解除未知源。"""
+        channel = Channel(channel)
+        reviewer = str(reviewer or "").strip()
+        event_detail = str(event_detail or "").strip()
+        if not reviewer or not event_detail:
+            raise ValueError("确认重启状态未知必须提供复核人和事件详情")
+        if self._journal_error is not None:
+            raise InterlockPersistenceError(self._journal_error)
+        latch = self._channels[channel]
+        if "restart_state_unknown" not in latch.sources:
+            previous = self._acknowledgements.get(channel.value)
+            if (previous is not None and previous.get("reviewer") == reviewer
+                    and previous.get("event_detail") == event_detail):
+                return dict(previous)
+            raise InterlockBlocked(f"{channel.value} 没有 restart_state_unknown，无需确认")
+        revision = self._revision + 1
+        record = {
+            "kind": "acknowledge", "revision": revision,
+            "channel": channel.value, "reviewer": reviewer,
+            "event_detail": event_detail, "ts": float(self._clock()),
+        }
+        self._append_journal(record)
+        self._apply_restart_unknown_acknowledgement(channel, latch)
+        self._acknowledgements[channel.value] = dict(record)
+        self._revision = revision
+        latch.revision = revision
+        return dict(record)
+
+    @_synchronized
     def reset_channel(self, channel: Channel | str) -> None:
-        """测试 / 人工强制清状态：清空触发源并回到 normal（不产生动作）。"""
-        latch = self._channels[Channel(channel)]
-        latch.sources.clear()
-        latch.reset_reviewers.clear()
-        latch.state = NORMAL
+        """测试 / 人工强制清状态；重启未知状态只能走带审计的确认方法。"""
+        channel = Channel(channel)
+        latch = self._channels[channel]
+        if "restart_state_unknown" in latch.sources:
+            raise InterlockBlocked(
+                f"{channel.value} 含 restart_state_unknown，必须记录复核人与事件详情后确认"
+            )
+        revision = self._persist_reset(channel)
+        self._apply_reset(latch)
+        self._revision = revision
+        latch.revision = revision

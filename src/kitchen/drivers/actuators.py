@@ -3,7 +3,7 @@
 
 执行通道映射（定稿冻结，详见素材库 docs/kitchen-contract.md §3）：
   CH1 燃气电磁阀(5V 常闭) -> gas_valve_close / gas_valve_open （#1/#2/#3 关阀）
-  CH2 排风扇      -> fan_on / fan_off                   （#1/#2/#7）
+  CH2 排风扇      -> fan_on / fan_off（逻辑互锁通道；GPIO41 低电平直控驱动板）
   CH3 工位插座电源 -> power_cut / power_restore          （#16 视觉违规断电）
   独立 GPIO 声光   -> alarm_light_on / alarm_light_off（不占三通道）
   语音播报         -> voice_play，由电脑端音频播放，**不再使用 DFPlayer**
@@ -29,14 +29,14 @@ from kitchen.drivers.base import DriverBase
 
 
 class Relay3ChDriver(DriverBase):
-    """继电器 ×3：CH1 燃气电磁阀、CH2 排风扇、CH3 工位插座，互不共用动作名。"""
+    """三逻辑执行通道：CH1/CH3 继电器与 CH2 风扇 GPIO，互不共用动作名。"""
 
     id = "relay3ch"
     topic = ""
     metrics = ()
     actions = (
         "gas_valve_close", "gas_valve_open",   # CH1
-        "fan_on", "fan_off",                   # CH2
+        "fan_on", "fan_off",                   # CH2：GPIO41 低电平直控
         "power_cut", "power_restore",          # CH3
     )
     aliases = {}

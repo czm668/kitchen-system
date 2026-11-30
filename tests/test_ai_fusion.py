@@ -7,12 +7,15 @@
 3. AiService 只出建议——结果里没有 approve/decision/amount，且 advice_only=True；
 4. overview 只读聚合八个场景、不重复调用模型、不写业务表；
 5. 建议端点走权限、过滤隐私字段。
+
+外加人工确认闭环（任务7）：AI 建议 → 待确认动作 → 组长确认 → 既有通道执行。
+无确认不执行；确认后走的也是原有权限/资质/审计链路，AI 层零新增写路径。
 """
 from __future__ import annotations
 
 import pytest
 
-from api_support import data_of, force_session, make_server, make_state
+from api_support import call, data_of, force_session, login, make_server, make_state
 from kitchen.ai import AiService
 from kitchen.ai.specs import (
     SCENARIOS,
@@ -93,7 +96,7 @@ def test_advise_degrades_to_scene_rule_on_failure():
     assert out["mode"] == "rule"
     assert out["model"] == "rule-engine-v1"
     assert out["degraded_reason"]
-    assert out["prompt_version"] == "anomaly-explain-v1"
+    assert out["prompt_version"] == "anomaly-explain-proposal-v2"
 
 
 def test_advise_passes_custom_system_prompt():
@@ -110,7 +113,7 @@ def test_advice_only_has_no_decision_fields():
     svc = AiService(None, provider=BrokenProvider())
     out = svc.advise("compliance_qa", {"question": "留样", "items": [], "overall": "ok"})
     assert out["advice_only"] is True
-    assert out["slot_boundary"] == "不改门禁与检查结论"
+    assert "T1" in out["slot_boundary"]
     for forbidden in ("approve", "decision", "amount", "approved", "amount_cents"):
         assert forbidden not in out
 
@@ -133,7 +136,8 @@ def test_overview_aggregates_eight_scenarios_without_new_calls(tmp_path):
     names = [s["scenario"] for s in ov["scenarios"]]
     assert set(SCENARIOS).issubset(set(names))
     assert {"profile", "support", "finance_daily", "compliance_daily"}.issubset(set(names))
-    assert ov["guardrails"]["advice_only"] is True
+    assert ov["guardrails"]["l1_read_only"] is True
+    assert ov["guardrails"]["l2_price_tags"] is True
     assert ov["totals"]["calls"] >= 1
 
 
@@ -182,8 +186,8 @@ def test_violation_rule_maps_kind_and_never_changes_ticket():
     out = AiService(None, provider=BrokenProvider()).advise(
         "violation_explain", {"kind": "smoking", "station_id": 2, "power_cut": True})
     assert out["advice_only"] is True
-    assert out["slot_boundary"] == "不改工单/不批准复核/不恢复供电"
-    assert out["prompt_version"] == "violation-explain-v1"
+    assert "T1" in out["slot_boundary"]
+    assert out["prompt_version"] == "violation-explain-proposal-v2"
     for forbidden in ("approve", "decision", "amount", "restore_power", "close_ticket"):
         assert forbidden not in out
 
@@ -199,3 +203,72 @@ def test_violation_route_works_and_filters_privacy(tmp_path):
     assert "ST5" in adv["summary"]
     assert "SENSITIVE-OPENID" not in str(adv)
     assert "13800000000" not in str(adv)
+
+
+# ---------------------------------------------------------------- 人工确认闭环（任务7）
+def test_闭环1_建议绝不触发派单(tmp_path):
+    """AI 给出「尽快派单」建议后，订单/工位状态零变化——建议层没有执行路径。"""
+    server = make_server(tmp_path)
+    lead = login(server, "lead01")          # 组长：ai.advise + order.write 都有
+    order = data_of(server, "POST", "/api/orders", session=lead,
+                    items=[{"code": "D-QJRS", "qty": 1}])["order"]
+    item_id = order["items"][0]["id"]
+
+    adv = data_of(server, "POST", "/api/ai/advise/dispatch", session=lead,
+                  queue=[item_id], idle_stations=[1], free_staff=[1],
+                  staff_pool_enabled=True)
+    # 建议本身可执行（待派 1 项、空闲工位 1 个 → 尽快派单），但没有任何写入
+    assert adv["category"] == "尽快派单"
+    assert adv["advice_only"] is True
+    assert "T2" in adv["slot_boundary"]
+    for forbidden in ("approve", "decision", "amount"):
+        assert forbidden not in adv
+    _, item = server.state.orders.item(item_id)
+    assert item.state.value == "pending", "AI 建议之后子项必须仍是待派"
+    assert not data_of(server, "GET", "/api/audit?action=order.dispatch",
+                       session=login(server, "admin"))["entries"], \
+        "建议阶段不允许出现任何派单审计"
+
+
+def test_闭环2_确认后走既有通道执行且留痕(tmp_path):
+    """组长确认后调的是**既有派单接口**：权限 + 资质裁决照旧，审计带
+    source=ai_hint 区分「AI 建议触发」与「手动直接派单」。"""
+    server = make_server(tmp_path)
+    lead = login(server, "lead01")
+    order = data_of(server, "POST", "/api/orders", session=lead,
+                    items=[{"code": "D-QJRS", "qty": 1}])["order"]
+    item_id = order["items"][0]["id"]
+    data_of(server, "POST", "/api/ai/advise/dispatch", session=lead,
+            queue=[item_id], idle_stations=[1], free_staff=[1],
+            staff_pool_enabled=True)
+
+    out = data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
+                  session=lead, station_id=1, source="ai_hint")
+    assert out["item"]["state"] == "dispatched"
+    _, item = server.state.orders.item(item_id)
+    assert item.state.value == "dispatched"
+
+    rows = data_of(server, "GET", "/api/audit?action=order.dispatch",
+                   session=login(server, "admin"))["entries"]
+    entry = rows[-1]
+    assert entry["actor"] == "lead01" and entry["result"] == "ok"
+    assert entry["source"] == "ai_hint", "确认派单必须在审计里标注来源"
+
+
+def test_闭环3_执行层护栏不被建议面板越过(tmp_path):
+    """恢复类动作没有 manual_confirmed 硬字段就是 InterlockBlocked——
+    AI 面板只是「建议的入口」，执行永远先过既有六护栏（契约 §2.3 ③）。"""
+    server = make_server(tmp_path)
+    admin = login(server, "admin")
+    data_of(server, "POST", "/api/channels/CH1/actions", session=admin,
+            action="gas_valve_close")
+    status, payload = call(server, "POST", "/api/channels/CH1/actions",
+                           session=admin, action="gas_valve_open")
+    assert status == 409
+    assert payload["error"] == "InterlockBlocked"
+
+    # 权限闸门同样在既有通道上：无 order.write 的角色拿着建议文本也执行不了
+    viewer = force_session("watch", "viewer")
+    status, _ = call(server, "POST", "/api/orders/items/1/dispatch",
+                     session=viewer, station_id=1, source="ai_hint")
+    assert status in (401, 403)

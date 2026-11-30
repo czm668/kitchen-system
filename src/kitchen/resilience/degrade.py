@@ -133,6 +133,7 @@ class DegradeReport:
     severity: str = "normal"
     headline: str = "运行正常"
     capabilities: tuple[Capability, ...] = ()
+    compensation: str = "未标为降级或不可用的本地燃气/超温保护继续执行；受影响区域安排人工值守。其他已列明的降级能力不得视为有效，恢复前不得仅凭页面读数解除警戒。"
     channels: dict[str, dict] = field(default_factory=dict)
     ts: float = 0.0
     queue_pending: int = 0
@@ -162,6 +163,7 @@ class DegradeReport:
             "ts": round(float(self.ts), 3),
             "queue_pending": self.queue_pending,
             "capabilities": [cap.to_payload() for cap in self.capabilities],
+            "compensation": self.compensation if self.degraded else "",
             "unavailable": [cap.key for cap in self.unavailable()],
             "channels": self.channels,
         }
@@ -205,13 +207,30 @@ def build_degrade(
     caps.append(Capability(CAP_GAS, "燃气/超温联锁", STATE_FULL))
 
     # ③ 视觉相关
-    vision_online = True if vision is None else bool(vision.get("online", True))
+    vision_online = bool(vision and vision.get("online", False))
+    flame_linked = vision_online and bool(vision.get("flame_linked", False))
+    disposal_linked = vision_online and bool(vision.get("disposal_linked", False))
     if vision_online:
-        caps.append(Capability(CAP_VISION_FLAME, "明火离人（视觉）", STATE_FULL))
-        caps.append(Capability(CAP_VISION_DISPOSAL, "着装与行为监管", STATE_FULL))
+        if flame_linked:
+            caps.append(Capability(CAP_VISION_FLAME, "明火离人（视觉）", STATE_FULL))
+        else:
+            caps.append(Capability(
+                CAP_VISION_FLAME, "明火离人（视觉）", STATE_DEGRADED,
+                "视觉帧在线，但明火离人判定未接入：仅看火焰，不会联锁",
+            ))
+        if disposal_linked:
+            caps.append(Capability(CAP_VISION_DISPOSAL, "着装与行为监管", STATE_FULL))
+        else:
+            caps.append(Capability(
+                CAP_VISION_DISPOSAL, "着装与行为监管", STATE_OFF,
+                "视觉帧在线，但着装与行为处置未接入：仅观测，不自动切电",
+            ))
     else:
         age = vision.get("age_sec") if vision else None
-        why = "视觉信号中断" + (f"（已 {float(age):.0f}s）" if isinstance(age, (int, float)) else "")
+        why = str(vision.get("reason") or "") if vision else "视觉运行时未装配"
+        if not why:
+            why = "视觉信号中断" + (
+                f"（已 {float(age):.0f}s）" if isinstance(age, (int, float)) else "")
         caps.append(Capability(
             CAP_VISION_FLAME, "明火离人（视觉）", STATE_DEGRADED,
             f"{why}：明火离人退化为仅看火焰，不会联锁",
@@ -270,8 +289,10 @@ def _severity(online: bool, caps: list[Capability]) -> tuple[str, str]:
         return "offline", "离线模式（本地保护仍生效）"
     if not broken:
         return "normal", "运行正常"
-    safety_hit = any(cap.key in (CAP_VISION_DISPOSAL, CAP_VISION_FLAME) for cap in broken)
-    return "degraded", ("部分安全能力降级" if safety_hit else "部分功能降级")
+    safety_hit = any(cap.key in (
+        CAP_GAS, CAP_ALARM, CAP_SENSOR, CAP_VISION_DISPOSAL, CAP_VISION_FLAME,
+    ) for cap in broken)
+    return "degraded", ("安全能力降级：须人工值守" if safety_hit else "部分功能降级")
 
 
 def _channels(
@@ -319,7 +340,7 @@ def _channels(
         },
         "web": {
             "badge": "设备离线" if not online else ("降级" if broken else ""),
-            "level": "danger" if not online else ("warning" if broken else "ok"),
+            "level": "danger" if broken else "ok",
             "headline": headline,
             "tooltip": web_tooltip,
             "affected": affected,

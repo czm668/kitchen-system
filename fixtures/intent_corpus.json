@@ -1,0 +1,624 @@
+{
+ "note": "真实对话抽样语料：顾客在餐厅会说的话。expect=ticket 表示应当建客诉工单；no_ticket 表示必须被分流掉（答复、动作或转人工），不能变成客诉。sub 是期望的子意图（可为空）。新增说法时只加真实见过的句子，不为了凑数造词。",
+ "cases": [
+  {
+   "text": "菜单有什么",
+   "expect": "no_ticket",
+   "sub": "list",
+   "why": "问菜单"
+  },
+  {
+   "text": "有什么推荐的",
+   "expect": "no_ticket",
+   "sub": "recommend",
+   "why": "求推荐"
+  },
+  {
+   "text": "招牌菜是哪个",
+   "expect": "no_ticket",
+   "sub": "recommend",
+   "why": "问招牌"
+  },
+  {
+   "text": "有什么清淡点的菜",
+   "expect": "no_ticket",
+   "sub": "recommend",
+   "why": "按口味选菜"
+  },
+  {
+   "text": "水煮鱼多少钱",
+   "expect": "no_ticket",
+   "sub": "price",
+   "why": "问价"
+  },
+  {
+   "text": "米饭多少钱",
+   "expect": "no_ticket",
+   "sub": "price",
+   "why": "主食问价（米饭是菜品）"
+  },
+  {
+   "text": "这个菜辣不辣",
+   "expect": "no_ticket",
+   "sub": "taste",
+   "why": "问口味"
+  },
+  {
+   "text": "宫保鸡丁辣吗",
+   "expect": "no_ticket",
+   "sub": "taste",
+   "why": "菜名+口味，口味优先"
+  },
+  {
+   "text": "有没有不辣的菜",
+   "expect": "no_ticket",
+   "sub": "taste",
+   "why": "问口味范围"
+  },
+  {
+   "text": "我对花生过敏",
+   "expect": "no_ticket",
+   "sub": "allergy",
+   "why": "购买前的过敏询问，不是事故"
+  },
+  {
+   "text": "我花生过敏，宫保鸡丁里有花生吗",
+   "expect": "no_ticket",
+   "sub": "allergy",
+   "why": "过敏+食材询问"
+  },
+  {
+   "text": "宫保鸡丁里有花生吗",
+   "expect": "no_ticket",
+   "sub": "allergy",
+   "why": "问食材"
+  },
+  {
+   "text": "这个菜里放了什么配料",
+   "expect": "no_ticket",
+   "sub": "allergy",
+   "why": "问配料"
+  },
+  {
+   "text": "我吃素",
+   "expect": "no_ticket",
+   "sub": "allergy",
+   "why": "素食偏好"
+  },
+  {
+   "text": "有素菜吗",
+   "expect": "no_ticket",
+   "sub": "list",
+   "why": "按品类问菜"
+  },
+  {
+   "text": "分量大吗",
+   "expect": "no_ticket",
+   "sub": "portion",
+   "why": "问分量"
+  },
+  {
+   "text": "够两个人吃吗",
+   "expect": "no_ticket",
+   "sub": "portion",
+   "why": "问够不够吃"
+  },
+  {
+   "text": "三个人点什么合适",
+   "expect": "no_ticket",
+   "sub": "combo",
+   "why": "问搭配"
+  },
+  {
+   "text": "有套餐吗",
+   "expect": "no_ticket",
+   "sub": "combo",
+   "why": "问套餐"
+  },
+  {
+   "text": "能打包吗",
+   "expect": "no_ticket",
+   "sub": "takeaway",
+   "why": "问打包"
+  },
+  {
+   "text": "打包要另外收费吗",
+   "expect": "no_ticket",
+   "sub": "takeaway",
+   "why": "打包收费"
+  },
+  {
+   "text": "有外卖吗",
+   "expect": "no_ticket",
+   "sub": "takeaway",
+   "why": "问外卖"
+  },
+  {
+   "text": "这道菜还有吗",
+   "expect": "no_ticket",
+   "sub": "soldout",
+   "why": "问沽清"
+  },
+  {
+   "text": "有米饭吗",
+   "expect": "no_ticket",
+   "sub": "soldout",
+   "why": "问主食有没有"
+  },
+  {
+   "text": "清炒时蔬今天有吗",
+   "expect": "no_ticket",
+   "sub": "soldout",
+   "why": "问某道菜有没有"
+  },
+  {
+   "text": "有饮料吗",
+   "expect": "no_ticket",
+   "sub": "drink",
+   "why": "问饮品（菜单里没有饮品）"
+  },
+  {
+   "text": "来瓶可乐",
+   "expect": "no_ticket",
+   "sub": "drink",
+   "why": "点饮品"
+  },
+  {
+   "text": "有啤酒吗",
+   "expect": "no_ticket",
+   "sub": "drink",
+   "why": "问酒水"
+  },
+  {
+   "text": "能开发票吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "问发票"
+  },
+  {
+   "text": "能刷卡吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "问刷卡"
+  },
+  {
+   "text": "可以刷信用卡吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "信用卡说法"
+  },
+  {
+   "text": "能用支付宝吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "支付宝"
+  },
+  {
+   "text": "支持微信支付吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "微信支付"
+  },
+  {
+   "text": "团购券能用吗",
+   "expect": "no_ticket",
+   "sub": "payment",
+   "why": "团购券"
+  },
+  {
+   "text": "几点开门",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "营业时间"
+  },
+  {
+   "text": "你们几点下班",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "打烊说法"
+  },
+  {
+   "text": "周末营业吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "营业日"
+  },
+  {
+   "text": "你们店在哪",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问地址"
+  },
+  {
+   "text": "有停车位吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问停车"
+  },
+  {
+   "text": "能预订包间吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问预订"
+  },
+  {
+   "text": "有宝宝椅吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问设施"
+  },
+  {
+   "text": "wifi密码是多少",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问Wi-Fi"
+  },
+  {
+   "text": "有优惠吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问优惠"
+  },
+  {
+   "text": "能打折吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问折扣"
+  },
+  {
+   "text": "有会员卡吗",
+   "expect": "no_ticket",
+   "sub": "store_info",
+   "why": "问会员"
+  },
+  {
+   "text": "怎么点菜",
+   "expect": "no_ticket",
+   "sub": "howto",
+   "why": "问下单路径"
+  },
+  {
+   "text": "在哪下单",
+   "expect": "no_ticket",
+   "sub": "howto",
+   "why": "问在哪下单"
+  },
+  {
+   "text": "我的订单到哪了",
+   "expect": "no_ticket",
+   "sub": "status",
+   "why": "查单"
+  },
+  {
+   "text": "查一下我的订单",
+   "expect": "no_ticket",
+   "sub": "status",
+   "why": "查单"
+  },
+  {
+   "text": "菜做好了吗",
+   "expect": "no_ticket",
+   "sub": "status",
+   "why": "问出餐没"
+  },
+  {
+   "text": "上齐了吗",
+   "expect": "no_ticket",
+   "sub": "status",
+   "why": "问上齐没"
+  },
+  {
+   "text": "还要多久上菜",
+   "expect": "no_ticket",
+   "why": "问时长=催菜"
+  },
+  {
+   "text": "帮我催一下",
+   "expect": "no_ticket",
+   "why": "催菜"
+  },
+  {
+   "text": "怎么还没上菜",
+   "expect": "no_ticket",
+   "why": "催菜变体"
+  },
+  {
+   "text": "催了三次了",
+   "expect": "no_ticket",
+   "why": "多次催"
+  },
+  {
+   "text": "帮我加个菜",
+   "expect": "no_ticket",
+   "sub": "add",
+   "why": "加菜"
+  },
+  {
+   "text": "再加个米饭",
+   "expect": "no_ticket",
+   "sub": "add",
+   "why": "加主食"
+  },
+  {
+   "text": "我不要这个菜了",
+   "expect": "no_ticket",
+   "sub": "cancel",
+   "why": "退菜"
+  },
+  {
+   "text": "少上了一个菜",
+   "expect": "no_ticket",
+   "sub": "missing",
+   "why": "漏菜"
+  },
+  {
+   "text": "还有一道菜没上",
+   "expect": "no_ticket",
+   "sub": "missing",
+   "why": "漏菜变体"
+  },
+  {
+   "text": "我们换桌了",
+   "expect": "no_ticket",
+   "sub": "table_change",
+   "why": "换桌"
+  },
+  {
+   "text": "现在要排队吗",
+   "expect": "no_ticket",
+   "sub": "queue",
+   "why": "问排队"
+  },
+  {
+   "text": "还有位置吗",
+   "expect": "no_ticket",
+   "sub": "queue",
+   "why": "问空位"
+  },
+  {
+   "text": "服务员",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "叫服务员"
+  },
+  {
+   "text": "麻烦叫一下服务员",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "叫服务员"
+  },
+  {
+   "text": "能加双筷子吗",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "要餐具"
+  },
+  {
+   "text": "帮忙拿点纸巾",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "要纸巾"
+  },
+  {
+   "text": "能给加点水吗",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "加水"
+  },
+  {
+   "text": "空调能调小点吗",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "调空调"
+  },
+  {
+   "text": "能帮忙拍张照吗",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "请人拍照"
+  },
+  {
+   "text": "太吵了，能换个位置吗",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "换座位"
+  },
+  {
+   "text": "我朋友还没到，先别上菜",
+   "expect": "no_ticket",
+   "sub": "service",
+   "why": "压菜"
+  },
+  {
+   "text": "谢谢",
+   "expect": "no_ticket",
+   "why": "致谢"
+  },
+  {
+   "text": "好的谢谢",
+   "expect": "no_ticket",
+   "why": "致谢"
+  },
+  {
+   "text": "你好",
+   "expect": "no_ticket",
+   "why": "问候"
+  },
+  {
+   "text": "在吗",
+   "expect": "no_ticket",
+   "why": "呼叫"
+  },
+  {
+   "text": "辛苦了",
+   "expect": "no_ticket",
+   "why": "客气话"
+  },
+  {
+   "text": "青椒肉丝",
+   "expect": "no_ticket",
+   "sub": "order_dish",
+   "why": "裸菜名（用户报障原句）"
+  },
+  {
+   "text": "点一份青椒肉丝",
+   "expect": "no_ticket",
+   "sub": "order_dish",
+   "why": "明确点单"
+  },
+  {
+   "text": "来一碗米饭",
+   "expect": "no_ticket",
+   "sub": "order_dish",
+   "why": "点主食"
+  },
+  {
+   "text": "我要下单",
+   "expect": "no_ticket",
+   "sub": "order_dish",
+   "why": "想下单未说菜名"
+  },
+  {
+   "text": "菜里有头发",
+   "expect": "ticket",
+   "why": "异物"
+  },
+  {
+   "text": "青椒肉丝里有头发",
+   "expect": "ticket",
+   "why": "异物+菜名，投诉优先"
+  },
+  {
+   "text": "水煮鱼不新鲜，我要退款",
+   "expect": "ticket",
+   "why": "退款"
+  },
+  {
+   "text": "我要投诉",
+   "expect": "ticket",
+   "why": "显式投诉"
+  },
+  {
+   "text": "服务员态度太差",
+   "expect": "ticket",
+   "why": "态度投诉"
+  },
+  {
+   "text": "服务员态度很差",
+   "expect": "ticket",
+   "why": "态度投诉变体"
+  },
+  {
+   "text": "太咸了",
+   "expect": "ticket",
+   "why": "口味投诉"
+  },
+  {
+   "text": "菜凉了",
+   "expect": "ticket",
+   "why": "温度投诉"
+  },
+  {
+   "text": "米饭是凉的",
+   "expect": "ticket",
+   "why": "温度投诉变体"
+  },
+  {
+   "text": "吃完身上起疹子",
+   "expect": "ticket",
+   "why": "过敏事故"
+  },
+  {
+   "text": "吃了你们的水煮鱼，现在喉咙肿了",
+   "expect": "ticket",
+   "why": "过敏事故"
+  },
+  {
+   "text": "上菜太慢了",
+   "expect": "ticket",
+   "why": "慢"
+  },
+  {
+   "text": "等了一个小时还没上菜",
+   "expect": "ticket",
+   "why": "久等"
+  },
+  {
+   "text": "吃出塑料片",
+   "expect": "ticket",
+   "why": "异物（语境）"
+  },
+  {
+   "text": "你们的菜不新鲜",
+   "expect": "ticket",
+   "why": "品质投诉"
+  },
+  {
+   "text": "少辣做错了",
+   "expect": "ticket",
+   "why": "做错口味"
+  },
+  {
+   "text": "麻烦叫下服务员，菜太咸了",
+   "expect": "ticket",
+   "why": "叫服务员+投诉，投诉优先"
+  },
+  {
+   "text": "卫生间在哪",
+   "expect": "no_ticket",
+   "why": "设施问法（「卫生」不再误伤投诉）",
+   "sub": "store_info"
+  },
+  {
+   "text": "米饭里有沙子",
+   "expect": "ticket",
+   "why": "异物要具体到物，不能被忌口子意图抢走"
+  },
+  {
+   "text": "太辣了",
+   "expect": "ticket",
+   "why": "口味负向事实（带「太」即不满）"
+  },
+  {
+   "text": "分量太少了",
+   "expect": "ticket",
+   "why": "分量不满"
+  },
+  {
+   "text": "能换个桌吗",
+   "expect": "no_ticket",
+   "why": "换桌是现场服务请求",
+   "sub": "service"
+  },
+  {
+   "text": "可以用美团券吗",
+   "expect": "no_ticket",
+   "why": "第三方券属支付方式",
+   "sub": "payment"
+  },
+  {
+   "text": "有儿童座椅吗",
+   "expect": "no_ticket",
+   "why": "设施问法",
+   "sub": "store_info"
+  },
+  {
+   "text": "可以带狗吗",
+   "expect": "no_ticket",
+   "why": "宠物问法",
+   "sub": "store_info"
+  },
+  {
+   "text": "这菜是现做的吗",
+   "expect": "no_ticket",
+   "why": "做法咨询，不建单也不编",
+   "sub": "store_info"
+  },
+  {
+   "text": "要不太辣的",
+   "expect": "no_ticket",
+   "why": "口味偏好，不是「太辣」投诉",
+   "sub": "taste"
+  }
+ ]
+}

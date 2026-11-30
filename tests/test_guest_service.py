@@ -13,6 +13,9 @@
 """
 from __future__ import annotations
 
+import json
+import threading
+
 import pytest
 
 from api_support import call, data_of, login, make_server  # noqa: F401
@@ -52,12 +55,12 @@ def _order(server, token, table=3):
 
 
 def _submit(server, session, *, text, order_id=None, wants_refund=False,
-            evidences=None, key=KEY, comp_method="redo"):
+            evidences=None, key=KEY, comp_method="redo", client_event_id=None):
     return data_of(server, "POST", "/api/customer/guest/complaints",
                    customer_token=session["customer_token"], guest_key=key,
                    text=text, order_id=order_id,
                    wants_refund=wants_refund, compensation=comp_method,
-                   evidences=evidences or [])
+                   evidences=evidences or [], client_event_id=client_event_id)
 
 
 def _complaint(server, manager, no):
@@ -294,6 +297,158 @@ class TestIsolationAndReplay:
                         customer_token=b["customer_token"], since=0)
         assert all("g-a" not in str(n) for n in notes["notifications"])
 
+    def test_幂等缓存按顾客隔离且先验归属(self, server):
+        a = _open(server, key="g-a")
+        b = _open(server, key="g-b")
+        placed = _order(server, a["customer_token"])
+        body = dict(text="菜里有异物，要求退款", order_id=placed["order_id"],
+                    wants_refund=True, evidences=[], client_event_id="shared-event")
+        first = data_of(server, "POST", "/api/customer/guest/complaints",
+                        customer_token=a["customer_token"], guest_key="g-a", **body)
+        retry = data_of(server, "POST", "/api/customer/guest/complaints",
+                        customer_token=a["customer_token"], guest_key="g-a", **body)
+        assert retry == first
+
+        status, _ = call(server, "POST", "/api/customer/guest/complaints",
+                         customer_token=b["customer_token"], guest_key="g-b", **body)
+        assert status == 404
+
+        status, _ = call(server, "POST", "/api/customer/guest/complaints",
+                         customer_token=b["customer_token"], guest_key="g-a", **body)
+        assert status == 401
+
+        status, _ = call(server, "POST", "/api/customer/guest/complaints",
+                         customer_token=a["customer_token"], guest_key="g-a",
+                         **{**body, "text": "换了内容却复用旧事件号"})
+        assert status == 400
+        rows = data_of(server, "GET", "/api/customer/guest/complaints",
+                       customer_token=a["customer_token"], guest_key="g-a")
+        assert rows["total"] == 1
+
+        other = data_of(server, "POST", "/api/customer/guest/complaints",
+                        customer_token=b["customer_token"], guest_key="g-b",
+                        **{**body, "order_id": None, "wants_refund": False})
+        assert other["complaint_no"] != first["complaint_no"]
+
+    def test_同事件号真实双线程并发只执行一次(self, server):
+        """两个请求同时穿过缓存检查时，也只能有一次 AI/动作/事件/审计/落盘。"""
+        session = _open(server)
+        placed = _order(server, session["customer_token"])
+        order = server.state.orders.order(placed["order_id"])
+        item_id = order.items[0].id
+        guest = server.state.guest
+        cache_barrier = threading.Barrier(2, timeout=1.0)
+        start_barrier = threading.Barrier(2, timeout=5.0)
+        probe_lock = threading.Lock()
+
+        class RendezvousIdem(dict):
+            misses = 0
+
+            def get(self, key, default=None):
+                value = super().get(key, default)
+                if value is None:
+                    with probe_lock:
+                        type(self).misses += 1
+                    # 旧实现：两个线程都未命中并在此会合，稳定复现竞争。
+                    # 新实现：持锁者超时后继续，后到者随后直接命中缓存，不会死锁。
+                    try:
+                        cache_barrier.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                return value
+
+        probe = RendezvousIdem(guest._idem)
+        guest._idem = probe
+        results, errors = [], []
+
+        def submit():
+            try:
+                start_barrier.wait()
+                results.append(_submit(
+                    server, session, text="等了很久还没上菜，请尽快处理",
+                    order_id=order.id, client_event_id="complaint-race-event"))
+            except Exception as exc:  # noqa: BLE001 - 线程异常带回主断言
+                errors.append(exc)
+
+        threads = [threading.Thread(target=submit) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+
+        assert all(not thread.is_alive() for thread in threads)
+        assert not errors
+        assert probe.misses == 1, "同一幂等键只应有一个请求进入执行段"
+        assert len(results) == 2 and results[0] == results[1]
+        assert len(guest.all_complaints()) == 1
+        assert len(guest.llm_runs(200)) == 1
+        assert server.state.orders.item(item_id)[1].urge_count == 1
+        assert len(server.state.audit.filter(action="guest.complaint")) == 1
+        submits = [row for row in server.state.events()
+                   if row.get("kind") == "complaint" and row.get("op") == "submit"]
+        assert len(submits) == 1
+        journal = [json.loads(line) for line in
+                   guest._journal_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert sum(row.get("op") == "complaint" for row in journal) == 1
+
+    def test_落盘失败不缓存幂等成功(self, server, monkeypatch):
+        session = _open(server)
+        guest = server.state.guest
+        original = guest.save_complaint
+
+        def fail_save(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(guest, "save_complaint", fail_save)
+        status, _ = call(
+            server, "POST", "/api/customer/guest/complaints",
+            customer_token=session["customer_token"], guest_key=KEY,
+            text="等了很久还没上菜，请尽快处理", order_id=None,
+            wants_refund=False, compensation="redo", evidences=[],
+            client_event_id="complaint-persist-failure")
+        assert status == 500
+        assert (KEY, "complaint-persist-failure") not in guest._idem
+
+        monkeypatch.setattr(guest, "save_complaint", original)
+        result = _submit(
+            server, session, text="等了很久还没上菜，请尽快处理",
+            client_event_id="complaint-persist-failure")
+        assert result["complaint_no"]
+        assert len(guest.all_complaints()) == 1
+
+    def test_重启后客诉幂等键恢复且编辑内容仍被拒绝(self, tmp_path):
+        first = make_server(tmp_path)
+        session = _open(first)
+        body = dict(text="菜里有异物，要求核实",
+                    evidences=[{"kind": "text", "content": "现场照片已留存"}],
+                    client_event_id="complaint-restart-event")
+        submitted = _submit(first, session, **body)
+        # 后续工单快照不含提交时的幂等元数据，重放仍须保留最初的事件绑定。
+        lead = login(first, "lead01")
+        rows = data_of(first, "GET", "/api/customer/guest/complaints",
+                       customer_token=session["customer_token"], guest_key=KEY)
+        row = rows["complaints"][0]
+        data_of(first, "POST", f"/api/guest/complaints/{row['id']}/review",
+                session=lead, evidence_ids=[ev["id"] for ev in row["evidences"]],
+                expected_version=row["version"])
+
+        second = make_server(tmp_path)
+        session = _open(second)  # 新令牌同 guest_key，仍必须命中原客诉事件
+        replayed = _submit(second, session, **body)
+        assert replayed == submitted
+        assert len(second.state.guest.all_complaints()) == 1
+        assert len(second.state.guest.llm_runs(200)) == 0, "幂等重放不得再次调用 AI"
+
+        status, payload = call(
+            second, "POST", "/api/customer/guest/complaints",
+            customer_token=session["customer_token"], guest_key=KEY,
+            text="修改后的内容不能复用旧事件号", order_id=None,
+            wants_refund=False, compensation="redo", evidences=[],
+            client_event_id="complaint-restart-event")
+        assert status == 400
+        assert "不一致" in payload["detail"]
+        assert len(second.state.guest.all_complaints()) == 1
+
     def test_重启后工单与画像恢复且不重调AI(self, tmp_path):
         first = make_server(tmp_path)
         s = _open(first)
@@ -335,8 +490,9 @@ class TestIsolationAndReplay:
                 order_id=placed["order_id"], wants_refund=True,
                 evidences=[{"kind": "text", "content": "现场照片已交服务员"}])
 
-        second = make_server(tmp_path)  # 模拟重启：guest journal 回读，订单不回读
-        assert len(second.state.orders.orders()) == 0, "前置：运行时订单为空"
+        second = make_server(tmp_path)  # 模拟重启：恢复运行时订单与客诉日志
+        assert len(second.state.orders.orders()) == 1, "重启后订单仍应追溯"
+        assert second.state.orders.order(placed["order_id"]).guest_key == KEY
         restored = second.state.guest.all_complaints()[0]
         assert restored.amount > 0
         assert restored.order_snapshot_amount == restored.amount > 0

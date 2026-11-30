@@ -7,6 +7,13 @@
 """
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
 import pytest
 
 from api_support import call, data_of, login, make_server
@@ -38,6 +45,13 @@ def _make_item(server, session, code: str = "D-QJRS") -> int:
     data_of(server, "POST", f"/api/orders/items/{item_id}/state",
             session=session, state="cooking")
     return item_id
+
+
+def _assert_session_closed(state, item_id):
+    assert state.cooking.session(item_id) is None
+    assert item_id not in state.cooking.open_items()
+    snapshot = json.loads(state._runtime_path.read_text(encoding="utf-8"))
+    assert all(row["item_id"] != item_id for row in snapshot["cooking"])
 
 
 # =========================================================== 视图
@@ -116,6 +130,98 @@ class TestWeigh:
         status, _payload = call(server, "POST", f"/api/cooking/{item_id}/weigh",
                                 session=chef, ingredient="猪里脊")
         assert status == 400
+
+
+class TestRuntimeRecovery:
+    def test_立即崩溃仍恢复称重会话与事件游标(self, tmp_path):
+        script = textwrap.dedent("""
+            import json
+            import os
+            import sys
+            from pathlib import Path
+            from kitchen.api.state import AppState, AppStateConfig
+
+            state = AppState(config=AppStateConfig(
+                var_dir=Path(sys.argv[1]) / "var"))
+            state._runtime_flush_interval = 60
+            order = state.orders.place_order(items=[("D-QJRS", 1)])
+            item_id = order.items[0].id
+            state.orders.dispatch_item(item_id, 1)
+            state.orders.start_cooking(item_id)
+            state.board.occupy(1, 1)
+            state.emit("before-weigh", {})
+            session = state.cooking.ensure(item_id)
+            session.weigh("猪里脊", 150.0)
+            session.confirm(1, staff_id=1)
+            for index in range(3):
+                state.emit("crash-probe", {"index": index})
+            print(json.dumps({
+                "item_id": item_id,
+                "session": state.cooking.session(item_id) is not None,
+                "occupancy": any(row.open for row in state.board.occupancies()),
+                "event_seq": state.event_seq,
+            }), flush=True)
+            os._exit(0)
+        """)
+        root = Path(__file__).resolve().parents[1]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(
+            part for part in (str(root / "src"), env.get("PYTHONPATH", "")) if part)
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)], cwd=root, env=env,
+            capture_output=True, text=True, timeout=30, check=True)
+        before = json.loads(result.stdout)
+        assert before["session"] is True
+        assert before["occupancy"] is True
+        assert before["event_seq"] == 4
+        # 称重已同步刷盘；随后三个普通事件只提前写游标，快照仍是旧值。
+        snapshot = json.loads(
+            (tmp_path / "var" / "runtime_state.json").read_text(encoding="utf-8"))
+        assert snapshot["event_seq"] == 1
+
+        restored = make_server(tmp_path)
+        session = restored.state.cooking.session(before["item_id"])
+        assert session is not None
+        assert session._weighs["猪里脊"].measured_g == 150.0
+        assert list(session.confirmed_steps) == [1]
+        assert any(row.open for row in restored.state.board.occupancies())
+        assert restored.state.event_seq == before["event_seq"]
+        restored.state.emit("after-recovery", {})
+        assert restored.state.event_seq == before["event_seq"] + 1
+        restored.state.stop()
+
+    def test_重启恢复称重SOP与工位占用(self, tmp_path, chef):
+        server = make_server(tmp_path)
+        item_id = _make_item(server, chef)
+        for ingredient, grams in (("猪里脊", 150.0), ("青椒", 100.0),
+                                  ("食用油", 20.0), ("生抽", 8.0)):
+            data_of(server, "POST", f"/api/cooking/{item_id}/weigh",
+                    session=chef, ingredient=ingredient, measured_g=grams)
+        data_of(server, "POST", f"/api/cooking/{item_id}/confirm",
+                session=chef, step_no=1, staff_id=1)
+        item = server.state.orders.orders()[0].items[0]
+        server.state.board.occupy(item.station_id, 1)
+        server.state.emit("runtime-checkpoint", {"item_id": item_id})
+        before_uid = server.state.cooking.session(item_id).session_uid
+        seq = server.state.event_seq
+        server.state.stop()
+
+        restored = make_server(tmp_path)
+        session = restored.state.cooking.session(item_id)
+        assert session is not None
+        assert session.session_uid == before_uid
+        assert list(session.confirmed_steps) == [1]
+        assert session._weighs["猪里脊"].measured_g == 150.0
+        detail = data_of(restored, "GET", f"/api/cooking/{item_id}", session=chef)
+        assert detail["sessions"][0]["next_step_no"] == 2
+        assert "配菜未核验" not in detail["sessions"][0]["blockers"]
+        item = restored.state.orders.order(restored.state.orders.orders()[0].id).items[0]
+        assert restored.state.board._open_by_station[item.station_id] > 0
+        assert any(row.station_id == item.station_id and row.open
+                   for row in restored.state.board.occupancies())
+        assert restored.state.event_seq >= seq
+        restored.state.emit("recovery-probe", {})
+        assert restored.state.event_seq > seq
 
 
 # =========================================================== #13 SOP
@@ -198,7 +304,7 @@ class TestServe:
         assert "配菜未核验" in message
         assert "关键控制点" in message
 
-    def test_全部满足后出餐_会话关闭(self, server, chef):
+    def test_全部满足后出餐_会话关闭(self, tmp_path, server, chef):
         item_id = _make_item(server, chef)
         self._weigh_all(server, chef, item_id)
         for step_no in range(1, 7):
@@ -211,6 +317,59 @@ class TestServe:
         # 会话关闭：列表清空、再次 detail 回到全 pending 骨架
         rows = data_of(server, "GET", "/api/cooking", session=chef)
         assert rows["total"] == 0
+        _assert_session_closed(server.state, item_id)
+        restored = make_server(tmp_path)
+        assert restored.state.cooking.open_items() == ()
+        assert restored.state.cooking.session(item_id) is None
+        server.state.stop()
+        restored.state.stop()
+
+    def test_通用状态接口也不能绕过出餐门禁(self, server, chef):
+        item_id = _make_item(server, chef)
+        status, payload = call(server, "POST", f"/api/orders/items/{item_id}/state",
+                               session=chef, state="ready")
+        assert status == 409
+        assert "配菜未核验" in payload.get("detail", "")
+        assert "关键控制点未确认" in payload.get("detail", "")
+        order = server.state.orders.item(item_id)[0]
+        assert order.items[0].state.value == "cooking"
+
+    def test_通用状态接口门禁通过后可出餐和上桌(self, tmp_path, server, chef):
+        item_id = _make_item(server, chef)
+        self._weigh_all(server, chef, item_id)
+        for step_no in range(1, 7):
+            data_of(server, "POST", f"/api/cooking/{item_id}/confirm",
+                    session=chef, step_no=step_no,
+                    staff_id=1 if step_no in (1, 4, 6) else None)
+        data_of(server, "POST", f"/api/orders/items/{item_id}/state",
+                session=chef, state="ready")
+        _assert_session_closed(server.state, item_id)
+        data_of(server, "POST", f"/api/orders/items/{item_id}/state",
+                session=chef, state="served")
+        assert server.state.orders.item(item_id)[0].state.value == "served"
+        _assert_session_closed(server.state, item_id)
+        restored = make_server(tmp_path)
+        assert restored.state.cooking.open_items() == ()
+        assert restored.state.cooking.session(item_id) is None
+        assert restored.state.orders.item(item_id)[0].state.value == "served"
+        server.state.stop()
+        restored.state.stop()
+
+    def test_通用取消终态关闭会话且重启不恢复(self, tmp_path, chef):
+        server = make_server(tmp_path)
+        item_id = _make_item(server, chef)
+        data_of(server, "POST", f"/api/cooking/{item_id}/weigh",
+                session=chef, ingredient="猪里脊", measured_g=150.0)
+        assert server.state.cooking.session(item_id) is not None
+        data_of(server, "POST", f"/api/orders/items/{item_id}/state",
+                session=chef, state="cancelled")
+        _assert_session_closed(server.state, item_id)
+        restored = make_server(tmp_path)
+        assert restored.state.cooking.open_items() == ()
+        assert restored.state.cooking.session(item_id) is None
+        assert restored.state.orders.item(item_id)[1].state.value == "cancelled"
+        server.state.stop()
+        restored.state.stop()
 
     def test_CCP未确认不能出餐(self, server, chef):
         item_id = _make_item(server, chef)

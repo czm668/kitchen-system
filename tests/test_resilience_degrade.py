@@ -10,10 +10,19 @@ from kitchen.resilience.degrade import (
     STATE_DEGRADED,
     STATE_FULL,
     STATE_OFF,
-    build_degrade,
+    build_degrade as _build_degrade,
 )
 
 TS = 1_700_000_000.0
+FULL_VISION = {
+    "online": True, "age_sec": 0.2,
+    "flame_linked": True, "disposal_linked": True,
+}
+
+
+def build_degrade(**kwargs):
+    kwargs.setdefault("vision", dict(FULL_VISION))
+    return _build_degrade(**kwargs)
 
 
 class TestNormal:
@@ -57,6 +66,8 @@ class TestVision:
         assert report.capability(CAP_VISION_DISPOSAL).state == STATE_OFF
         assert report.severity == "degraded"
         assert "安全能力降级" in report.headline
+        assert "人工值守" in report.headline
+        assert "人工值守" in report.to_payload()["compensation"]
 
     def test_降级要逐条说清哪些能力没了(self):
         report = build_degrade(vision={"online": False}, wall_epoch=TS)
@@ -68,8 +79,22 @@ class TestVision:
         }
 
     def test_视觉在线时全绿(self):
-        report = build_degrade(vision={"online": True, "age_sec": 0.2}, wall_epoch=TS)
+        report = build_degrade(vision=dict(FULL_VISION), wall_epoch=TS)
         assert report.unavailable() == ()
+
+    def test_未传视觉运行态不默认全绿(self):
+        report = _build_degrade(wall_epoch=TS)
+        assert report.capability(CAP_VISION_FLAME).state == STATE_DEGRADED
+        assert report.capability(CAP_VISION_DISPOSAL).state == STATE_OFF
+        assert "未装配" in report.capability(CAP_VISION_FLAME).reason
+
+    def test_视觉在线但未接处置只报观测(self):
+        report = build_degrade(
+            vision={"online": True, "flame_linked": False,
+                    "disposal_linked": False}, wall_epoch=TS)
+        assert report.capability(CAP_VISION_FLAME).state == STATE_DEGRADED
+        assert report.capability(CAP_VISION_DISPOSAL).state == STATE_OFF
+        assert "仅观测" in report.capability(CAP_VISION_DISPOSAL).reason
 
 
 class TestSensors:

@@ -26,7 +26,11 @@ KEY = "g-finance-001"
 
 @pytest.fixture()
 def server(tmp_path):
-    return make_server(tmp_path)
+    server = make_server(tmp_path)
+    # 本模块测账本，不测出餐门禁：出餐前的配菜核验/CCP 由
+    # test_api_cooking 覆盖，这里直接走状态机，避免账本测试被门禁拦住。
+    server.state.orders.ready_gate = None
+    return server
 
 
 @pytest.fixture()
@@ -365,6 +369,7 @@ class TestDailyReport:
 class TestJournal:
     def test_重放后账目条数与金额不变(self, tmp_path):
         first = make_server(tmp_path / "one")
+        first.state.orders.ready_gate = None   # 同 fixture：账本测试不测出餐门禁
         # 两个 server 共用同一个 var_dir，才能验证 journal 重放
         first.state.finance._journal = tmp_path / "shared" / "finance_journal.jsonl"
         order = _place(first.state, qty=2)

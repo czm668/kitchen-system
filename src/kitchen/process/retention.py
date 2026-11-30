@@ -41,6 +41,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from kitchen.domain import CST, DomainError, NotFoundError
+from kitchen.resilience.rule_tickets import work_order_high_water
 
 from .models import ProcessEvent
 from .repository import MemoryProcessRepository
@@ -192,6 +193,11 @@ class RetentionService:
         self._next_event = 1
         #: 业务落库写器（A23）：达标样本/销毁态/过程事件各落一次。None = 纯内存。
         self.recorder: Any = None
+
+    def recover_high_water(self, order_numbers=()) -> int:
+        self._next_task = max(self._next_task, work_order_high_water(
+            "WO-RD", order_numbers, recorder=self.recorder) + 1)
+        return self._next_task
 
     # ------------------------------------------------------------ 视图
     def now(self) -> datetime:

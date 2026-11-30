@@ -77,7 +77,7 @@ def test_redline_isolated_rollback_success_then_observable_failure(tmp_path):
                      prompt_version="isolated", proposal={"fixture": True},
                      policy_decision="ALLOW", price_tag="T1", result_enum="executed",
                      pending_delta=1)
-        success = burden(state)
+        success = burden(state, auto_rollback=True)
         assert success["red_line"]["triggered"] is True
         assert success["rollback"]["triggered"] is True
         assert success["rollback"]["hook_executed"] is True
@@ -85,7 +85,7 @@ def test_redline_isolated_rollback_success_then_observable_failure(tmp_path):
 
         # 独立故障分支：交换掉旧版后移除上一版，证明失败不会伪报撤回。
         previous_config_path(path).unlink()
-        failed = burden(state)
+        failed = burden(state, auto_rollback=True)
         assert failed["rollback"]["triggered"] is False
         assert failed["rollback"]["hook_executed"] is False
         assert "没有可回滚的上一版配置" in failed["rollback"]["error"]
@@ -93,6 +93,31 @@ def test_redline_isolated_rollback_success_then_observable_failure(tmp_path):
         assert load_config(path)["model"] == "isolated-old"
     finally:
         state.stop()
+
+
+def test_burden_get_is_read_only_even_when_red_line_triggered(tmp_path):
+    """GET 看板不得回滚配置，也不得写 rolled_back/failed 事件。"""
+    state = make_state(tmp_path)
+    server = make_server(tmp_path, state=state)
+    try:
+        path = config_path(state.config.var_dir)
+        apply_config(state.llm_provider, {"mode": "rule", "model": "read-old"}, path=path)
+        apply_config(state.llm_provider, {"mode": "rule", "model": "read-new"}, path=path)
+        set_burden_baseline(state, BASELINE, actor="isolated-test")
+        record_event(state, event_uid="readonly-redline", scenario="anomaly_explain",
+                     prompt_version="isolated", proposal={"fixture": True},
+                     policy_decision="ALLOW", price_tag="T1", result_enum="executed",
+                     pending_delta=1)
+        before_events = list_events(state)
+        status, body = server.router.call(
+            "GET", "/api/ai/burden", data={}, session=force_session("lead", "lead"))
+        assert status == 200
+        assert body["data"]["red_line"]["triggered"] is True
+        assert body["data"]["rollback"]["triggered"] is False
+        assert load_config(path)["model"] == "read-new"
+        assert list_events(state) == before_events
+    finally:
+        server.state.stop()
 
 
 def test_event_ledger_survives_appstate_restart_without_duplicate_count(tmp_path):

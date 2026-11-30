@@ -50,6 +50,21 @@ def test_事件字段与proposal_hash幂等更新():
     assert updated["updated_at"]
 
 
+def test_repeated_receipts_get_distinct_event_identity():
+    def receipt():
+        return event_from_receipt(
+            scenario="compliance_qa", advice={"mode": "rule"},
+            proposal={"evidence_refs": ["e1"], "actions": [{"type": "open_ticket"}]},
+            execution={"status": "ok", "executed": True, "succeeded": 1,
+                       "policy_decision": "ALLOW"},
+        )
+
+    first, second = receipt(), receipt()
+    assert first["proposal_hash"] == second["proposal_hash"]
+    assert first["event_uid"] != second["event_uid"]
+    assert len(first["event_uid"]) == 64
+
+
 def test_六独立基础数与五指标_规则命中不算模型调用():
     state = SimpleNamespace(recorder=None)
     record_event(state, scenario="a", mode="rule", result_enum="executed",

@@ -38,6 +38,7 @@ from .accounts import LoginService
 from .customer import (
     CUSTOMER_HANDLERS,
     CustomerAuthError,
+    CustomerConflictError,
     CustomerRateError,
     CustomerService,
 )
@@ -86,6 +87,8 @@ def http_status(exc: BaseException) -> int:
         return 403
     if isinstance(exc, CustomerRateError):
         return 429
+    if isinstance(exc, CustomerConflictError):
+        return 409
     if isinstance(exc, CustomerAuthError):
         # 顾客令牌缺失/失效：和员工 401 同语义，前端统一引导重新开桌
         return 401
@@ -263,6 +266,9 @@ class Router:
                  self._action("param.time_scale"), permission="param.write")
         self.add("POST", "/api/channels/{channel}/actions",
                  self._action("channel.action"))
+        self.add("POST", "/api/channels/{channel}/restart-unknown/acknowledge",
+                 self._action("channel.acknowledge_restart_unknown"),
+                 permission="channel.restore")
         self.add("POST", "/api/channels/{channel}/review",
                  self._action("channel.review"), permission="channel.review")
 
@@ -288,6 +294,8 @@ class Router:
         #    不要求员工登录。
         self.add("POST", "/api/customer/session",
                  self._customer("session"), anonymous=True)
+        self.add("POST", "/api/customer/table",
+                 self._customer("table"), anonymous=True)
         self.add("GET", "/api/customer/menu",
                  self._customer("menu"), anonymous=True)
         self.add("POST", "/api/customer/orders",

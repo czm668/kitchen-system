@@ -113,7 +113,7 @@ PIN_PLAN: tuple[PinUsage, ...] = (
     PinUsage(47, "RC522", "RST", DIGITAL_OUT),
     # --- MAX6675 双路热电偶 ---
     PinUsage(38, "MAX6675_CH1", "CS", DIGITAL_OUT, note="排烟管壁温"),
-    PinUsage(39, "MAX6675_CH2", "CS", DIGITAL_OUT, note="消毒柜温度"),
+    PinUsage(18, "MAX6675_CH2", "CS", DIGITAL_OUT, note="消毒柜温度；GPIO39 片选链路异常，已改 GPIO18"),
     # --- HX711 称重 ---
     PinUsage(4, "HX711", "DOUT", DIGITAL_IN, note="GPIO4 属 ADC1，作数字输入无副作用"),
     PinUsage(5, "HX711", "SCK", DIGITAL_OUT),
@@ -128,11 +128,11 @@ PIN_PLAN: tuple[PinUsage, ...] = (
     PinUsage(8, "MQ2", "AO", ANALOG_IN, note="ADC1_CH7；模块 AO 需分压到 3.3V 以内"),
     # --- SCT-013（真机暂缓，脚位预留）---
     PinUsage(10, "SCT013", "ADC", ANALOG_IN, note="ADC1_CH9；burden + 偏置后进 ADC1"),
-    # --- 继电器（蓝板 5V 低电平触发，IN 上电必须为高＝不吸合）---
+    # --- 执行末端：继电器 CH1/CH3 + 风扇驱动板 GPIO41 ---
     PinUsage(40, "RELAY_CH1", "IN", DIGITAL_OUT, boot_level="high",
              note="燃气阀：NO 触点串在 5V 常闭电磁阀供电回路，不吸合/掉电＝阀关闭"),
-    PinUsage(41, "RELAY_CH2", "IN", DIGITAL_OUT, boot_level="high",
-             note="排风扇：常开触点，不吸合＝风机停"),
+    PinUsage(41, "FAN_DRIVER", "GPIO", DIGITAL_OUT, boot_level="high",
+             note="排风扇驱动板低电平触发：HIGH 停止、LOW 转动；CH2/IN2 不接"),
     PinUsage(42, "RELAY_CH3", "IN", DIGITAL_OUT, boot_level="high",
              note="工位插座：常开触点(NO)，吸合才供电；掉电即断电（拦截侧安全）"),
     # --- 声光 ---

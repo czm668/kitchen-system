@@ -8,11 +8,11 @@
 混在一起——guest 账号下单后，所有人都能用 guest 看到彼此的单。
 
 顾客的真实诉求是「扫码开桌 → 点菜 → 看进度」，**没有登录环节**。所以这条
-通道用「一次性桌台令牌」：
+通道用「桌台会话令牌」：
 
-1. `POST /api/customer/session` 领一个 token（`secrets.token_hex`，纯内存）；
+1. `POST /api/customer/session` 领一个 token（`secrets.token_hex`），服务端只持久化摘要；
 2. 下单 / 查单 / 催菜 / 通知都带这个 token，服务端按 token 过滤归属；
-3. 令牌只活到服务重启——演示场景完全够（重新开桌即可），文档如实写。
+3. 会话档案可跨重启恢复，但订单归属不整体恢复；令牌缺失或损坏时重新开桌。
 
 ## 判定仍在服务端
 
@@ -29,7 +29,7 @@
 
 - 它会落到 `Order`、事件流、审计记录和 `/api/orders`，管理端看板 / TFT 队列屏
   / 小程序订单页都能看到；
-- 它**不是身份**，只是「本次服务进程内的一次开桌会话」，重启后失去意义；
+- 它**不是身份也不是凭据**，只是本次开桌的对客标签，不能替代 token 鉴权；
 - 完整令牌绝不外发，也绝不出现在事件流或审计里；
 - 顾客通知端点仍按 `order_no` 白名单过滤，A 桌拿不到 B 桌的编号。
 
@@ -48,6 +48,7 @@ import hashlib
 import json
 import logging
 import secrets
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -59,7 +60,8 @@ from ..process.journal import append_journal
 log = logging.getLogger(__name__)
 
 __all__ = [
-    "CustomerError", "CustomerAuthError", "CustomerRateError", "CustomerService",
+    "CustomerError", "CustomerAuthError", "CustomerRateError", "CustomerConflictError",
+    "CustomerService",
 ]
 
 #: 顾客催菜最小间隔（秒）。真实顾客可配置；演示 30s 足够看出「按钮被限频」
@@ -81,6 +83,10 @@ class CustomerRateError(CustomerError):
     """催菜太频繁（429）。"""
 
 
+class CustomerConflictError(CustomerError):
+    """幂等键/桌号与当前请求快照冲突（409）。"""
+
+
 class CustomerService:
     """顾客会话 + 归属簿 + 催菜限频 + 通知过滤。挂进 `AppState`。"""
 
@@ -91,12 +97,18 @@ class CustomerService:
         # 令牌。第三方读到 var/api/customer_journal.jsonl 也无法反推令牌冒用。
         # token_digest → set[order_id]（归属簿）
         self._orders: dict[str, set[int]] = {}
+        # (token_digest, client_event_id) → {snapshot, payload}。快照与键一起
+        # 持久化，防止弱网改菜后复用旧键拿到旧订单，也防止重启后重复建单。
+        self._order_idem: dict[tuple[str, str], dict[str, Any]] = {}
         # token_digest → 会话档案。顾客匿名；只留桌号/脱敏编号/guest_key，
         # **绝不存姓名/手机号/openid**。
         self._profiles: dict[str, dict[str, Any]] = {}
         # (token_digest, item_id) → 上次催菜墙钟（限频）。墙钟跨重启无意义，
         # 不持久化——重启后限频自然重置，符合预期。
         self._last_urge: dict[tuple[str, int], float] = {}
+        self._place_locks: dict[tuple[str, str], threading.Lock] = {}
+        self._place_locks_guard = threading.Lock()
+        self._session_locks: dict[str, threading.RLock] = {}
         # 启动回放：已开桌令牌的归属/档案跨重启保留，顾客不必重新开桌、
         # 也不会因为新令牌看不到旧订单。坏行跳过，绝不中断启动。
         self._applied, self._skipped = self._replay()
@@ -114,10 +126,14 @@ class CustomerService:
 
     def _persist_session(self, key: str) -> bool:
         """整会话快照按 token 摘要后写覆盖：重放时天然幂等。"""
+        with self._place_locks_guard:
+            idem_rows = list(self._order_idem.items())
         record = {
             "op": "session", "token_sha256": key,
             "orders": sorted(self._orders.get(key, ())),
             "profile": self._profiles.get(key, {}),
+            "order_idem": {event_id: dict(row) for (digest, event_id), row in idem_rows
+                           if digest == key},
         }
         ok = append_journal(self._journal_path, record)
         if not ok and self._journal_path is not None:
@@ -153,7 +169,8 @@ class CustomerService:
                     raise ValueError("profile 非法")
                 # 后写覆盖：同一令牌最后一次快照为准
                 latest[key] = {"orders": record.get("orders") or [],
-                               "profile": data}
+                               "profile": data,
+                               "order_idem": record.get("order_idem") or {}}
                 applied += 1
             except (ValueError, KeyError, TypeError):
                 skipped += 1
@@ -166,6 +183,9 @@ class CustomerService:
                 # 依赖订单系统自身的持久化，不在此处制造假归属。
                 self._orders[key] = set()
                 self._profiles[key] = dict(row["profile"])
+                for event_id, cached in (row.get("order_idem") or {}).items():
+                    if isinstance(cached, dict) and isinstance(cached.get("payload"), dict):
+                        self._order_idem[(key, str(event_id))] = dict(cached)
             except (ValueError, KeyError, TypeError):
                 skipped += 1
         return (applied, skipped)
@@ -227,6 +247,36 @@ class CustomerService:
         """已校验令牌的会话档案（只读）。内部用，不走 HTTP 路由。"""
         return dict(self._profiles.get(self._require_token(token), {}))
 
+    def _session_lock(self, key: str) -> threading.RLock:
+        with self._place_locks_guard:
+            return self._session_locks.setdefault(key, threading.RLock())
+
+    def set_table(self, token: Any, table_id: Any) -> dict[str, Any]:
+        """改桌：服务端会话是桌号事实源，成功后才允许小程序更新本地。"""
+        key = self._require_token(token)
+        table = self._coerce_table(table_id)
+        if table is None:
+            raise CustomerError("table_id 必须是 1–999 的整数")
+        with self._session_lock(key):
+            profile = self._profiles[key]
+            old = profile.get("table_id")
+            if old != table:
+                suffix = str(profile.get("customer_ref") or "")[-4:] or self._key(token)[:4].upper()
+                customer_ref = f"T{table:02d}-{suffix}"
+                with self.state.orders.state_lock:
+                    order_ids = self._orders.setdefault(key, set())
+                    order_ids.update(
+                        self.state.orders.commit_customer_placements(key))
+                    if order_ids:
+                        self.state.orders.record_customer_table(
+                            max(order_ids), table_id=table, customer_ref=customer_ref,
+                            customer_key=key, guest_key=profile.get("guest_key"),
+                        )
+                    profile["table_id"] = table
+                    profile["customer_ref"] = customer_ref
+                    self._persist_session(key)
+            return {"table_id": table, "customer_ref": profile.get("customer_ref", "")}
+
     def order_ids_of(self, token: Any) -> set[int]:
         """当前令牌名下的订单 id 集合（A11 客诉关联订单时做归属校验）。"""
         return set(self._orders[self._require_token(token)])
@@ -255,10 +305,13 @@ class CustomerService:
         return key
 
     # ------------------------------------------------------------ 下单
-    def place(self, token: Any, items: list, table_id: Any) -> dict[str, Any]:
+    def place(self, token: Any, items: list, table_id: Any,
+              client_event_id: Any = None) -> dict[str, Any]:
         """顾客下单。直接走 `OrderService.place_order`——价格快照、配方版本
         锁定、沽清整单拒绝（并列出全部沽清项）全部复用，**这里零业务逻辑**。"""
         key = self._require_token(token)
+        event_id = str(client_event_id or "").strip()[:96]
+        idem_key = (key, event_id)
         if not isinstance(items, list) or not items:
             raise CustomerError("items 至少要一项：[{code, qty}]")
         resolved: list[tuple[str, int]] = []
@@ -273,35 +326,166 @@ class CustomerService:
             except (TypeError, ValueError):
                 raise CustomerError("qty 必须是正整数") from None
             resolved.append((code, qty))
-        table = None
-        if table_id is not None and str(table_id).strip():
-            try:
-                table = int(table_id)
-            except (TypeError, ValueError):
-                raise CustomerError("table_id 必须是整数") from None
-        profile = self._profiles.get(key, {})
-        order = self.state.orders.place_order(
-            table_id=table, items=resolved,
-            source="miniapp", channel="customer",
-            client_event_id=None, now=self.state.to_datetime(),
-            customer_ref=profile.get("customer_ref"),
-            guest_key=profile.get("guest_key"),
-        )
-        self._orders[key].add(order.id)
-        self._persist_session(key)  # 归属新增订单，整会话快照落盘
-        # 和员工下单同一条事件流：管理端看板/TFT 队列屏/顾客通知三端共用，
-        # **不在顾客通道另开一套事件**——否则管理端看不到顾客单的状态推进。
-        # 带上 customer_ref 后，后厨/审计能追到「哪一桌的哪次开桌」，
-        # 但通知端点仍按 order_no 白名单过滤，别人的编号不会被推给顾客。
+        # 已开桌会话的桌号是事实源；客户端可校验一致性，但不能静默覆盖。
+        with self._session_lock(key):
+            profile = self._profiles.get(key, {})
+            table = profile.get("table_id")
+            if table is None and table_id is not None and str(table_id).strip():
+                table = self.set_table(token, table_id)["table_id"]
+            elif table is not None and table_id is not None and str(table_id).strip():
+                try:
+                    asked = int(table_id)
+                except (TypeError, ValueError):
+                    raise CustomerError("table_id 必须是整数") from None
+                if asked != table:
+                    if event_id:
+                        replay_snapshot = self._order_snapshot(asked, resolved)
+                        with self._place_locks_guard:
+                            lock = self._place_locks.setdefault(idem_key, threading.Lock())
+                        with lock:
+                            replayed = self._replay_locked(
+                                token, key, event_id, idem_key, asked, resolved,
+                                replay_snapshot, profile)
+                        if replayed is not None:
+                            return replayed
+                    raise CustomerConflictError(
+                        f"桌号已变更为 {table}，请刷新确认后再下单（请求为 {asked}）")
+            snapshot = self._order_snapshot(table, resolved)
+            with self._place_locks_guard:
+                lock = self._place_locks.setdefault(idem_key, threading.Lock())
+            with lock:
+                return self._place_locked(
+                    token, key, event_id, idem_key, table, resolved, snapshot, profile)
+
+    def _place_locked(self, token, key, event_id, idem_key, table, resolved,
+                      snapshot, profile) -> dict[str, Any]:
+        replayed = self._replay_locked(
+            token, key, event_id, idem_key, table, resolved, snapshot, profile)
+        if replayed is not None:
+            return replayed
+        order = self._retry_place(
+            token, key, event_id, table, resolved, snapshot, profile)
+        if event_id:
+            payload = self._validate_order(
+                order.id, self._event_key(key, event_id), key, table, resolved, snapshot)
+        else:
+            self._orders[key].add(order.id)
+            payload = {"order_id": order.id, "order_no": order.order_no,
+                       "table_id": order.table_id,
+                       "customer_ref": order.customer_ref,
+                       "guest_key": order.guest_key}
+        if event_id:
+            with self._place_locks_guard:
+                self._order_idem[idem_key] = {"snapshot": snapshot, "payload": dict(payload)}
+        # 订单提交先于 journal（journal 失败不回滚已提交订单），然后才发事件。
+        self._persist_session(key)
         self.state.emit("order", {"order_no": order.order_no,
                                   "state": order.state.value,
                                   "by": "customer", "channel": "customer",
                                   "customer_ref": order.customer_ref,
                                   "table_id": order.table_id})
+        return payload
+
+    def _replay_locked(self, token, key, event_id, idem_key, table, resolved,
+                       snapshot, profile) -> dict[str, Any] | None:
+        if not event_id:
+            return None
+        event_key = self._event_key(key, event_id)
+        cached = self._order_idem.get(idem_key)
+        if cached is not None:
+            if cached.get("snapshot") != snapshot:
+                raise CustomerConflictError("下单请求标识已用于其他购物车快照，请重新确认")
+            payload = cached.get("payload") or {}
+            order_id = int(payload.get("order_id") or 0)
+            self._validate_order(order_id, event_key, key, table, resolved, snapshot)
+            if payload.get("order_no") and payload["order_no"] != self.state.orders.order(
+                    order_id).order_no:
+                raise CustomerConflictError("幂等订单记录已失效，请重新确认")
+            recovered = self._retry_place(
+                token, key, event_id, table, resolved, snapshot, profile)
+            if recovered.id != order_id:
+                raise CustomerConflictError("幂等订单记录已失效，请重新确认")
+            return self._validate_order(
+                recovered.id, event_key, key, table, resolved, snapshot)
+        return self._recover_order(
+            token, key, event_id, table, resolved, snapshot, profile)
+
+    def _validate_order(self, order_id, event_key, key, table, resolved,
+                        snapshot) -> dict[str, Any]:
+        try:
+            order = self.state.orders.order(int(order_id))
+        except Exception as exc:  # noqa: BLE001 - 缓存指向不存在的订单时拒绝假成功
+            raise CustomerConflictError("幂等订单记录已失效，请重新确认") from exc
+        owned = any(
+            event.detail.get("action") == "place"
+            and event.detail.get("customer_event_key") == event_key
+            and event.detail.get("customer_key") == key
+            and event.detail.get("request_snapshot") == snapshot
+            for event in self.state.orders.events(order.id)
+        )
+        if not owned:
+            raise CustomerConflictError("下单请求标识的订单归属已失效，请重新确认")
+        actual = [(self._dish_code(item.dish_id), item.qty) for item in order.items]
+        if order.table_id != table or sorted(actual) != sorted(resolved):
+            raise CustomerConflictError("下单请求标识已用于其他购物车快照，请重新确认")
+        self._orders[key].add(order.id)
         return {"order_id": order.id, "order_no": order.order_no,
-                "table_id": order.table_id,
-                "customer_ref": order.customer_ref,
+                "table_id": order.table_id, "customer_ref": order.customer_ref,
                 "guest_key": order.guest_key}
+
+    def _retry_place(self, token, key, event_id, table, resolved, snapshot, profile):
+        return self.state.orders.place_order(
+            table_id=table, items=resolved,
+            source="miniapp", channel="customer",
+            client_event_id=(self._client_event_id(token, event_id, snapshot)
+                             if event_id else None), now=self.state.to_datetime(),
+            request_snapshot=snapshot if event_id else None,
+            request_event_key=self._event_key(key, event_id) if event_id else None,
+            customer_key=key,
+            customer_ref=profile.get("customer_ref"),
+            guest_key=profile.get("guest_key"),
+        )
+
+    def _recover_order(self, token, key, event_id, table, resolved, snapshot, profile):
+        event_key = self._event_key(key, event_id)
+        for order in self.state.orders.orders():
+            for event in self.state.orders.events(order.id):
+                if event.detail.get("customer_event_key") != event_key:
+                    continue
+                if event.detail.get("request_snapshot") != snapshot:
+                    raise CustomerConflictError(
+                        "下单请求标识已用于其他购物车快照，请重新确认")
+                self._validate_order(
+                    order.id, event_key, key, table, resolved, snapshot)
+                recovered = self._retry_place(
+                    token, key, event_id, table, resolved, snapshot, profile)
+                if recovered.id != order.id:
+                    raise CustomerConflictError("幂等订单记录已失效，请重新确认")
+                payload = self._validate_order(
+                    recovered.id, event_key, key, table, resolved, snapshot)
+                with self._place_locks_guard:
+                    self._order_idem[(key, event_id)] = {
+                        "snapshot": snapshot, "payload": dict(payload)}
+                return payload
+        return None
+
+    @staticmethod
+    def _event_key(key: str, event_id: str) -> str:
+        return hashlib.sha256(f"customer-event:{key}:{event_id}".encode()).hexdigest()
+
+    @classmethod
+    def _client_event_id(cls, token: Any, event_id: str, snapshot: str) -> str:
+        raw = json.dumps([str(token), event_id, snapshot], ensure_ascii=False,
+                         separators=(",", ":"))
+        return "customer-v1-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _order_snapshot(table: int | None, items: list[tuple[str, int]]) -> str:
+        """规范化桌号 + 菜品/数量快照；顺序不影响幂等，数量变化必须冲突。"""
+        normalized = sorted((str(code), int(qty)) for code, qty in items)
+        raw = json.dumps({"table": table, "items": normalized},
+                         ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------ 查单
     def orders_of(self, token: Any) -> dict[str, Any]:
@@ -365,7 +549,7 @@ class CustomerService:
     def _dish_code(self, dish_id: int) -> str:
         """菜品编码：前端拿它去配图。菜被下架/删除时回空串，前端退化成无图行而不是破图。"""
         try:
-            return self.state.dishes.dish(dish_id).code
+            return self.state.repo.dish(dish_id).code
         except Exception:  # noqa: BLE001 - 菜品已不存在属于正常情况，不该让整个查单失败
             return ""
 
@@ -452,7 +636,9 @@ class CustomerService:
                 "message": self._message_of(row),
             })
         return {"total": len(rows), "notifications": rows,
-                "event_seq": self.state.event_seq}
+                "event_seq": self.state.event_seq,
+                "cursor_reset": since_seq > self.state.event_seq,
+                "resume_from": 0 if since_seq > self.state.event_seq else since_seq}
 
     @staticmethod
     def _message_of(row: dict[str, Any]) -> str:
@@ -497,6 +683,16 @@ def _session(state, data: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _set_table(state, data: dict[str, Any]) -> dict[str, Any]:
+    payload = state.customer.set_table(
+        data.get("customer_token") or data.get("token"), data.get("table_id"))
+    state.audit.record(
+        actor="customer", role="customer", action="customer.table",
+        target=payload.get("customer_ref", ""), after=payload)
+    state.emit("customer", {"op": "table", **payload})
+    return payload
+
+
 def _menu(state, data: dict[str, Any]) -> dict[str, Any]:
     """顾客菜单：复用 dish_view，**但砍掉内部字段**（配方 id / 工位类型）——
     顾客不需要，也不该知道后厨怎么分工。"""
@@ -533,7 +729,7 @@ def _menu(state, data: dict[str, Any]) -> dict[str, Any]:
 def _place(state, data: dict[str, Any]) -> dict[str, Any]:
     payload = state.customer.place(
         data.get("customer_token") or data.get("token"),
-        data.get("items"), data.get("table_id"))
+        data.get("items"), data.get("table_id"), data.get("client_event_id"))
     state.audit.record(
         actor="customer", role="customer", action="customer.order",
         target=payload["order_no"],
@@ -578,6 +774,7 @@ def _notifications(state, data: dict[str, Any]) -> dict[str, Any]:
 #: 路由层查这张表（`Router._customer()`）
 CUSTOMER_HANDLERS = {
     "session": _session,
+    "table": _set_table,
     "menu": _menu,
     "place": _place,
     "orders": _orders,

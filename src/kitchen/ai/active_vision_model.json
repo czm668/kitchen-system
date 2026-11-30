@@ -1,0 +1,78 @@
+{
+  "schema": "active-vision-model-v1",
+  "model": "kitchen-v1",
+  "weights": "weights/kitchen.pt",
+  "weights_sha256": "c7feb50598853642192bdabc602a29e431280601669c95ee5c9e88c8acda18b8",
+  "dataset_yaml": "fixtures/vision_dataset_clean.yaml",
+  "dataset_sha256": "6bc66566847f29201ecc643ca24c8f1936636d612c4d957d6641f1a371bcd95c",
+  "val_yaml": "fixtures/vision_dataset_clean.yaml",
+  "val_sha256": "6bc66566847f29201ecc643ca24c8f1936636d612c4d957d6641f1a371bcd95c",
+  "val_split": "val",
+  "imgsz": 416,
+  "seed": 2026,
+  "deterministic": true,
+  "class_names": [
+    "person",
+    "hat",
+    "mask",
+    "uniform",
+    "cigarette",
+    "phone"
+  ],
+  "expected_per_class_AP50": {
+    "person": 0.8483298251407131,
+    "hat": 0.9566981687577389,
+    "mask": 0.9078281519024156,
+    "uniform": 0.0,
+    "cigarette": 0.9572122172937961,
+    "phone": 0.0
+  },
+  "expected_orig4_mean_AP50": 0.9175170907736659,
+  "expected_mAP50": 0.6116780605157773,
+  "expected_mAP50_95": 0.42469819136484166,
+  "tolerance": 0.01,
+  "run_dir": "runs/vision/kitchen-v4-clean",
+  "run_manifest": "runs/vision/kitchen-v4-clean/run_manifest.json",
+  "run_manifest_sha256": "5963522ad492a3e00774778a715204f94abee908f0c9de0a96982198bf912ae1",
+  "verdict": "runs/vision/kitchen-v4-clean/verdict.json",
+  "verdict_sha256": "95083379b4bad62ea3375d3bee9c3dd0e05b769f8e8ea2c2f062aaafba96fe25",
+  "evaluation": "runs/vision/kitchen-v1-clean/evaluation.json",
+  "evaluation_sha256": "b81814e320b73d5223d5658f8747b361875de3bcd90ed8f38374228decb0b595",
+  "train_log": "var/v4_clean_train_resume.log",
+  "val_images": "datasets/vcln/images/val",
+  "uninterpretable_classes": [],
+  "val_class_instances": {
+    "person": 1383,
+    "hat": 7414,
+    "mask": 331,
+    "uniform": 54,
+    "cigarette": 89,
+    "phone": 20
+  },
+  "published_at": "2026-11-28T10:50:55.283377+00:00",
+  "pr_png": null,
+  "fallback": {
+    "reason": "clean v4 未通过冻结判据 C1/C2/C3；污染 v4 已隔离，禁止作为活性模型",
+    "failed_verdict": "FAIL",
+    "failed_criteria": {
+      "c1_orig4_ge_0.90": {
+        "pass": true,
+        "value": 0.92139,
+        "threshold": 0.9,
+        "interpretable": true
+      },
+      "c2_uniform_ge_0.60": {
+        "pass": true,
+        "value": 0.8121656368989727,
+        "threshold": 0.6,
+        "interpretable": true
+      },
+      "c3_phone_ge_0.30": {
+        "pass": false,
+        "value": 0.10359366706221573,
+        "threshold": 0.3,
+        "interpretable": true
+      }
+    }
+  }
+}

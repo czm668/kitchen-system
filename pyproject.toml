@@ -24,6 +24,9 @@ mqtt = ["paho-mqtt>=2.0", "amqtt>=0.11"]
 # 连不上，而且只在真正认证时才暴露（healthcheck 预热会把它藏起来）。
 mysql = ["pymysql>=1.1,<2", "cryptography>=42"]
 
+[tool.setuptools.package-data]
+kitchen = ["ai/*.json"]
+
 [tool.pytest.ini_options]
 # 业务代码只在 src/ 下；vendor/ 是只读素材落点，不进 import 路径。
 pythonpath = ["src", "."]

@@ -26,8 +26,12 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
+import shutil
+import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -53,6 +57,8 @@ class Detector(Protocol):
     version: str
 
     def detect(self, frame: Frame, frame_bytes: bytes) -> list[Detection]: ...
+
+    def warm_up(self) -> None: ...
 
 
 def from_yolo_rows(rows: Iterable[Sequence[float]], *, width: int, height: int,
@@ -116,6 +122,9 @@ class ScriptedDetector:
         ]
         return cls(script, strict=strict)
 
+    def warm_up(self) -> None:
+        return None
+
     def detect(self, frame: Frame, frame_bytes: bytes) -> list[Detection]:
         self.calls.append(frame.seq)
         if self._cursor >= len(self.script):
@@ -152,6 +161,21 @@ class YoloDetector:
 
     name = "yolov8"
 
+    @classmethod
+    def from_active_manifest(cls, *, conf: float = 0.25,
+                             device: str = "cpu") -> YoloDetector:
+        """从唯一活性 manifest 创建检测器；调用方负责持有至重启替换。"""
+        from ..ai.vision_manifest import load_active_manifest
+
+        manifest = load_active_manifest()
+        detector = cls(
+            manifest["weights_path"], conf=conf, imgsz=manifest["imgsz"],
+            device=device, names=manifest["class_names"])
+        detector.version = f"{manifest['model']}:{manifest['weights_sha256'][:12]}"
+        detector._active_version = detector.version
+        detector._weights_sha256 = str(manifest["weights_sha256"]).lower()
+        return detector
+
     def __init__(self, weights: Path | str, *, conf: float = 0.25,
                  imgsz: int = 416, device: str = "cpu",
                  iou: float = 0.7, agnostic_nms: bool = False,
@@ -166,7 +190,17 @@ class YoloDetector:
         self.max_det = int(max_det)
         self.names = tuple(names)
         self.version = "unknown"
+        self._active_version: str | None = None
+        self._weights_sha256: str | None = None
         self._model: Any | None = None
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def _load(self) -> Any:
         if self._model is not None:
@@ -178,11 +212,29 @@ class YoloDetector:
                 "未安装 ultralytics，真机检测不可用。离线开发请用 ScriptedDetector；"
                 "判定层（postprocess）不依赖本类"
             ) from exc
-        if not Path(self.weights).exists():
+        source = Path(self.weights)
+        if not source.is_file():
             raise VisionError(f"权重文件不存在：{self.weights}")
-        self._model = YOLO(self.weights)
-        self.version = Path(self.weights).stem
+        if self._weights_sha256 is None:
+            self._model = YOLO(self.weights)
+        else:
+            fd, temporary_name = tempfile.mkstemp(
+                prefix=source.name + ".", suffix=".verified")
+            os.close(fd)
+            temporary = Path(temporary_name)
+            try:
+                shutil.copyfile(source, temporary)
+                if self._sha256(temporary) != self._weights_sha256:
+                    raise VisionError("活性模型权重哈希已漂移，拒绝加载")
+                self._model = YOLO(str(temporary))
+            finally:
+                temporary.unlink(missing_ok=True)
+        self.version = self._active_version or source.stem
         return self._model
+
+    def warm_up(self) -> None:
+        """启动期加载并校验模型，避免首个帧到达时才暴露配置错误。"""
+        self._load()
 
     def detect(self, frame: Frame, frame_bytes: bytes) -> list[Detection]:
         if not frame_bytes:

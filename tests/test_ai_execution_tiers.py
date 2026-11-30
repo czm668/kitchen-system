@@ -166,7 +166,7 @@ def test_t1_rollback_closes_only_ai_ticket_and_updates_original_event(monkeypatc
         assert rolled["rolled_back"] is True
         assert state.rule_tickets.tickets()[0].state == "closed"
         assert list_events(state)[0]["result_enum"] == "rolled_back"
-        assert list_events(state)[0]["pending_delta"] == -1
+        assert list_events(state)[0]["pending_delta"] == 0
         assert any(e.source == "ai_rollback" and e.action == "ticket.close"
                    for e in state.audit.entries())
         assert rollback_t1(state, key, session=session)["idempotent"] is True
@@ -174,6 +174,46 @@ def test_t1_rollback_closes_only_ai_ticket_and_updates_original_event(monkeypatc
         state.ai._executions[key]["rolled_back"] = False
         with pytest.raises(ValueError, match="30 秒"):
             rollback_t1(state, key, session=session)
+
+
+def test_repeated_t1_proposal_has_independent_rollback_and_audit(monkeypatch):
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        monkeypatch.setattr(state.compliance, "checklist", lambda *a, **kw: {
+            "date": "2026-11-25", "overall": "fail", "items": [{
+                "key": "retention", "label": "留样", "state": "fail",
+                "checked": 1, "passed": 0, "gaps": ["留样不足"],
+            }],
+        })
+        session = force_session("lead", "lead")
+        first = scene_act(state, "compliance_qa", session=session, question="留样")
+        first_ticket = state.rule_tickets.tickets()[0]
+        state.rule_tickets.close(first_ticket.id)
+        second = scene_act(state, "compliance_qa", session=session, question="留样")
+        first_key = first["execution"]["rollback_of"]
+        second_key = second["execution"]["rollback_of"]
+        assert first_key != second_key
+        assert len(list_events(state)) == 2
+        rollback_t1(state, first_key, session=session)
+        assert first_ticket.state == "closed"
+        assert state.rule_tickets.tickets()[1].state == "open"
+        rows = list_events(state)
+        assert sum(row["result_enum"] == "rolled_back" for row in rows) == 1
+        assert sum(row["result_enum"] == "executed" for row in rows) == 1
+
+
+def test_ai_open_ticket_forces_rollback_compatible_type():
+    from kitchen.ai.actions import _exec_open_ticket
+
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        out = _exec_open_ticket(
+            state,
+            {"rule_id": "ai:test", "metric": "m", "ticket_type": "custom", "reason": "x"},
+            {"evidence_refs": ["e1"]}, "ai", force_session("ai", "manager"),
+        )
+        assert out["result"] == "created"
+        assert state.rule_tickets.tickets()[0].ticket_type == "ai_recommended"
 
 
 def test_compliance_no_gap_means_no_ticket():
@@ -271,6 +311,8 @@ def test_dispatch_after_confirmation_goes_through_existing_channel():
         order = state.orders.place_order(items=[(1, 1)])
         iid = order.items[0].id
         session = force_session("lead-1", "lead")
+        preview = scene_act(state, "dispatch_hint", session=session)
+        assert preview["execution"]["pending_confirmation"] is True
         out = scene_act(state, "dispatch_hint", session=session, confirmed=True)
         ex = out["execution"]
         assert ex["verified"] is True and ex["executed"] is True
@@ -285,6 +327,8 @@ def test_dispatch_requires_target_domain_permission_even_when_confirmed():
         state = make_state(Path(d))
         state.orders.place_order(items=[(1, 1)])
         viewer = force_session("watch", "viewer")
+        preview = scene_act(state, "dispatch_hint", session=viewer)
+        assert preview["execution"]["pending_confirmation"] is True
         out = scene_act(state, "dispatch_hint", session=viewer, confirmed=True)
         ex = out["execution"]
         assert ex["actions"][0]["result"] == "blocked"
@@ -381,18 +425,87 @@ def test_act_route_enforces_permission_and_confirmation():
         assert server.state.orders.item(1)[1].state.value == "dispatched"
 
 
+def test_act_route_forwards_preview_binding(monkeypatch):
+    from kitchen.api import ai_api
+
+    captured = {}
+
+    def fake_scene_act(state, scenario, **kwargs):
+        captured.update(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(ai_api, "scene_act", fake_scene_act)
+    session = force_session("lead-1", "lead")
+    result = ai_api._scene_act(
+        object(), session, {"scenario": "dispatch_hint"},
+        {"confirmed": True, "manual_confirmed": True,
+         "preview_token": "preview-token", "proposal_digest": "a" * 64,
+         "limit": 3},
+    )
+    assert result == {"ok": True}
+    assert captured["preview_token"] == "preview-token"
+    assert captured["proposal_digest"] == "a" * 64
+    assert captured["limit"] == 3
+    assert captured["confirmed"] is True
+
+
 def test_act_route_ignores_forged_facts_in_body():
+    with tempfile.TemporaryDirectory() as d:
+        server = make_server(Path(d))
+        server.state.orders.place_order(items=[(1, 1)])
+        session = force_session("lead-1", "lead")
+        forged = {"queue": [{"item_id": 999}], "dispatch_candidates": [
+            {"item_id": 999, "station_id": 999}]}
+        status, preview = server.router.call(
+            "POST", "/api/ai/act/dispatch_hint",
+            data=forged, session=session)
+        assert status == 200
+        assert preview["data"]["execution"]["pending_confirmation"] is True
+
+        status, body = server.router.call(
+            "POST", "/api/ai/act/dispatch_hint",
+            data={**forged, "confirmed": True, "manual_confirmed": True},
+            session=session)
+        assert status == 200
+        digest = body["data"]["facts_digest"]
+        assert all(row["item_id"] != 999 for row in digest["candidates"])
+        assert body["data"]["execution"]["actions"][0]["item_id"] == 1
+
+
+def test_act_route_json_false_keeps_t2_pending_with_zero_writes():
+    """真正的 JSON false 是合法布尔值，但双确认不成立，必须零动作零工单。"""
     with tempfile.TemporaryDirectory() as d:
         server = make_server(Path(d))
         server.state.orders.place_order(items=[(1, 1)])
         session = force_session("lead-1", "lead")
         status, body = server.router.call(
             "POST", "/api/ai/act/dispatch_hint",
-            data={"queue": [{"item_id": 999}], "dispatch_candidates": [
-                {"item_id": 999, "station_id": 999}], "confirmed": True,
-             "manual_confirmed": True},
-            session=session)
+            data={"confirmed": False, "manual_confirmed": False}, session=session)
         assert status == 200
-        digest = body["data"]["facts_digest"]
-        assert all(row["item_id"] != 999 for row in digest["candidates"])
-        assert body["data"]["execution"]["actions"][0]["item_id"] == 1
+        execution = body["data"]["execution"]
+        assert execution["pending_confirmation"] is True
+        assert execution["actions"] == [] and execution["tickets"] == []
+        assert server.state.orders.item(1)[1].state.value == "pending"
+        assert not server.state.rule_tickets.tickets()
+
+
+@pytest.mark.parametrize("payload", [
+    {"confirmed": "false", "manual_confirmed": True},
+    {"confirmed": True, "manual_confirmed": "false"},
+    {"confirmed": 1, "manual_confirmed": True},
+    {"confirmed": True, "manual_confirmed": 0},
+    {"confirmed": None, "manual_confirmed": True},
+    {"confirmed": True, "manual_confirmed": None},
+    {"confirmed": [], "manual_confirmed": {}},
+])
+def test_act_route_rejects_non_boolean_confirmation_without_writes(payload):
+    """字符串/数字/null/容器不能借 bool() 变 true，必须 HTTP 400 且零写入。"""
+    with tempfile.TemporaryDirectory() as d:
+        server = make_server(Path(d))
+        server.state.orders.place_order(items=[(1, 1)])
+        session = force_session("lead-1", "lead")
+        status, _ = server.router.call(
+            "POST", "/api/ai/act/dispatch_hint", data=payload, session=session)
+        assert status == 400
+        assert server.state.orders.item(1)[1].state.value == "pending"
+        assert not server.state.rule_tickets.tickets()

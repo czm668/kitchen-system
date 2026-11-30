@@ -40,6 +40,26 @@ def _counts(rec: SqliteRecorder, *tables: str) -> dict[str, int]:
     return {t: rec.conn.stats().get(t, 0) for t in tables}
 
 
+# ------------------------------------------------------------ 覆盖自证
+def test_写路径覆盖清单自证且全部表存在(tmp_path):
+    """接口能自证写路径覆盖，杜绝"50 表只有 2 表有数据"的口径漂移。
+
+    这里只校验"承诺的每张表在库里真实存在且 stats 能回显"；具体写入是否
+    成功由下面各域测试负责，避免把两件事混在一条断言里。
+    """
+    rec = _rec(tmp_path)
+    paths = rec.write_paths()
+    assert len(paths) == len(set(paths)) == 27
+    assert {"sensor_readings", "alarm_events", "orders", "order_items",
+            "staff", "work_orders", "audit_logs", "trace_codes"} <= set(paths)
+    existing = set(rec.conn.stats())
+    assert set(paths) <= existing, f"写路径表不存在：{sorted(set(paths) - existing)}"
+    stats = rec.stats()
+    assert stats["write_paths"] == paths
+    assert stats["write_paths_count"] == 27
+    rec.close()
+
+
 # ------------------------------------------------------------ 基线物化
 def test_基线物化与内存仓储一致且幂等(tmp_path):
     rec = _rec(tmp_path)

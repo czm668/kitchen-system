@@ -34,6 +34,9 @@
 """
 from __future__ import annotations
 
+import os
+import json
+
 import logging
 import threading
 import time
@@ -43,8 +46,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..application.order_dispatch import DispatchOrderService
+from .ai_adapters import (
+    ApiAnomalyFacts,
+    ApiDishCommands,
+    ApiDispatchFacts,
+    ApiGuestReview,
+    ApiTicketCommands,
+)
 from ..channels import Channel, InterlockController
-from ..domain import CST
+from ..domain import CST, parse_datetime
 from ..finance.service import FinanceService
 from ..compliance.service import ComplianceService
 from ..guest.llm import make_provider
@@ -53,7 +64,8 @@ from ..process.cooking import CookingBoard
 from ..process.dispatch import DispatchBoard
 from ..process.disinfection import DisinfectionPolicy, DisinfectionService
 from ..process.journal import append_journal, replay_journal
-from ..process.orders import OrderService
+from ..process.models import OrderEvent
+from ..process.orders import OrderService, replay_events
 from ..process.repository import MemoryProcessRepository
 from ..process.retention import RetentionService
 from ..process.trace import TraceService
@@ -71,30 +83,13 @@ from ..staff.admission import AdmissionController, CertificateSweeper, StaffMatc
 from ..staff.duty import DutyGuard
 from ..staff.repository import MemoryStaffRepository
 from ..storage.recorders import RuntimeRecorder
+from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
 from .customer import CustomerService
 
 log = logging.getLogger("kitchen.api.state")
 
 __all__ = ["AppState", "AppStateConfig", "TelemetryRing", "METRIC_ORDER", "METRIC_META"]
-
-#: 12 遥测 + 单位（顺序即前端曲线图例顺序）。第 13 类信号是 RC522 刷卡事件，
-#: 不是遥测，所以不在这里——`kitchen.json` 的 12 条 metrics 才是这条口径的依据。
-METRIC_META: dict[str, dict[str, str]] = {
-    "t": {"unit": "°C", "label": "环境温度", "group": "env"},
-    "h": {"unit": "%RH", "label": "环境湿度", "group": "env"},
-    "gas_level": {"unit": "0~1", "label": "燃气浓度（MQ-2 归一化）", "group": "safety"},
-    "hood_temp": {"unit": "°C", "label": "排烟罩温度", "group": "safety"},
-    "sterilize_temp": {"unit": "°C", "label": "消毒柜温度", "group": "equipment"},
-    "fridge_temp": {"unit": "°C", "label": "冷藏温度", "group": "cold"},
-    "freezer_temp": {"unit": "°C", "label": "冷冻温度", "group": "cold"},
-    "sample_temp": {"unit": "°C", "label": "留样柜温度", "group": "cold"},
-    "flame_a": {"unit": "-", "label": "A 灶火焰", "group": "safety"},
-    "flame_b": {"unit": "-", "label": "B 灶火焰", "group": "safety"},
-    "sct_current": {"unit": "A", "label": "排烟风机电流（SCT-013）", "group": "equipment"},
-    "weight_g": {"unit": "g", "label": "称重台读数", "group": "process"},
-}
-METRIC_ORDER: tuple[str, ...] = tuple(METRIC_META)
 
 
 class TelemetryRing:
@@ -205,9 +200,13 @@ class AppStateConfig:
     cert_sweep_at: str = "06:00"
     #: 留样到期扫描间隔秒（prod 30；演示用 time_scale 折算，这里可再缩短）
     retention_sweep_sec: float = 30.0
-    vision_online: bool = True
+    vision_online: bool = False
     queue_capacity: int = 2000
     event_capacity: int = 500
+    #: 演示写入默认关闭；生产即使拿到 manager 令牌也不能造演示数据。
+    demo_enabled: bool = False
+    #: None = 从 KITCHEN_ENV 计算一次；显式值便于嵌入/测试。
+    production: bool | None = None
 
 
 class AppState:
@@ -226,6 +225,13 @@ class AppState:
         auto_start: bool = False,
     ) -> None:
         self.config = config or AppStateConfig()
+        env_production = os.environ.get("KITCHEN_ENV", "").strip().lower() in (
+            "production", "prod")
+        self.production = env_production or bool(self.config.production)
+        env_demo = os.environ.get("KITCHEN_DEMO", "").strip().lower() in (
+            "1", "true", "yes", "on")
+        self.demo_enabled = not self.production and (
+            bool(self.config.demo_enabled) or env_demo)
         if time_scale is not None:
             self.config.time_scale = float(time_scale)
         if self.config.time_scale <= 0:
@@ -237,9 +243,39 @@ class AppState:
         self._last_tick_at: float | None = None
         self._events: deque[dict[str, Any]] = deque(maxlen=self.config.event_capacity)
         self._event_seq = 0
+        self._runtime_path = (
+            self.config.var_dir / "runtime_state.json"
+            if self.config.var_dir is not None else None
+        )
+        self._runtime_archive_path = (
+            self.config.var_dir / "runtime_orders_archive.jsonl"
+            if self.config.var_dir is not None else None
+        )
+        #: 事件游标的写前日志。普通事件仍合并刷快照，但序号先原子落盘，
+        #: 保证 os._exit/断电后不会复用旧序号。
+        self._event_seq_path = (
+            self.config.var_dir / "runtime_event_seq.wal"
+            if self.config.var_dir is not None else None
+        )
+        #: 互锁意图必须先于运行时快照落盘；重启时恢复快照再回放增量。
+        self._interlock_journal_path = (
+            self.config.var_dir / "runtime_interlocks.wal"
+            if self.config.var_dir is not None else None
+        )
+        self._archived_order_ids: set[int] = set()
+        self._archived_orders_dirty: set[int] = set()
+        self._archived_order_revisions: dict[int, int] = {}
+        self._restoring_runtime = False
+        self._runtime_lock = threading.RLock()
+        self._runtime_dirty = False
+        self._runtime_timer: threading.Timer | None = None
+        self._runtime_flush_interval = 0.2
+        self._runtime_stopped = False
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._online = bool(online)
+        self._vision_runtime = None
+        self._vision_last: dict[str, Any] | None = None
 
         var = self.config.var_dir
         if var is not None:
@@ -279,11 +315,9 @@ class AppState:
         if self.recorder is not None:
             self.repo.recorder = self.recorder
             self.staff_repo.recorder = self.recorder
-            self.orders = OrderService(
-                self.repo, clock=self.to_datetime, sink=self._persist_order,
-            )
-        else:
-            self.orders = OrderService(self.repo, clock=self.to_datetime)
+        self.orders = OrderService(
+            self.repo, clock=self.to_datetime, sink=self._persist_order,
+        )
         #: 基线物化结果（表 → 行数），写器未启用时为空字典
         self.baseline_written: dict[str, int] = {}
         self.admission = AdmissionController(self.staff_repo)
@@ -301,8 +335,13 @@ class AppState:
         # #12/#13：配菜称重 + SOP 分步 + 出餐门禁。TFT 工序屏的唯一入口。
         # 挂在运行时上（而不是每请求 new）是因为工序进度要跨请求保留。
         self.cooking = CookingBoard(
-            self.repo, self.orders, clock=self.to_datetime
+            self.repo, self.orders, clock=self.to_datetime,
         )
+        self.cooking.on_change = lambda: self._persist_runtime(sync=True)
+        self.board.on_change = lambda: self._persist_runtime(sync=True)
+        # 出餐门禁下沉到订单域：通用 /state 与专用 /cooking/serve 共用同一判据。
+        self.orders.ready_gate = self.cooking.blockers
+        self.orders.on_terminal = self.cooking.close
         # A23：过程执行域的看板接同一个写器（占用/工序/留样/消毒）
         if self.recorder is not None:
             self.board.recorder = self.recorder
@@ -322,7 +361,19 @@ class AppState:
         # provider 由环境变量决定（无 key 时为离线规则层，CI 不依赖网络）；
         # guest_journal 与 config_journal 同构，凭证类数据重启不丢。
         # 装配放在 customer 之后：register() 运行时会调用 guest.bind()。
+        # AI API 运行时配置：页面保存后落在 var/ai_api_config.json，
+        # 重启时先回放它再装配各域，保证"配置一次、重启仍生效"。
+        # 回放失败只告警、退回 .env/离线层，绝不让配置文件拖垮服务启动。
+        from ..ai.config import apply_config, config_path, load_config
+        self._ai_config_path = config_path(var)
         self.llm_provider = make_provider()
+        _saved_ai_config = load_config(self._ai_config_path)
+        if _saved_ai_config:
+            try:
+                apply_config(self.llm_provider, _saved_ai_config,
+                             path=self._ai_config_path, persist=False)
+            except ValueError as exc:
+                log.warning("回放 AI API 配置失败，使用环境变量/离线层：%s", exc)
         self.guest = GuestService(
             self, provider=self.llm_provider,
             journal_path=None if var is None else var / "guest_journal.jsonl",
@@ -345,11 +396,6 @@ class AppState:
             self, provider=self.llm_provider,
             journal_path=None if var is None else var / "compliance_journal.jsonl",
         )
-        # A28 多融合 AI 中枢（只读建议层）：与上面三域共用同一个 provider 实例，
-        # 配 key 后 anomaly/dispatch/compliance_qa 三场景一起切 live；无 key 走
-        # 各自的确定性离线规则。它不持有业务状态、不写业务表，摘掉不影响主链路。
-        from ..ai import AiService
-        self.ai = AiService(self, provider=self.llm_provider)
         self.duty = DutyGuard(
             self.admission, clock=self.monotonic, wall_clock=self.to_datetime
         )
@@ -360,8 +406,13 @@ class AppState:
             device_id=self.config.device_id,
             wall_clock=self.wall_epoch,
         )
-        self.supervisor = InterlockSupervisor()
+        self.supervisor = InterlockSupervisor(
+            controller=InterlockController(
+                clock=self.wall_epoch,
+                journal_path=self._interlock_journal_path,
+            ))
         self.controller: InterlockController = self.supervisor.controller
+        self._restore_runtime()
         self.health = SensorHealthMonitor(
             clock=self.monotonic,
             # 工单落库需要墙钟：时间戳存的是单调轴，写库前按开单当刻的
@@ -375,6 +426,7 @@ class AppState:
         self.rule_tickets = RuleTicketBoard(clock=self.wall_epoch)
         if self.recorder is not None:
             self.rule_tickets.recorder = self.recorder
+        self._recover_persisted_ids()
 
         # 队列与补传：var_dir 没给就落系统临时目录下的固定子目录，
         # **不用 tempfile.mkdtemp()**（本机 TEMP 是 8.3 短名，不可写）
@@ -406,6 +458,18 @@ class AppState:
         self.audit = AuditLog(
             None if var is None else var / "audit.jsonl", clock=self.wall_epoch,
             sql_sink=None if self.recorder is None else self.recorder.append_audit,
+        )
+        self.order_dispatch = DispatchOrderService(
+            self.orders, audit=self.audit, events=self,
+        )
+        from ..ai import AiService
+        self.ai = AiService(
+            self, provider=self.llm_provider, dispatch_orders=self.order_dispatch,
+            ticket_commands=ApiTicketCommands(self),
+            guest_reviews=ApiGuestReview(self),
+            dish_commands=ApiDishCommands(self),
+            anomaly_facts=ApiAnomalyFacts(self),
+            dispatch_facts=ApiDispatchFacts(self),
         )
         # 演示数据：订单、消毒会话、工单。单独一步，方便测试只装空壳
         self.demo = _DemoSeed(self)
@@ -477,8 +541,8 @@ class AppState:
     def set_time_scale(self, scale: float) -> dict[str, Any]:
         """改加速因子。**要把已经流逝的时间按旧因子结清**，否则历史会被重算。"""
         scale = float(scale)
-        if scale <= 0:
-            raise ValueError("time_scale 必须为正")
+        if not 1 <= scale <= 3600:
+            raise ValueError("time_scale 必须在 1~3600 之间")
         with self._lock:
             elapsed = self.monotonic()
             self._wall_base = self.wall_epoch() - elapsed * scale
@@ -558,6 +622,16 @@ class AppState:
         if self.scheduler is not None:
             self.scheduler.stop()
             self.scheduler = None
+        with self.orders.state_lock, self._runtime_lock:
+            self._runtime_stopped = True
+            timer = self._runtime_timer
+            self._runtime_timer = None
+            if timer is not None:
+                timer.cancel()
+            try:
+                self._flush_runtime_locked()
+            except Exception:
+                log.exception("停止时运行态刷盘失败")
         if self.recorder is not None:
             self.recorder.close()
             self.recorder = None
@@ -583,7 +657,10 @@ class AppState:
             moment = self.monotonic()
             wall = self.wall_epoch()
             frame = dict(metrics) if metrics is not None else self.demo.frame(moment)
+            interlock_revision = self.controller.revision
             step = self.offline.tick(frame, now=moment, wall_epoch=wall)
+            if self.controller.revision != interlock_revision:
+                self._persist_runtime(sync=True)
             self.telemetry.push(wall, frame)
             if self.recorder is not None:
                 self.recorder.record_frame(frame, datetime.fromtimestamp(wall, CST))
@@ -603,6 +680,8 @@ class AppState:
         for verdict in step.guard_verdicts:
             self._emit("guard", {
                 "rule_id": verdict.rule_id, "event": verdict.event,
+                "metric": verdict.metric, "value": verdict.value,
+                "raw": verdict.raw, "level": verdict.level,
                 "message": verdict.message, "actions": list(verdict.actions),
             })
         # 规则告警工单（P1-1）：`ticket` 只在 fired/latched 时非空；released
@@ -634,16 +713,632 @@ class AppState:
             self.health.escalate(ticket.id, now=moment)
             self._emit("fault-escalate", ticket.to_payload())
 
-    def _emit(self, kind: str, body: dict[str, Any]) -> dict[str, Any]:
-        self._event_seq += 1
-        row = {
-            "seq": self._event_seq,
-            "kind": kind,
-            "ts": round(self.wall_epoch(), 3),
-            "time": self.to_datetime().strftime("%H:%M:%S"),
-            **body,
+    def _recover_persisted_ids(self) -> None:
+        """Align all producers before the server starts accepting requests."""
+        if self.recorder is None:
+            self.rule_tickets.recover_high_water(
+                row.order_no for row in self.rule_tickets.tickets())
+            self.health.recover_high_water(
+                f"WO-SF-{row.id:04d}" for row in self.health.tickets())
+            self.disinfection.recover_high_water(
+                row.order_no for row in self.disinfection.tickets)
+            self.retention.recover_high_water(
+                row.order_no for row in self.retention.tasks)
+            return
+        try:
+            with self.recorder._lock:
+                row = self.recorder.conn.query(
+                    "SELECT COALESCE(MAX(id), 0) FROM station_occupancy", [])[0]
+            self.board.recover_high_water(int(row[0] or 0))
+        except Exception as exc:
+            raise RuntimeError("工位占用 ID 高水位恢复失败，拒绝启动") from exc
+        try:
+            order_id, item_id = self.recorder.order_id_bounds()
+            self.orders.align_ids(order_id, item_id)
+        except Exception as exc:
+            raise RuntimeError("订单 ID 高水位恢复失败，拒绝启动") from exc
+        self.rule_tickets.recover_high_water()
+        self.health.recover_high_water()
+        self.disinfection.recover_high_water()
+        self.retention.recover_high_water()
+
+    def _restore_runtime(self) -> None:
+        # 与所有运行时写路径保持一致：先订单状态锁，再运行时锁。
+        with self.orders.state_lock, self._runtime_lock:
+            self._restore_runtime_locked()
+
+    def _restore_runtime_locked(self) -> None:
+        if self._runtime_path is None and self.recorder is None:
+            return
+        snapshot_exists = bool(self._runtime_path and self._runtime_path.exists())
+        archive_exists = bool(self._runtime_archive_path and self._runtime_archive_path.exists())
+        cursor_exists = bool(self._event_seq_path and self._event_seq_path.exists())
+        journal_exists = bool(
+            self._interlock_journal_path and self._interlock_journal_path.exists())
+        if (not snapshot_exists and not archive_exists and not cursor_exists
+                and not journal_exists and self.recorder is None):
+            return
+        replayed = 0
+        try:
+            archived = self._load_runtime_archive()
+            snapshot = (json.loads(self._runtime_path.read_text(encoding="utf-8"))
+                        if snapshot_exists else {})
+            data = self._merge_runtime_sources(archived, snapshot)
+            if self.recorder is not None:
+                data = self._merge_db_order_runtime(self.recorder.order_runtime(), data)
+            cursor_seq = self._load_event_seq()
+            self._restoring_runtime = True
+            self.orders.restore_runtime(data.get("orders") or {})
+            self.controller.restore_runtime(data.get("interlocks") or {})
+            replayed = self.controller.replay_trip_intents()
+            self.cooking.restore_runtime(data.get("cooking") or [])
+            self.board.restore_runtime(data.get("occupancy") or [])
+            self._event_seq = max(
+                self._event_seq, int(data.get("event_seq") or 0), cursor_seq)
+            for row in data.get("customers") or []:
+                key = str(row.get("token_sha256") or "")
+                if len(key) == 64:
+                    self.customer._orders[key] = {
+                        int(order_id) for order_id in row.get("orders") or []
+                        if int(order_id) in self.orders._orders
+                    }
+            restored_profiles: dict[str, tuple[tuple, dict[str, Any]]] = {}
+            for order in sorted(self.orders.orders(), key=lambda row: row.id):
+                for event in self.orders.events(order.id):
+                    detail = event.detail
+                    customer_key = str(detail.get("customer_key") or "")
+                    if len(customer_key) != 64:
+                        continue
+                    self.customer._orders.setdefault(customer_key, set()).add(order.id)
+                    action = detail.get("action")
+                    if action not in {"place", "customer_table"}:
+                        continue
+                    profile = {
+                        "table_id": (detail.get("table_id") if action == "customer_table"
+                                     else order.table_id),
+                        "customer_ref": detail.get("customer_ref"),
+                        "guest_key": detail.get("guest_key"),
+                    }
+                    rank = (order.id, int(detail.get("_event_seq") or 0))
+                    previous = restored_profiles.get(customer_key)
+                    if previous is None or rank >= previous[0]:
+                        restored_profiles[customer_key] = (rank, profile)
+            for customer_key, (_, profile) in restored_profiles.items():
+                # 有订单后，改桌与下单都先写 DB；DB 会话事实必须覆盖可能更旧的 journal。
+                self.customer._profiles[customer_key] = profile
+            log.info("运行态恢复：%d 单 / %d 道在制工序 / 事件游标 %d",
+                     len(self.orders.orders()), len(self.cooking.export_runtime()), self._event_seq)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            log.error("运行态恢复失败，拒绝按不完整状态启动：%s", exc)
+            raise
+        finally:
+            self._restoring_runtime = False
+        if replayed:
+            # WAL 已回放但快照仍是旧 revision；立即收口，避免下次重启重复回放。
+            self._persist_runtime(sync=True)
+
+    def _merge_db_order_runtime(self, database: dict, snapshot: dict) -> dict:
+        """数据库是已提交事实源；按版本合并，并按事件流重放订单/子项状态。"""
+        data = dict(snapshot)
+        payload = snapshot.get("orders") or {}
+        current = {int(row["id"]): row for row in payload.get("orders") or []}
+        events_by_order: dict[int, list[dict]] = {}
+        for event in payload.get("events") or []:
+            events_by_order.setdefault(int(event["order_id"]), []).append(event)
+        db_orders = {int(row["id"]): row for row in database.get("orders") or []}
+        db_events: dict[int, list[dict]] = {}
+        placements: dict[int, dict] = {}
+        for event in database.get("events") or []:
+            order_id = int(event["order_id"])
+            db_events.setdefault(order_id, []).append(event)
+            if (event.get("detail") or {}).get("action") == "place":
+                placements[order_id] = event["detail"]
+        db_idem = {
+            (str(row.get("channel") or ""), str(row.get("event_id") or "")): row
+            for row in database.get("idem") or []
         }
-        self._events.append(row)
+        snapshot_idem = {
+            (str(row.get("channel") or ""), str(row.get("event_id") or "")): row
+            for row in payload.get("idem") or []
+        }
+        tentative_keys = {key for key, row in snapshot_idem.items()
+                          if row.get("committed", True) is False}
+        db_event_keys = {
+            (str(event.get("channel") or "tft"), str(event.get("client_event_id") or ""))
+            for event in database.get("events") or [] if event.get("client_event_id")
+        }
+        selected_db: set[int] = set()
+        for order_id, row in db_orders.items():
+            old = current.get(order_id)
+            if old is not None and int(old.get("version") or 0) > int(row.get("version") or 0):
+                continue
+            placement = placements.get(order_id) or {}
+            snapshots = {int(item["id"]): item for item in placement.get("item_snapshots") or []}
+            events = [OrderEvent(
+                order_id=order_id,
+                from_state=str(event.get("from_state") or ""),
+                to_state=str(event.get("to_state") or ""),
+                ts=parse_datetime(event.get("ts")),
+                actor=str(event.get("actor") or ""),
+                channel=str(event.get("channel") or "tft"),
+                client_event_id=event.get("client_event_id"),
+                detail=dict(event.get("detail") or {}),
+            ) for event in db_events.get(order_id, [])]
+            replayed = replay_events(events)
+            if events:
+                row["state"] = replayed["state"].value
+                row["version"] = max(int(row.get("version") or 0), len(events))
+            for item in row.get("items") or []:
+                item_state = replayed["items"].get(int(item["id"]))
+                if item_state is not None:
+                    item["state"] = item_state.value
+                if int(item["id"]) in replayed["stations"]:
+                    item["station_id"] = replayed["stations"][int(item["id"])]
+                saved = snapshots.get(int(item["id"]), {})
+                try:
+                    dish = self.repo.dish(int(item["dish_id"]))
+                except Exception:
+                    dish = None
+                item.setdefault("dish_name", saved.get("dish_name") or getattr(dish, "name", ""))
+                item.setdefault("recipe_id", saved.get("recipe_id"))
+                item.setdefault("unit_price", saved.get("unit_price", getattr(dish, "price", 0.0)))
+                item.setdefault("note", "")
+            profile = self.customer._profiles.get(str(placement.get("customer_key") or "")) or {}
+            if row.get("customer_ref") is None:
+                row["customer_ref"] = placement.get("customer_ref") or profile.get("customer_ref")
+            if row.get("guest_key") is None:
+                row["guest_key"] = placement.get("guest_key") or profile.get("guest_key")
+            if old is not None:
+                for key in ("customer_ref", "guest_key"):
+                    if row.get(key) is None:
+                        row[key] = old.get(key)
+            current[order_id] = row
+            selected_db.add(order_id)
+            if int(row.get("version") or 0) >= int((old or {}).get("version") or 0):
+                merged_events = list(db_events.get(order_id, []))
+                db_event_by_key = {
+                    (str(event.get("channel") or "tft"),
+                     str(event.get("client_event_id") or "")): event
+                    for event in merged_events if event.get("client_event_id")
+                }
+                snapshot_events = events_by_order.get(order_id, [])
+
+                def event_signature(row: dict) -> tuple:
+                    detail = dict(row.get("detail") or {})
+                    detail.pop("_event_seq", None)
+                    return (
+                        int(row["order_id"]), str(row.get("from_state") or ""),
+                        str(row.get("to_state") or ""), str(row.get("actor") or ""),
+                        str(row.get("channel") or "tft"),
+                        str(row.get("client_event_id") or ""),
+                        parse_datetime(row.get("ts")).replace(microsecond=0),
+                        json.dumps(detail, ensure_ascii=False, sort_keys=True, default=str),
+                    )
+
+                db_matches: dict[int, dict] = {}
+                matched_db_ids: set[int] = set()
+                for snapshot_index, snapshot_event in enumerate(snapshot_events):
+                    key = (str(snapshot_event.get("channel") or "tft"),
+                           str(snapshot_event.get("client_event_id") or ""))
+                    matched = db_event_by_key.get(key) if snapshot_event.get("client_event_id") else None
+                    if matched is None:
+                        signature = event_signature(snapshot_event)
+                        matched = next((row for row in merged_events
+                                        if id(row) not in matched_db_ids
+                                        and event_signature(row) == signature), None)
+                    if matched is not None:
+                        db_matches[snapshot_index] = matched
+                        matched_db_ids.add(id(matched))
+                snapshot_to_merged = dict(db_matches)
+
+                for index, event in enumerate(snapshot_events):
+                    key = (str(event.get("channel") or "tft"),
+                           str(event.get("client_event_id") or ""))
+                    if (not event.get("client_event_id") or key not in tentative_keys
+                            or key in db_event_keys):
+                        continue
+                    sequence = (event.get("detail") or {}).get("_event_seq")
+                    position = None
+                    if sequence is not None:
+                        position = next((
+                            index for index, existing in enumerate(merged_events)
+                            if (existing.get("detail") or {}).get("_event_seq") is not None
+                            and int((existing.get("detail") or {})["_event_seq"]) > int(sequence)
+                        ), None)
+                    if position is None:
+                        later = next((db_matches[later_index]
+                                      for later_index in range(index + 1, len(snapshot_events))
+                                      if later_index in db_matches), None)
+                        previous = next((snapshot_to_merged[previous_index]
+                                         for previous_index in range(index - 1, -1, -1)
+                                         if previous_index in snapshot_to_merged), None)
+                        if later is not None:
+                            position = next(i for i, row in enumerate(merged_events) if row is later)
+                        else:
+                            event_time = parse_datetime(event.get("ts")).replace(microsecond=0)
+                            position = next((
+                                i for i, row in enumerate(merged_events)
+                                if parse_datetime(row.get("ts")).replace(microsecond=0) >= event_time
+                            ), len(merged_events))
+                            if previous is not None:
+                                previous_position = next(
+                                    i for i, row in enumerate(merged_events) if row is previous)
+                                position = max(position, previous_position + 1)
+                    merged_events.insert(position, event)
+                    snapshot_to_merged[index] = event
+                events_by_order[order_id] = merged_events
+                if len(merged_events) != len(db_events.get(order_id, [])):
+                    replayed = replay_events([
+                        OrderEvent(
+                            order_id=order_id, from_state=str(event.get("from_state") or ""),
+                            to_state=str(event.get("to_state") or ""),
+                            ts=parse_datetime(event.get("ts")),
+                            actor=str(event.get("actor") or ""),
+                            channel=str(event.get("channel") or "tft"),
+                            client_event_id=event.get("client_event_id"),
+                            detail=dict(event.get("detail") or {}),
+                        ) for event in merged_events
+                    ])
+                    row["state"] = replayed["state"].value
+                    row["version"] = max(int(row.get("version") or 0), len(merged_events))
+                    for item in row.get("items") or []:
+                        item_state = replayed["items"].get(int(item["id"]))
+                        if item_state is not None:
+                            item["state"] = item_state.value
+                        if int(item["id"]) in replayed["stations"]:
+                            item["station_id"] = replayed["stations"][int(item["id"])]
+        merged_idem = {key: row for key, row in snapshot_idem.items()
+                       if int(row["order_id"]) not in selected_db or key in tentative_keys}
+        merged_idem.update(db_idem)
+        data["orders"] = {
+            **payload,
+            "orders": [current[key] for key in sorted(current)],
+            "events": [event for key in sorted(events_by_order) for event in events_by_order[key]],
+            "idem": list(merged_idem.values()),
+        }
+        data["orders"]["next_order"] = max(int(payload.get("next_order") or 0),
+                                           int(database.get("next_order") or 0))
+        data["orders"]["next_item"] = max(int(payload.get("next_item") or 0),
+                                          int(database.get("next_item") or 0))
+        data["next_order"] = data["orders"]["next_order"]
+        data["next_item"] = data["orders"]["next_item"]
+        return data
+
+    @staticmethod
+    def _parse_runtime_archive_line(line: str) -> tuple[int, dict[str, Any]]:
+        """解析一条完整归档记录，校验后续合并代码依赖的字段。"""
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise TypeError("归档行不是对象")
+        order = row["order"]
+        if not isinstance(order, dict):
+            raise TypeError("归档 order 不是对象")
+        def exact_int(value: Any, field: str) -> int:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"归档 {field} 必须是整数")
+            return value
+
+        order_id = exact_int(order["id"], "order.id")
+        events = row.get("events", [])
+        idem = row.get("idem", [])
+        if not isinstance(events, list) or not isinstance(idem, list):
+            raise TypeError("归档 events/idem 必须是数组")
+        for event in events:
+            if not isinstance(event, dict):
+                raise TypeError("归档 events 必须逐项为对象")
+            if exact_int(event["order_id"], "event.order_id") != order_id:
+                raise ValueError("归档 event 的 order_id 与父订单不一致")
+            if not isinstance(event["from_state"], str) or not event["from_state"].strip():
+                raise ValueError("归档 event 缺少 from_state")
+            if not isinstance(event["to_state"], str) or not event["to_state"].strip():
+                raise ValueError("归档 event 缺少 to_state")
+            parse_datetime(str(event["ts"]))
+            detail = event.get("detail")
+            if detail is not None and not isinstance(detail, dict):
+                raise TypeError("归档 event 的 detail 必须是对象")
+            if isinstance(detail, dict):
+                for field in ("_event_seq", "item_id", "station_id", "urge_count"):
+                    if field in detail and detail[field] is not None:
+                        exact_int(detail[field], f"event.detail.{field}")
+        for item in idem:
+            if not isinstance(item, dict):
+                raise TypeError("归档 idem 必须逐项为对象")
+            if exact_int(item["order_id"], "idem.order_id") != order_id:
+                raise ValueError("归档 idem 的 order_id 与父订单不一致")
+            if not isinstance(item.get("channel"), str) or not item["channel"].strip():
+                raise ValueError("归档 idem 缺少 channel")
+            if not isinstance(item.get("event_id"), str) or not item["event_id"].strip():
+                raise ValueError("归档 idem 缺少 event_id")
+            if "committed" in item and not isinstance(item["committed"], bool):
+                raise TypeError("归档 idem 的 committed 必须是布尔值")
+        event_seq = exact_int(row.get("event_seq", 0), "event_seq")
+        if event_seq < 0:
+            raise ValueError("归档 event_seq 不能为负数")
+        return order_id, {
+            "order": order, "events": events, "idem": idem, "event_seq": event_seq,
+        }
+
+    def _load_runtime_archive(self) -> dict[str, Any]:
+        """读取追加式已完成订单归档；无换行结尾的崩溃残留不算已提交记录。"""
+        empty: dict[str, Any] = {"orders": [], "events": [], "idem": [], "event_seq": 0}
+        if self._runtime_archive_path is None or not self._runtime_archive_path.exists():
+            return empty
+        orders: dict[int, dict] = {}
+        events: dict[int, list[dict]] = {}
+        idem: dict[int, list[dict]] = {}
+        event_seq = 0
+        lines = self._runtime_archive_path.read_bytes().splitlines(keepends=True)
+        for line_no, raw in enumerate(lines, 1):
+            if not raw.endswith(b"\n"):
+                log.warning("发现未写完的订单归档行 %d，忽略其余后缀", line_no)
+                break
+            try:
+                line = raw.decode("utf-8")
+                if not line.strip():
+                    continue
+                order_id, row = self._parse_runtime_archive_line(line)
+            except (UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                log.warning("发现损坏的订单归档行 %d，忽略其余后缀：%s", line_no, exc)
+                break
+            orders[order_id] = row["order"]
+            events[order_id] = row["events"]
+            idem[order_id] = row["idem"]
+            event_seq = max(event_seq, row["event_seq"])
+        self._archived_order_ids = set(orders)
+        return {
+            "orders": list(orders.values()),
+            "events": [event for rows in events.values() for event in rows],
+            "idem": [row for rows in idem.values() for row in rows],
+            "event_seq": event_seq,
+        }
+
+    def _truncate_runtime_archive(self, length: int) -> None:
+        path = self._runtime_archive_path
+        if path is None:
+            return
+        with path.open("r+b") as stream:
+            stream.truncate(length)
+            stream.flush()
+            os.fsync(stream.fileno())
+        self._fsync_directory(path.parent)
+
+    def _repair_runtime_archive_tail(self) -> int:
+        """截到最后一个完整有效 JSONL 记录，保留前缀并返回可追加的字节边界。"""
+        path = self._runtime_archive_path
+        if path is None or not path.exists():
+            return 0
+        data = path.read_bytes()
+        valid_end = 0
+        for raw in data.splitlines(keepends=True):
+            if not raw.endswith(b"\n"):
+                break
+            try:
+                line = raw.decode("utf-8")
+                if not line.strip():
+                    valid_end += len(raw)
+                    continue
+                self._parse_runtime_archive_line(line)
+            except (UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+                break
+            valid_end += len(raw)
+        if valid_end != len(data):
+            log.warning("修复订单归档 torn tail：保留 %d/%d 字节", valid_end, len(data))
+            self._truncate_runtime_archive(valid_end)
+        return valid_end
+
+    @staticmethod
+    def _merge_runtime_sources(archived: dict, snapshot: dict) -> dict:
+        """按订单版本合并归档与快照，避免替换快照前崩溃时旧状态回退。"""
+        snapshot_orders_payload = snapshot.get("orders") or {}
+        snapshot_orders = {
+            int(row["id"]): row for row in snapshot_orders_payload.get("orders") or []
+        }
+        archived_orders = {
+            int(row["id"]): row for row in archived.get("orders", [])
+        }
+        merged_orders = {**archived_orders, **snapshot_orders}
+        for order_id in archived_orders.keys() & snapshot_orders.keys():
+            archived_row = archived_orders[order_id]
+            snapshot_row = snapshot_orders[order_id]
+            if (int(archived_row.get("version") or 0), str(archived_row.get("updated_at") or "")) > (
+                    int(snapshot_row.get("version") or 0), str(snapshot_row.get("updated_at") or "")):
+                merged_orders[order_id] = archived_row
+        snapshot_ids = set(snapshot_orders)
+        archived_ids = set(archived_orders)
+        newer_archived_ids = {
+            order_id for order_id in archived_ids & snapshot_ids
+            if merged_orders[order_id] is archived_orders[order_id]
+        }
+        excluded_snapshot_ids = newer_archived_ids
+        data = dict(snapshot)
+        data["event_seq"] = max(
+            int(snapshot.get("event_seq") or 0), int(archived.get("event_seq") or 0))
+        data["orders"] = {
+            **snapshot_orders_payload,
+            "orders": [merged_orders[key] for key in sorted(merged_orders)],
+            "events": [
+                row for row in archived.get("events", [])
+                if int(row.get("order_id")) not in snapshot_ids
+                or int(row.get("order_id")) in newer_archived_ids
+            ] + [
+                row for row in snapshot_orders_payload.get("events", [])
+                if int(row.get("order_id")) not in excluded_snapshot_ids
+            ],
+            "idem": [
+                row for row in archived.get("idem", [])
+                if int(row.get("order_id")) not in snapshot_ids
+                or int(row.get("order_id")) in newer_archived_ids
+            ] + [
+                row for row in snapshot_orders_payload.get("idem", [])
+                if int(row.get("order_id")) not in excluded_snapshot_ids
+            ],
+        }
+        return data
+
+    def _persist_runtime(self, *, sync: bool = False) -> None:
+        """Coalesce telemetry/event snapshots; order commits and stop stay synchronous."""
+        with self.orders.state_lock, self._runtime_lock:
+            if self._runtime_path is None or self._restoring_runtime:
+                return
+            self._runtime_dirty = True
+            if not sync:
+                self._schedule_runtime_flush()
+                return
+            self._flush_runtime_locked()
+
+    def _schedule_runtime_flush(self) -> None:
+        if self._runtime_timer is not None or self._runtime_stopped:
+            return
+        self._runtime_timer = threading.Timer(
+            self._runtime_flush_interval, self._flush_runtime)
+        self._runtime_timer.daemon = True
+        self._runtime_timer.start()
+
+    def _flush_runtime(self) -> None:
+        with self.orders.state_lock, self._runtime_lock:
+            self._runtime_timer = None
+            if self._runtime_path is None or self._restoring_runtime:
+                return
+            try:
+                self._flush_runtime_locked()
+            except Exception:
+                # Timer 线程不能因一次磁盘故障静默死亡；dirty 保留待下轮重试。
+                log.warning("运行态延迟刷盘失败", exc_info=True)
+
+    def _flush_runtime_locked(self) -> None:
+        if not self._runtime_dirty:
+            return
+        all_orders = self.orders.orders()
+        if self._runtime_archive_path is not None:
+            closing_ids = {
+                order.id for order in all_orders
+                if order.state.value in {"served", "cancelled"}
+                and order.id not in self._archived_order_ids
+            }
+            changed_archived_ids = self._archived_orders_dirty & {
+                order.id for order in all_orders
+            }
+            archive_ids = closing_ids | changed_archived_ids
+            if archive_ids:
+                self._archive_closed_orders(self.orders.export_runtime(archive_ids))
+                self._archived_orders_dirty.difference_update(changed_archived_ids)
+        active_ids = {
+            order.id for order in all_orders
+            if order.id not in self._archived_order_ids
+        }
+        orders_runtime = self.orders.export_runtime(active_ids)
+        data = {
+            "event_seq": self._event_seq,
+            "orders": orders_runtime,
+            "cooking": self.cooking.export_runtime(),
+            "occupancy": self.board.export_runtime(),
+            "interlocks": self.controller.export_runtime(),
+            "customers": [
+                {"token_sha256": key, "orders": sorted(order_ids)}
+                for key, order_ids in self.customer._orders.items()
+            ],
+        }
+        temporary = self._runtime_path.with_suffix(".tmp")
+        try:
+            with temporary.open("w", encoding="utf-8") as stream:
+                json.dump(data, stream, ensure_ascii=False, default=str)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(self._runtime_path)
+            self._fsync_directory(self._runtime_path.parent)
+        except Exception:
+            self._runtime_dirty = True
+            log.warning("运行态快照写入失败（保留旧快照）", exc_info=True)
+            raise
+        self._runtime_dirty = False
+
+    def _archive_closed_orders(self, orders_runtime: dict) -> None:
+        """已完成订单移到追加式归档，主快照不再随历史体积增长。"""
+        if self._runtime_archive_path is None:
+            return
+        closed = [row for row in orders_runtime.get("orders", [])
+                  if str(row.get("state")) in {"served", "cancelled"}]
+        if not closed:
+            return
+        closed_ids = {int(row["id"]) for row in closed}
+        records = [{
+            "order": row,
+            "event_seq": self._event_seq,
+            "events": [event for event in orders_runtime.get("events", [])
+                       if int(event["order_id"]) == int(row["id"])],
+            "idem": [item for item in orders_runtime.get("idem", [])
+                     if int(item["order_id"]) == int(row["id"])],
+        } for row in closed]
+        self._runtime_archive_path.parent.mkdir(parents=True, exist_ok=True)
+        # 先完成序列化，避免第 N 条 JSON 失败时前 N-1 条已成为半次提交。
+        payload = b"".join(
+            (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
+            for record in records
+        )
+        prior_length = self._repair_runtime_archive_tail()
+        try:
+            with self._runtime_archive_path.open("ab") as stream:
+                written = stream.write(payload)
+                if written != len(payload):
+                    raise OSError(f"订单归档短写：{written}/{len(payload)} 字节")
+                stream.flush()
+                os.fsync(stream.fileno())
+            self._fsync_directory(self._runtime_archive_path.parent)
+        except Exception:  # noqa: BLE001 - 写、flush、fsync 任一失败都回滚本次追加
+            try:
+                self._truncate_runtime_archive(prior_length)
+            except Exception:  # noqa: BLE001 - 保留原始写错误，另行暴露回滚失败
+                log.exception("订单归档部分写入回滚失败（目标长度 %d）", prior_length)
+            raise
+        self._archived_order_ids.update(closed_ids)
+        for order_id in closed_ids:
+            self._archived_order_revisions[order_id] = (
+                self._archived_order_revisions.get(order_id, 0) + 1)
+
+    @staticmethod
+    def _fsync_directory(path: Path) -> None:
+        if os.name == "nt":
+            return
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _load_event_seq(self) -> int:
+        if self._event_seq_path is None or not self._event_seq_path.exists():
+            return 0
+        value = int(self._event_seq_path.read_text(encoding="utf-8").strip())
+        if value < 0:
+            raise ValueError("事件游标不能为负数")
+        return value
+
+    def _persist_event_seq(self, value: int) -> None:
+        """先落游标再暴露事件；避免延迟快照期间立即崩溃造成序号回退。"""
+        if self._event_seq_path is None:
+            return
+        temporary = self._event_seq_path.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as stream:
+            stream.write(f"{value}\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, self._event_seq_path)
+        self._fsync_directory(self._event_seq_path.parent)
+
+    def _emit(self, kind: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.orders.state_lock, self._runtime_lock:
+            next_seq = self._event_seq + 1
+            self._persist_event_seq(next_seq)
+            self._event_seq = next_seq
+            row = {
+                "seq": self._event_seq,
+                "kind": kind,
+                "ts": round(self.wall_epoch(), 3),
+                "time": self.to_datetime().strftime("%H:%M:%S"),
+                **body,
+            }
+            self._events.append(row)
+            self._persist_runtime()
         if self.recorder is not None:
             self.recorder.record_event(kind, row, self.to_datetime())
         return row
@@ -660,21 +1355,53 @@ class AppState:
         return self._emit(kind, merged)
 
     def _persist_order(self, order: Any, event: Any) -> None:
-        """订单写路径的落库旁路（A23）：每条 order_events 落地时，
-        订单/子项快照 UPSERT + 事件追加。失败在写器内计数，不抛。"""
+        """原子提交订单与事件；运行态 JSON 只是可延迟重建的缓存。"""
         if self.recorder is None:
+            if order.id in self._archived_order_ids:
+                self._archived_orders_dirty.add(order.id)
+            archive_revision = self._archived_order_revisions.get(order.id, 0)
+            try:
+                self._persist_runtime(sync=True)
+            except Exception:
+                if self._archived_order_revisions.get(order.id, 0) == archive_revision:
+                    raise
+                log.exception("订单归档已提交，但运行态快照写入失败（保留待重试）")
             return
-        self.recorder.persist_order(order)
-        self.recorder.append_order_event(event)
+        if not self.recorder.persist_order_with_event(order, event):
+            raise OSError("订单与事件提交落库失败")
+        if order.id in self._archived_order_ids:
+            self._archived_orders_dirty.add(order.id)
+        try:
+            self._persist_runtime(sync=True)
+        except Exception:
+            # 数据库已提交：再抛错会让幂等重试重复插入事件。保留 dirty，由后续
+            # 定时刷盘或 stop() 重试，不能把已提交事务伪装成失败。
+            log.exception("订单已落库，但运行态快照写入失败（保留待重试）")
 
     def journal_config(self, record: dict[str, Any]) -> bool:
         """配置写操作落盘（跨重启重放）。写失败返回 False，由调用方提示。"""
         return append_journal(self._journal_path, record)
 
-    def events(self, since: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+    def events(self, since: int | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """无游标取最近 N 条；有游标按 seq 升序取首批，避免积压跳号。"""
         with self._lock:
+            if since is None:
+                rows = list(self._events)
+                return rows[-limit:] if limit > 0 else rows
             rows = [row for row in self._events if row["seq"] > int(since)]
-        return rows[-limit:] if limit > 0 else rows
+            return rows[:limit] if limit > 0 else rows
+
+    @property
+    def anomaly_facts(self):
+        return self.ai.anomaly_facts
+
+    @property
+    def dispatch_facts(self):
+        return self.ai.dispatch_facts
+
+    @property
+    def device_id(self) -> str:
+        return self.config.device_id
 
     @property
     def event_seq(self) -> int:
@@ -711,8 +1438,22 @@ class AppState:
             return self._overview()
 
     def _overview(self) -> dict[str, Any]:
-        channels = self.controller.snapshot()
+        # 必须走 supervisor：它保留已回落触发源，controller 的快照只有当前源。
+        channels = self.supervisor.channel_view()
         degrade = self.degrade()
+        moment = self.wall_epoch()
+        recent_events = self.events(limit=200)
+        for name, row in channels.items():
+            sources = set(row.get("sources", {})) | set(row.get("last_sources", []))
+            related = [event for event in recent_events
+                       if event.get("rule_id") in sources
+                       or (event.get("kind") == "channel" and event.get("channel") == name)]
+            if related:
+                row["last_event"] = related[-1]
+        telemetry = self.telemetry.latest()
+        for row in telemetry.values():
+            row["age_sec"] = None if row["ts"] is None else round(max(0.0, moment - row["ts"]), 1)
+            row["stale"] = row["ts"] is None or row["age_sec"] > 10
         return {
             "device_id": self.config.device_id,
             "server_time": self.to_datetime().isoformat(timespec="seconds"),
@@ -723,7 +1464,28 @@ class AppState:
             "profile": self.runtime.engine.profile,
             "channels": channels,
             "degrade": degrade,
-            "telemetry": self.telemetry.latest(),
+            "telemetry": telemetry,
+            "recent_events": recent_events,
+            "pending_tickets": [
+                {**ticket.to_payload(), "id": f"rule-{ticket.id}"}
+                for ticket in self.rule_tickets.tickets(open_only=True)
+            ] + [
+                {**ticket.to_payload(), "source": "sensor"}
+                for ticket in self.health.tickets(open_only=True)
+            ] + [
+                {"id": f"dis-{record.id}", "state": record.state,
+                 "level": 2 if record.state == "failed" else 1,
+                 "message": record.describe(), "source": "disinfection"}
+                for record in self.disinfection.records if not record.passed
+            ] + [
+                {"id": f"rw-{ticket.id}", "state": ticket.state,
+                 "level": 2, "message": ticket.describe(), "source": "disinfection"}
+                for ticket in self.disinfection.tickets if ticket.state != "closed"
+            ],
+            "environment": {
+                "demo_enabled": self.demo_enabled,
+                "time_scale": self.config.time_scale,
+            },
             "counts": {
                 "orders_open": len(self.orders.open_orders()),
                 "queue": len(self.queue),
@@ -737,24 +1499,150 @@ class AppState:
                 "tripped": list(self.offline.guards.tripped()),
                 "snapshot": self.offline.guards.snapshot(),
             },
+            "metric_limits": self._metric_limits(),
+            "disinfection_active": self._disinfection_active(),
             "event_seq": self._event_seq,
         }
+
+    def _metric_limits(self) -> dict[str, dict[str, Any]]:
+        """读数旁显示实际生效判据；没有范围规则的电流不伪造正常区间。"""
+        result: dict[str, dict[str, Any]] = {}
+        for rule in self.runtime.engine.get_rules():
+            if not rule.enabled or not rule.accepts_profile(
+                    self.runtime.engine.profile, self.runtime.engine.dataset):
+                continue
+            row = result.setdefault(rule.metric, {"rules": []})
+            row["rules"].append({
+                "id": rule.id, "op": rule.op, "threshold": rule.threshold,
+                "lower": rule.lower, "upper": rule.upper,
+                "level": rule.level, "bound_text": rule.describe_bound(),
+            })
+            if rule.op == ">":
+                row["max"] = rule.threshold if "max" not in row else min(row["max"], rule.threshold)
+            elif rule.op == "<":
+                row["min"] = rule.threshold if "min" not in row else max(row["min"], rule.threshold)
+            elif rule.op == "in":
+                row.update(min=rule.lower, max=rule.upper)
+        # 保护阈值是独立事实；states() 未采样时为空，也必须给出。
+        policy = self.offline.guards.policy
+        for metric, threshold in (
+            (policy.gas_metric, policy.gas_surge_abs),
+            (policy.hood_metric, policy.hood_overheat),
+            (policy.sterilize_metric, policy.sterilize_overheat),
+        ):
+            row = result.setdefault(metric, {"rules": []})
+            row["protection_max"] = min(row["protection_max"], threshold) if "protection_max" in row else threshold
+        result.setdefault("sct_current", {
+            "note": "仅 0 A 不能判故障：需结合排风指令与设备反馈核验",
+        })
+        return result
+
+    def _disinfection_active(self) -> dict[str, Any] | None:
+        session = self.disinfection._active(None)
+        if session is None:
+            return None
+        record = session.record
+        return {
+            "id": record.id, "state": record.state,
+            "cumulative_sec": round(record.cumulative_sec, 1),
+            "remaining_sec": round(session.remaining_sec, 1),
+            "target_c": session.policy.target_c, "hold_c": session.policy.hold_c,
+            "note": (f"仅 {session.policy.target_c:g}~{session.policy.hold_c:g}℃ "
+                     "区间累计达标时长；当前温度不等于已达标"),
+        }
+
+    def attach_vision_runtime(self, runtime) -> None:
+        with self._lock:
+            self._vision_runtime = runtime
+            self.config.vision_online = True
+
+    def observe_vision_tick(self, result) -> None:
+        payload = {
+            "frame_seq": int(result.frame.seq),
+            "frame_ts": result.frame.ts.isoformat(),
+            "headcount": int(result.vision.headcount),
+            "station_headcount": dict(result.vision.station_headcount),
+            "violations": [item.describe() for item in result.violations],
+            "disposals": len(result.disposals),
+            "absences": [item.describe() for item in result.absences],
+            "reassigns": len(result.reassigns),
+            "blind": list(result.blind),
+        }
+        with self._lock:
+            self._vision_last = payload
+        if payload["violations"] or payload["absences"] or payload["blind"]:
+            try:
+                self.emit("vision", payload)
+            except Exception as exc:  # noqa: BLE001 - 观测事件失败不能中断视觉线程
+                log.warning("视觉观测事件写入失败：%s", exc)
+
+    def vision_status(self) -> dict[str, Any]:
+        with self._lock:
+            runtime = self._vision_runtime
+            configured = bool(self.config.vision_online)
+            last = dict(self._vision_last) if self._vision_last is not None else None
+        if runtime is None:
+            business_stations = {int(station.id) for station in self.repo.stations()}
+            return {
+                "configured": configured,
+                "running": False,
+                "online": False,
+                "age_sec": None,
+                "frames": 0,
+                "station_samples": {},
+                "business_stations": sorted(business_stations),
+                "configured_stations": [],
+                "missing_stations": sorted(business_stations),
+                "unexpected_stations": [],
+                "coverage_complete": False,
+                "model": None,
+                "flame_linked": False,
+                "flame_stations": [],
+                "disposal_linked": False,
+                "totals": {"violations": 0, "disposals": 0, "absences": 0},
+                "last_tick": last,
+                "reason": "视觉运行时未装配",
+            }
+        status = runtime.snapshot()
+        business_stations = {int(station.id) for station in self.repo.stations()}
+        configured_stations = {
+            int(roi.station_id) for roi in getattr(runtime, "rois", ())}
+        station_samples = {
+            int(station_id): int(samples)
+            for station_id, samples in (status.get("station_samples") or {}).items()
+        }
+        missing_stations = business_stations - configured_stations
+        unexpected_stations = configured_stations - business_stations
+        status["business_stations"] = sorted(business_stations)
+        status["configured_stations"] = sorted(configured_stations)
+        status["missing_stations"] = sorted(missing_stations)
+        status["unexpected_stations"] = sorted(unexpected_stations)
+        status["station_samples"] = station_samples
+        status["coverage_complete"] = bool(
+            business_stations
+            and not missing_stations and not unexpected_stations
+            and all(station_samples.get(station_id, 0) > 0
+                    for station_id in business_stations))
+        linked_stations = set(status.get("flame_stations") or ())
+        status["flame_linked"] = bool(
+            status.get("flame_linked") and business_stations <= linked_stations)
+        status["disposal_linked"] = bool(
+            status.get("disposal_linked") and status["coverage_complete"])
+        status["configured"] = configured
+        status.setdefault("reason", "")
+        return status
 
     def degrade(self) -> dict[str, Any]:
         with self._lock:
             return self._degrade()
 
     def _degrade(self) -> dict[str, Any]:
-        """三端降级报告（A6-05）。视觉在线与否由 `config.vision_online` 决定。"""
+        """三端降级报告；视觉能力按实际装配与帧流健康计算。"""
         from ..resilience.degrade import build_degrade
 
-        offline_sec = self.offline.offline_sec
         return build_degrade(
             network_online=self._online,
-            vision={
-                "online": bool(self.config.vision_online),
-                "age_sec": round(offline_sec, 1) if not self.config.vision_online else None,
-            },
+            vision=self.vision_status(),
             sensor_faults=list(self.health.faulty()),
             config_degraded=bool(self.runtime.config.degraded),
             queue_pending=len(self.queue),
@@ -768,18 +1656,38 @@ class AppState:
         reviewer: str,
         manual_confirmed: bool,
         source: str = "",
+        channel: str | None = None,
     ) -> dict[str, Any]:
-        """三通道手动动作。**唯一裁决点是 `InterlockController.request()`**。"""
+        """三通道手动动作。controller.request 是成功点，快照/事件故障仅记 warnings。"""
+        from ..channels import ACTION_BINDINGS
+
+        if (channel is not None
+                and ACTION_BINDINGS[action].channel.value != str(channel).strip()):
+            raise ValueError("动作目标通道与请求路径不一致")
         binding = self.controller.request(
             action,
             manual_confirmed=bool(manual_confirmed),
             source=source or f"web:{reviewer}",
             scenario="kitchen",
         )
-        self._emit("channel", {
-            "action": action, "channel": binding.channel.value,
-            "label": binding.label, "by": reviewer,
-        })
+        if channel is not None and binding.channel.value != str(channel).strip():
+            raise ValueError("动作目标通道与请求路径不一致")
+        warnings: list[str] = []
+        command_seq: int | None = None
+        try:
+            self._persist_runtime(sync=True)
+        except Exception as exc:
+            # controller.request 已提交并改内存；后续缓存/通知失败不能伪装成动作失败。
+            warnings.append(f"通道动作已提交，但运行态快照保存失败：{exc}")
+        try:
+            event = self._emit("channel", {
+                "action": action, "channel": binding.channel.value,
+                "label": binding.label, "by": reviewer,
+            })
+            command_seq = int(event["seq"])
+        except Exception as exc:
+            warnings.append(f"通道动作已提交，但事件通知失败：{exc}")
+        # 动作时间与历史源由 InterlockController 在状态迁移时统一记录。
         # 声光/语音走独立 GPIO，**不在三通道状态机里**：直接查 `channel_state`
         # 会 KeyError（`_channels` 只有 CH1~CH3），而现场表现是「报警按钮点了报错」。
         state_text = ("signal" if binding.is_signal
@@ -789,6 +1697,41 @@ class AppState:
             "channel": binding.channel.value,
             "label": binding.label,
             "state": state_text,
+            "seq": command_seq,
+            "warnings": warnings,
+        }
+
+    def acknowledge_restart_unknown(
+        self, channel: str, *, reviewer: str, event_detail: str,
+    ) -> dict[str, Any]:
+        """人工确认重启未知状态；只走带 WAL 的确认入口，不用恢复动作绕过。"""
+        target = Channel(channel)
+        record = self.controller.acknowledge_restart_unknown(
+            target, reviewer=reviewer, event_detail=event_detail,
+        )
+        state_text = self.controller.channel_state(target)
+        warnings: list[str] = []
+        try:
+            self._persist_runtime(sync=True)
+        except Exception as exc:
+            warnings.append(f"确认已写入 WAL，但运行态快照保存失败：{exc}")
+        try:
+            self._emit("channel", {
+                "action": "acknowledge_restart_unknown",
+                "channel": target.value,
+                "label": "人工确认重启状态未知",
+                "by": reviewer,
+                "event_detail": record["event_detail"],
+                "state": state_text,
+            })
+        except Exception as exc:
+            warnings.append(f"确认已写入 WAL，但事件通知失败：{exc}")
+        return {
+            "channel": target.value,
+            "state": state_text,
+            "sources": self.controller.active_sources(target),
+            "acknowledgement": record,
+            "warnings": warnings,
         }
 
     def review_channel(self, channel: str, *, reviewer: str) -> dict[str, Any]:
@@ -798,6 +1741,7 @@ class AppState:
         所以这里传的是**通道名**，人名记审计。
         """
         reviewers = self.controller.confirm_manual_reset(channel, reviewer="web")
+        self._persist_runtime(sync=True)
         return {
             "channel": Channel(channel).value,
             "reviewers": sorted(reviewers),
@@ -816,7 +1760,7 @@ class AppState:
                 "tick_interval": self.config.tick_interval,
                 "time_scale": self.config.time_scale,
                 "history_points": self.config.history_points,
-                "vision_online": self.config.vision_online,
+                "vision_online": self.vision_status()["online"],
             },
             "runtime": self.runtime.snapshot(),
             "offline": self.offline.snapshot(now=self.monotonic()),
@@ -877,6 +1821,8 @@ class _DemoSeed:
     def seed_orders(self, dish_codes: Sequence[str] = ()) -> dict[str, Any]:
         """下一批演示订单。`dish_codes` 为空时按菜谱里前三个菜各下一份。"""
         state = self.state
+        if not state.demo_enabled:
+            raise PermissionError("演示写入已关闭；仅限显式启用的非生产演示环境")
         dishes = [d for d in state.repo.dishes() if d.enabled and not d.sold_out]
         if not dishes:
             return {"created": 0, "note": "没有可售菜品"}

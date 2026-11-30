@@ -7,8 +7,9 @@
 打一条 WARNING 明确告诉你这是默认口令**。把口令写死在代码里又不提示，才是真
 隐患：接手的人不知道要改，评审的人也看不出来。
 
-生产部署请用 `KITCHEN_ACCOUNTS` 传一份账号 JSON（口令只给 PBKDF2 摘要），
-或者至少设 `KITCHEN_ADMIN_PASSWORD`。**账号表里永远不存明文口令**——
+生产部署请设 `KITCHEN_ENV=production`，并用 `KITCHEN_ACCOUNTS` 传一份
+完整账号 JSON（口令只给 PBKDF2 摘要）。生产缺失或配置非法会拒绝启动，
+绝不回落演示账号。**账号表里永远不存明文口令**——
 `Account.digest` 是摘要，`check()` 用 `compare_digest` 比对。
 
 ## 四个角色的分工（与 `auth.ROLES` 对应）
@@ -74,26 +75,35 @@ class AccountStore:
     # ------------------------------------------------------------ 装载
     def _load_defaults(self) -> None:
         env_table = os.environ.get("KITCHEN_ACCOUNTS", "").strip()
+        production = os.environ.get("KITCHEN_ENV", "").strip().lower() in {
+            "prod", "production",
+        }
+        if production and not env_table:
+            raise RuntimeError(
+                "生产模式必须配置完整 KITCHEN_ACCOUNTS；禁止启用内置演示账号"
+            )
         if env_table:
             try:
                 rows = json.loads(env_table)
                 self._load_rows(rows)
                 self.source = "env"
                 return
-            except Exception as exc:  # noqa: BLE001 - 配置坏掉就回落，但要说出来
+            except Exception as exc:  # noqa: BLE001 - 生产配置坏掉必须拒绝启动
+                if production:
+                    raise RuntimeError("生产账号配置无效，拒绝回落演示账号") from exc
                 log.error("KITCHEN_ACCOUNTS 解析失败，回落默认账号：%s", exc)
         password = os.environ.get("KITCHEN_ADMIN_PASSWORD", "") or DEFAULT_PASSWORD
         salt = "kitchen-demo-salt"
         for subject, role, display in _DEFAULT_ROWS:
-            secret = password if subject == "admin" else DEFAULT_PASSWORD
+            # 覆盖时必须覆盖全部内置账号；只改 admin 会留下三个公开口令入口。
             self.accounts[subject] = Account(
                 subject=subject, role=role, display=display, salt=salt,
-                digest=self.signer.digest_password(secret, salt),
+                digest=self.signer.digest_password(password, salt),
             )
         if password == DEFAULT_PASSWORD:
             log.warning(
                 "管理端使用**演示默认口令**（%s 等 4 个账号，口令 %s）。"
-                "生产部署请设 KITCHEN_ADMIN_PASSWORD 或 KITCHEN_ACCOUNTS。",
+                "仅限隔离演示；生产请设 KITCHEN_ENV=production 与 KITCHEN_ACCOUNTS。",
                 "admin/lead01/chef01/guest", DEFAULT_PASSWORD,
             )
 

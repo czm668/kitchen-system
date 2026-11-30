@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import dataclass, field, replace as dc_replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -117,6 +118,10 @@ EVIDENCE_KINDS = ("photo", "text", "order_item", "log")
 #: 生产场景可设 KITCHEN_DUAL_REVIEW=1 恢复「核实人≠终审人」的强约束。
 DUAL_REVIEW = str(__import__("os").environ.get(
     "KITCHEN_DUAL_REVIEW", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+#: 客诉提交按幂等键分条串行；固定条带避免为每个事件号永久保留锁对象。
+_SUBMIT_LOCK_STRIPES = 64
 
 
 class GuestError(DomainError):
@@ -335,7 +340,11 @@ class GuestService:
         self._llm_runs: list[dict[str, Any]] = []
         self._next_id = 1
         self._next_evidence = 1
-        self._idem: dict[tuple[str, str], dict[str, Any]] = {}
+        # (guest_key, client_event_id) → (请求快照, 原始响应)，随工单 journal 重放。
+        self._idem: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        # 锁覆盖缓存 claim → AI/动作 → ID 分配 → journal/事件/审计 → 写回缓存。
+        self._submit_locks = tuple(threading.Lock()
+                                   for _ in range(_SUBMIT_LOCK_STRIPES))
         self._applied, self._skipped = self._replay()
         # 对话式客服引擎：能直接办的（催菜/查单/问菜单）当场办，真投诉才建单
         from .chat import ChatService
@@ -352,9 +361,18 @@ class GuestService:
         self._profiles[profile.guest_key] = profile
         self._persist("profile", profile.to_dict())
 
-    def save_complaint(self, complaint: Complaint) -> None:
+    def save_complaint(self, complaint: Complaint, *,
+                        client_event_id: str = "",
+                        request_snapshot: str = "",
+                        submit_payload: dict[str, Any] | None = None) -> None:
         self._complaints[complaint.id] = complaint
-        self._persist("complaint", complaint.to_dict())
+        row = complaint.to_dict()
+        # 幂等元数据与工单同条落盘，避免“工单已恢复但事件号丢失”的半持久化。
+        if client_event_id:
+            row.update(client_event_id=client_event_id,
+                       request_snapshot=request_snapshot,
+                       submit_payload=dict(submit_payload or {}))
+        self._persist("complaint", row)
 
     def _replay(self) -> tuple[int, int]:
         """整单快照按序覆盖：后写覆盖先写，天然幂等，不重放 AI 调用。"""
@@ -363,6 +381,7 @@ class GuestService:
         applied = skipped = 0
         by_no: dict[str, dict[str, Any]] = {}
         profiles: dict[str, dict[str, Any]] = {}
+        idem_rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
         for line in self._journal_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -373,6 +392,13 @@ class GuestService:
                     raise ValueError("data 不是对象")
                 if op == "complaint":
                     by_no[str(data["complaint_no"])] = data
+                    event_id = str(data.get("client_event_id") or "").strip()
+                    request_snapshot = data.get("request_snapshot")
+                    submit_payload = data.get("submit_payload")
+                    if (event_id and isinstance(request_snapshot, str)
+                            and isinstance(submit_payload, dict)):
+                        idem_rows[(str(data["guest_key"]), event_id)] = (
+                            request_snapshot, dict(submit_payload))
                 elif op == "profile":
                     profiles[str(data["guest_key"])] = data
                 else:
@@ -394,6 +420,7 @@ class GuestService:
                     self._next_evidence = max(self._next_evidence, ev.id + 1)
             except (ValueError, KeyError, TypeError):
                 skipped += 1
+        self._idem.update(idem_rows)
         return (applied, skipped)
 
     @property
@@ -546,15 +573,46 @@ class GuestService:
     ) -> dict[str, Any]:
         """顾客提交客诉 → AI 秒级受理 → 低风险自动答复 / 其余转人工。
 
-        归属校验走 `CustomerService`：令牌无效、订单不属于本令牌、
-        `guest_key` 与令牌绑定不一致，任一不满足直接拒绝。只传一个
-        伪造的 `guest_key` 是查不到也提交不了的。
+        同一 `(guest_key, client_event_id)` 的完整提交临界区串行：后到者
+        在缓存处复用首个结果，不能重复调用 AI、催菜、发事件或写审计。
         """
-        if client_event_id:
-            cached = self._idem.get(("submit", str(client_event_id)))
-            if cached is not None:
-                return cached
+        def run():
+            return self._submit(
+                token=token, guest_key=guest_key, text=text,
+                order_id=order_id, item_id=item_id,
+                wants_refund=wants_refund, method=method,
+                evidences=evidences, client_event_id=client_event_id,
+            )
+
+        event_id = str(client_event_id or "").strip()
+        if not event_id:
+            return run()
+        lock_key = (str(guest_key or "").strip(), event_id)
+        with self._submit_locks[hash(lock_key) % _SUBMIT_LOCK_STRIPES]:
+            return run()
+
+    def _submit(
+        self, *, token: str, guest_key: str, text: Any,
+        order_id: Any = None, item_id: Any = None,
+        wants_refund: bool = False, method: str = "redo",
+        evidences: list[dict[str, Any]] | None = None,
+        client_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """`submit` 持有对应幂等锁时执行的完整提交流程。"""
         owner = self.state.customer.require_guest(token, guest_key)
+        event_id = str(client_event_id or "").strip()
+        idem_key = (owner["guest_key"], event_id)
+        snapshot = json.dumps({
+            "text": text, "order_id": order_id, "item_id": item_id,
+            "wants_refund": wants_refund, "method": method,
+            "evidences": evidences or [],
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        if event_id:
+            cached = self._idem.get(idem_key)
+            if cached is not None:
+                if cached[0] != snapshot:
+                    raise GuestError("同一事件号对应的提交内容不一致")
+                return cached[1]
         clean_text, suspicious = sanitize_user_text(text)
         if len(clean_text) < 5:
             raise GuestError("请至少填写 5 个字的问题描述")
@@ -672,7 +730,6 @@ class GuestService:
                              "handoff_code": escalation["code"],
                              "injection_suspected": suspicious,
                              "actions": [x["type"] for x in actions]})
-        self.save_complaint(complaint)
 
         payload = {
             "complaint_no": complaint.complaint_no, "state": complaint.state,
@@ -694,6 +751,12 @@ class GuestService:
                      f"已执行 {len(actions)} 项处理动作"),
             "amount": complaint.amount,
         }
+        self.save_complaint(
+            complaint, client_event_id=event_id,
+            request_snapshot=snapshot if event_id else "",
+            submit_payload=payload if event_id else None)
+        if event_id:
+            self._idem[idem_key] = (snapshot, payload)
         self.state.emit("complaint", {
             "op": "submit", "complaint_no": complaint.complaint_no,
             "guest_key": complaint.guest_key,
@@ -720,8 +783,6 @@ class GuestService:
                    "handoff_code": escalation["code"],
                    "model_need_human": escalation["model_need_human"],
                    "overridden": escalation["overridden"]})
-        if client_event_id:
-            self._idem[("submit", str(client_event_id))] = payload
         return payload
 
     def _unsettled_count(self, guest_key: str) -> int:

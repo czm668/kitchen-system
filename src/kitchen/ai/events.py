@@ -349,8 +349,8 @@ def event_from_receipt(*, scenario: str, advice: Mapping[str, Any],
     """把既有 scene_act 回执压成统一事件字段，供 service 单次写穿。
 
     本函数只构造事件、不写账；调用方既可给 recorder.insert_ai_event，也可给
-    record_event（后者会同时更新内存看板与 SQL）。同一 proposal_hash 的后续
-    rolled_back 应使用同一 event_uid 更新，避免重数调用。
+    record_event（后者会同时更新内存看板与 SQL）。每次执行默认生成独立 event_uid，
+    同一提案的撤回通过显式 event_uid 更新对应事件，避免重数调用或覆盖其他执行。
     """
     status = str(execution.get("status") or "")
     fallback = bool(execution.get("fallback_used"))
@@ -387,7 +387,8 @@ def event_from_receipt(*, scenario: str, advice: Mapping[str, Any],
                         (execution.get("tickets") or [""])[0])
     digest = proposal_digest(proposal or advice.get("proposal") or {})
     event = {
-        "event_uid": str(extra.pop("event_uid", "") or digest),
+        "event_uid": str(extra.pop("event_uid", "") or
+                        hashlib.sha256(uuid.uuid4().bytes).hexdigest()),
         "scenario": scenario,
         "prompt_version": _prompt_version(advice.get("prompt_version")),
         "proposal_hash": digest,
