@@ -1,15 +1,17 @@
 {
  "$schema": "docs/功能证据矩阵的机器可读单一数据源。数字类宣称从这里取，README / 矩阵 / PPT 不得手抄。",
  "version": "1.0.0",
- "updated": "2026-11-20",
+ "updated": "2026-11-30",
  "status": "待老师确认（功能基本不删减，学校要求多融合 AI）",
  "scale": {
-  "main_routes": 65,
-  "extension_routes": 37,
-  "total_endpoints": 102,
-  "migrations": 19,
-  "tables": 51,
-  "pytest_cases": 1801,
+  "main_routes": 67,
+  "extension_routes": 51,
+  "total_endpoints": 118,
+  "migrations": 20,
+  "tables": 52,
+  "runtime_write_tables": 27,
+  "cloud_nonempty_tables": 21,
+  "pytest_cases": 2790,
   "cloud_selfcheck": "10/10",
   "miniapp_readonly": "16/16",
   "miniapp_write": "24/24"
@@ -18,17 +20,21 @@
   "guest_api": 17,
   "finance_api": 9,
   "compliance_api": 5,
-  "ai_api": 6
+  "ai_api": 20
  },
  "ai": {
-  "provider": "src/kitchen/guest/llm.py::make_provider（单一实例共享，无 key 走 RuleProvider）",
+  "provider": "src/kitchen/guest/llm.py::RuntimeProvider（全场景共享代理，页面配置热切换；无 key 走 RuleProvider）",
   "guardrails": [
-   "AI 只出建议，不改业务状态",
+   "动作价签注册表：T0解释归档、T1核验后自动且30s可撤回、T2双确认+目标域权限、T3不登记；L1只读，L2纯函数裁决",
+   "事实带可核验依据：派单优先分由交期/催菜确定性算出，动作目标必须命中 facts 真实队列/候选/台账；执行回执区分 ok/partial/blocked/failed/noop，跑过执行器不等于已落地",
    "必须有 RuleProvider 离线降级",
    "结构化输出 + 白名单枚举",
    "逐次写 llm_runs 审计",
    "不喂隐私（openid/手机号/卡号/顾客 key）",
-   "prompt_version + model + mode 可复现"
+   "prompt_version + model + mode 可复现",
+   "首屏零点击闭环：其他/无异常直接SILENT_ARCHIVE；provider预检/降级/熔断/人工复位与场景灰度；ai_events六数五指标越红线自动回滚配置",
+    "T1仅open_ticket经既有ticket.close补偿；assign_ticket/urge_item无通用逆操作，归T2事前双确认，绝不伪报撤回；ai_events重启只读恢复",
+    "人力基线须PUT /api/ai/burden/baseline持久化真实班次观察；未录入标unmeasured，不以演示基线推断实测减负"
   ],
   "new_scenarios": [
    "anomaly_explain",
@@ -44,13 +50,13 @@
   ],
   "total_scenarios": 8,
   "central_module": "src/kitchen/ai/",
-  "audit_table": "004_llm_reports.sql::llm_runs（复用，不另造表）"
+  "audit_table": "004_llm_reports.sql::llm_runs + 020_ai_events.sql::ai_events（调用与落地回执/工单并账）"
  },
  "evidence_types": {
   "仿真": "模拟器注入信号，驱动/模型未接真实外设",
   "单测": "pytest 覆盖判定与状态机",
-  "半实物": "至少一路真实传感器/执行器接入（当前 0 条）",
-  "真机": "13 项外设全部装配并实测（当前 0 条）"
+  "半实物": "真实传感器/执行器的局部功能接入与测试；T13–T20 已有多项低压功能证据，完整半实物验收仍为 0",
+  "真机": "13 项外设全部装配并完成系统实测（当前 0 条）"
  },
  "features": [
   {

@@ -2,15 +2,15 @@
 
 [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
-[![tests](https://img.shields.io/badge/tests-1778-brightgreen)](tests)
+[![tests](https://img.shields.io/badge/tests-2790-brightgreen)](tests)
 [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
 
 > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
 > 从零建立的独立工程 · 2026-11-12 起
 
-把后厨的**安全判定**和**食安台账**做成一套断网也能跑的边缘系统：ESP32 采 12 路信号，
-领域内核在**同一帧内**完成燃气/明火/冷链/温湿度的判定与互锁处置，不依赖任何网络调用；
-管理端、小程序、TFT 终端三端读同一份事实。
+项目目标是把后厨的**安全判定**和**食安台账**做成一套断网也能执行的边缘系统：ESP32 采集 12 路信号，
+领域内核在同一帧内完成燃气/明火/冷链/温湿度的判定与互锁处置，不依赖网络调用；
+管理端、小程序、TFT 终端三端共享同一份事实。当前已完成软件仿真、接口与状态机验证，整机真机尚未装配。
 
 **在线演示**：http://101.37.82.186 （阿里云 1 GiB 试用实例，到期即下线；管理端需口令，
 顾客点餐与小程序链路可直接体验。部署过程见 [`deploy/README.md`](deploy/README.md)）
@@ -22,8 +22,8 @@ MySQL 8.4 / SQLite（可插拔）· Vue 3 + Vite · 原生微信小程序 · Doc
 
 | 后厨的真实问题 | 本项目的做法 |
 |---|---|
-| 燃气泄漏、明火离人、冷链失温——事后才发现 | 12 路信号 1 帧/秒进内核，判定 → 互锁 → 处置在同帧内完成；断网只影响上报，不影响关阀 |
-| 食安台账靠手写，溯源查不到批次 | 51 张表覆盖人员准入、过程执行、留样销毁、批次溯源，扫码即可回溯到供应商与效期 |
+| 燃气泄漏、明火离人、冷链失温——事后才发现 | 软件模型中 12 路信号 1 帧/秒进内核，判定 → 互锁 → 处置在同帧内完成；断网只影响上报，不阻断关阀指令；真机动作待验证 |
+| 食安台账靠手写，溯源查不到批次 | 52 张表覆盖人员准入、过程执行、留样销毁、批次溯源与 AI 事件并账，扫码即可回溯到供应商与效期 |
 | 顾客问「我的菜到哪了」只能催服务员 | 小程序看实时进度、催菜直达厨房；智能客服先分意图，能当场办的就不建工单 |
 
 ## 架构
@@ -31,12 +31,12 @@ MySQL 8.4 / SQLite（可插拔）· Vue 3 + Vite · 原生微信小程序 · Doc
 ```mermaid
 flowchart TB
   subgraph E["端侧"]
-    ESP["ESP32 + TFT 终端"]
+    ESP["ESP32 + TFT 终端（设计/仿真）"]
     MP["微信小程序（9 页）"]
-    WEB["Vue 3 管理端（12 视图）"]
+    WEB["Vue 3 管理端（12 个业务页（另登录页））"]
   end
   subgraph S["服务端（单进程）"]
-    API["HTTP API：102 个接口"]
+    API["HTTP API：118 个接口"]
     CORE["领域内核：安全判定 / 人员准入 / 过程执行 / 客服"]
     ST["AppState：内存态 + 事件流（SSE）"]
   end
@@ -53,12 +53,13 @@ flowchart TB
 
 ## 值得展开的四处设计
 
-1. **帧内零网络 IO**：燃气突变、明火离人的处置不经过任何 HTTP/MQTT 调用，实测燃气与超温
-   处置 0.0s、明火离人判定 12s（含视觉 AND 与工位锁），误报 0。网络只用于上报与看板。
+1. **帧内零网络 IO**：燃气突变、明火离人的处置不经过任何 HTTP/MQTT 调用。离线仿真/注入
+   结果为燃气与超温处置 0.0s、明火离人判定 12s（含视觉 AND 与工位锁），该用例集误报 0；
+   真机长跑未执行，不外推为厨房现场误报率。网络只用于上报与看板。
 2. **三端共享同一份事实**：`AppState` 是唯一事实源，管理端 SSE、小程序轮询、TFT 终端读的是
    同一份快照，不存在「大屏说正常、手机说告警」。
-3. **跨重启一致性**：订单是内存态 + 写穿镜像，重启后自增游标会归零并覆盖历史行——启动时
-   按库里 `MAX(id)` 对齐游标；事件 `seq` 不重号；断网补传按业务键去重。
+3. **跨重启一致性**：进程内状态机、业务库写穿与运行时快照共同恢复进行中的订单；启动时
+   按库里 `MAX(id)` 对齐游标，事件 `seq` 不重号，断网补传按业务键去重。
 4. **可复跑的验收**：`deploy/verify-cloud.sh`（部署后 10 项自检）、`tools/miniapp_cloud_check.py`
    （按 `wx.request` 口径从外网打 24 项）、`tools/ci.py`（单测 + 迁移校验 + 前端契约）。
    不靠「打开看看能用」，每条结论都有命令可复现。
@@ -68,11 +69,11 @@ flowchart TB
 | 维度 | 数字 |
 |---|---|
 | 领域代码 | 103 个模块 / 31,683 行 Python（运行时零第三方依赖） |
-| 数据 | 51 张表 · 19 个版本化迁移 · 4 张核心状态机 |
-| 接口 | 102 个 HTTP 接口（主路由 65 + 扩展 37） |
-| 测试 | 1778 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
-| 前端 | Vue 3 管理端 12 视图；小程序 9 页 |
-| 部署 | Docker Compose 三容器，阿里云 1 GiB 实测共占 206 MB |
+| 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+| 接口 | 118 个 HTTP 接口（主路由 67 + 扩展 51） |
+| 测试 | 2790 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+| 前端 | Vue 3 管理端 12 个业务页（另登录页）；小程序 9 页 |
+| 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
 
 ## 文档
 
@@ -89,7 +90,7 @@ flowchart TB
 `tools/demos/` 下全是离线演示脚本，**不是服务入口**——别从那里挑一个跑就以为服务起来了。
 
 ```bash
-# 1) 单测（1778 项，纯标准库，不装任何依赖）
+# 1) 单测（2790 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
 # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
@@ -99,7 +100,7 @@ python tools/ci.py
 # 3) 起服务
 pip install -e . && kitchen                 # 或：python -m kitchen.api.server --static web/dist
 
-# 4) 使用者验收冒烟（服务起来后另开终端；42 项：认证/协议/顾客/管理端/并发/限流）
+# 4) 使用者验收冒烟（先以 --demo --seed-demo 起服务，另开终端；52 项：认证/协议/顾客/管理端/并发/限流）
 #    BASE 换成实际地址；加 -v 看每条明细
 python tools/acceptance_smoke.py --base http://127.0.0.1:8848
 ```
@@ -111,52 +112,86 @@ TFT 终端、管理端 dev 模式）见下方《快速开始》原文。
 ## 部署
 
 一键脚本与逐条说明都在 [`deploy/README.md`](deploy/README.md)：`docker-compose.1g.yml` 是
-1 GiB 机型的生产口径（MySQL buffer pool 64M、关 performance_schema、40 连接），
+1 GiB 机型的单机调优口径（MySQL buffer pool 64M、关 performance_schema、40 连接，非高可用），
 `gen-env.sh` 生成口令，`verify-cloud.sh` 做上线自检。文档里同时记了六个只有真跑起来
 才会暴露的坑（镜像缺 `cryptography` 导致认证失败、`docker-entrypoint-initdb.d` 只在空卷
 执行、`.dockerignore` 排掉 `web/` 却仍返回 200 等）。
 
 ## 多融合 AI
 
-七个 AI 场景共用一个可插拔 provider（`guest/llm.py::make_provider`）：配了 key 一起切在线模型，
-没配就各自走确定性离线规则，**断网不返回 500**。新增场景只需写一个 `AdvSpec`（提示词 +
+八个 AI 场景（4 新增 + 4 既有）共享 `guest/llm.py::RuntimeProvider`。**当前云端为
+`OFFLINE_RULE`**：页面配置 Key / Base URL / Model 并保存只完成持久化，仍须店长执行
+preflight 且成功才进入 `ONLINE_READY`、允许在线调用；不是有 key 即 live。未配置、预检失败、
+超时或熔断均走确定性离线规则，**断网不返回 500**。配置存 gitignored 的
+`var/ai_api_config.json`，GET 只回脱敏串。新增场景只需写一个 `AdvSpec`（提示词 +
 分类白名单 + 离线规则），经统一 `run_guarded` 输出同一 `AiResult` 形状并落 `llm_runs` 审计。
 
 - **顾客域**（既有）：画像 `profile`、AI 客服受理 `support`
 - **经营域**（既有）：日报点评 `finance_daily`
 - **合规域**（既有）：合规日报点评 `compliance_daily`
-- **新增三场景**（`src/kitchen/ai/`）：安全异常归因 `anomaly_explain`、派单优先级建议
-  `dispatch_hint`、食安合规问答 `compliance_qa`
+- **新增四场景**（`src/kitchen/ai/`）：安全异常归因 `anomaly_explain`、派单优先级建议
+  `dispatch_hint`、食安合规问答 `compliance_qa`、视觉违规解释 `violation_explain`
 
-**六条护栏不因"多融合"放松**：AI 只出建议、必有离线降级、结构化白名单输出、逐次审计、
-不喂隐私、可复现。异常归因不关阀、派单建议不下发、合规问答不改门禁——`AiResult` 里
-没有 `approve/decision/amount` 字段，派单/关阀/门禁/退款仍由规则与权限层裁决。
+**软件执行链已实现**：`ai/facts.py` 从运行态聚合带证据 id 的真实事实，AI 产出 `proposal`，
+`ai/actions.py` 核验后经既有受控通道执行并审计 `source=ai_hint`。动作按代价分层：
+**T1** 仅 `open_ticket`，证据与目标核验通过即建单，30s 内可关单撤回；**T2** 包括
+`assign_ticket` / `urge_item` / `dispatch_item` 等，必须 `confirmed=true` 与
+`manual_confirmed=true` 双确认及目标域权限，未确认只给零写入预览；**T3**（关阀/恢复供电/
+退款金额/改阈值等）不登记、不可达。异常/视觉场景含指派或催菜时最高 T2，合规纯建单最高 T1。
 
-管理端 `GET /api/ai/overview` 一屏聚合七场景的调用/降级/版本；`POST /api/ai/advise/*`
-请求建议（`ai.read` 全员可读面板，`ai.advise` 限组长及以上防刷模型）。守卫与场景清单见
-`docs/requirements.json`，`tests/test_ai_fusion.py` 钉死护栏与边界。
+四场景 facts 全部后端聚合：派单读真实队列/工位/资质，按交期/催菜算 `urgency_score`
+降序约束（离线兜底取同一队首）；合规读真实检查表缺口；视觉读真实未关违规工单；
+前端伪造 facts 或目标不生效。执行回执用 `status + succeeded/attempted` 区分已落地、
+幂等无写入、被边界拦截，跑过执行器不再被当成"已执行"。建议接口是
+`POST /api/ai/advise/*`（`ai.advise`），执行接口是 `POST /api/ai/act/*`
+（`ai.execute`，均组长+）；面板全员可读（`ai.read`）。
+
+**六条护栏不因执行链放松**：必有离线降级、结构化白名单输出、逐次审计、不喂隐私、
+可复现、T3 动作不可达。`AiResult` 里没有 `approve/decision/amount` 字段；关阀/门禁/退款
+仍由规则与权限层裁决。守卫与场景清单见 `docs/requirements.json`，完整闭环见
+`docs/13_多融合AI中枢设计.md`。**AI 生产减负尚未实测**：未录入真实班次人力基线时
+标 `unmeasured`，不以演示数据推断减负。
 
 ## 已知边界
 
 > 逐条功能的证据类型（真机 / 半实物 / 仿真 / 单测）与"需求状态、AI 融合槽位"见
 > [`docs/功能证据矩阵.md`](docs/功能证据矩阵.md)，机器可读单一数据源是
-> [`docs/requirements.json`](docs/requirements.json)。当前仍在开题阶段，17 条功能**尚待老师确认**；
-> 学校明确"功能基本不删、主要增加 AI 融合"，新增 AI 需求时按矩阵的统一接入规则落到对应槽位，
-> 不靠改 README 宣称来追。**AI 场景"已落地"仅指建议层已实现，不等于对应硬件已真机验证。**
+> [`docs/requirements.json`](docs/requirements.json)。17 条功能**尚待老师确认**；新增 AI
+> 需求按矩阵的统一接入规则落到对应槽位，不靠改 README 宣称来追。**AI 场景"已落地"
+> 指 L1 判断、L2 价签裁决、L3 受控执行的软件链已实现；T13–T20 已有多项真实器件
+> 低压功能证据，完整半实物验收 0、整机真机 0。**
 
-- **硬件未整机装配**：驱动、三通道互锁、失联降级都有单测与仿真回放，但没有一块焊好的板子。
-- **视觉模型部分验证**：`weights/kitchen.pt` 为 6 类轻量模型（person / hat / mask / uniform /
-  cigarette / phone），best.pt 验证 **mAP50-95=0.643、mAP50=0.927**，其中 **4 类有验证集，
-  uniform 与 phone 无独立验证样本**（`ap_class_index=[0,1,2,4]`）。明火/离人判定链路是通的，
-  演示时用脚本注入检测结果，**不声称已通过厨房场景实测**。
-  指标的**唯一数据源**是 [`docs/vision_model_metrics.json`](docs/vision_model_metrics.json)
-  （内容锚点溯源到 `var/train.log`，不靠脆弱行号）；
-  `python tools/vision_model_report.py` 打印可辩护报告、`--check` 校验自洽，
-  `tests/test_vision_model_report.py` 钉死"不许给无验证样本的类编造 AP"
-  （含 overall mAP = validated 各类均值的强等式校验）。
-- **云部署边界**：MySQL 8.4 单实例，1 GiB 机型参数调优，已验证跨重启持久化与每日备份；
-  不是高可用生产集群。在线 demo 为 HTTP + 裸 IP，无域名、无 HTTPS。
-- **小程序未发正式版**：试用实例开不了备案服务号，缺备案域名 + HTTPS；开发模式与真机预览可用。
+- **硬件未整机装配**：模拟驱动、三通道互锁、失联降级有单测与仿真回放；T13–T20
+  已记录风扇直控、继电器空载、多器件同固件工作、触摸与短时称重校准等局部低压功能证据。
+  MQ-2 当前 raw 0、火焰仅验证无火基线，CH2 稳定性与 GPIO48/RGB 冲突仍未收口；
+  整机装配、阀体动作与长跑联调待验证。
+- **视觉当前口径为 kitchen-v1 回退**：活性 manifest 绑定 `weights/kitchen.pt`，
+  其 expected 指标已按干净口径复算并恢复为实测值（`expected_per_class_AP50`：person 0.848、
+  hat 0.957、mask 0.908、uniform 0、cigarette 0.957、phone 0；`expected_mAP50` 0.6117）。
+  其中 uniform/phone 为 0（非缺测），不作已验证能力；无真值实例的类别仍按 N/A 处理，
+  不引用 `docs/vision_model_metrics.json` 中 0.927/0.643 等旧 v1 训练日志历史基线冒充当前口径。
+  旧 v4 因 4621 对跨 split 同字节污染撤销；clean v4 的 phone AP50
+  0.10359366706221573 < 0.30，未降阈值，按失败协议回退 kitchen-v1。
+  **回退不等于视觉能力达标，OV3660 真机未验证**，明火/离人演示仍使用脚本注入检测结果。
+  当前权重与活性 manifest 随克隆交付；历史 v4 分块包只作为问题证据，不再作为当前发布依据。
+  受控验证集默认读取仓库内 `assets/vision-v4/` 与 `datasets/vcln/`；大体积资产可外置，
+  通过 `KITCHEN_VISION_PACKAGE_DIR` 和 `KITCHEN_VISION_DATASET_ROOT` 显式指定。获取与校验固定为：
+
+  ```bash
+  python tools/vision_assets.py verify   # 校验受控分块归档和已导入内容树
+  python tools/vision_assets.py import   # 仅在需要时安全导入受控验证集
+  python tools/vision_repro.py baseline  # 需带 CUDA/ultralytics 的训练环境
+  ```
+
+  外置资产时必须同时设置包目录与 clean-val 根目录；复现脚本会生成指向外部数据集的临时 YAML。
+  分块或内容树不一致会拒绝导入；已存在但校验失败的验证集不会被自动覆盖，需人工移走旧目录后重新导入。
+  唯一数据源是 [`docs/vision_model_metrics.json`](docs/vision_model_metrics.json) 与
+  [`src/kitchen/ai/active_vision_model.json`](src/kitchen/ai/active_vision_model.json)；
+  `python tools/vision_model_report.py --check` 校验指标源自洽，历史指标值保留但不得当作当前结果。
+- **云部署边界**：当前云端 compose 为 `api + mysql + backup` 三容器、单端口 80、
+  HTTP 裸 IP；nginx/TLS 仅 legacy 可选。MySQL 8.4 为 1 GiB 单机调优部署，非高可用；
+  MySQL 写穿、运行时快照与备份已验证，重启可恢复进行中的订单及事件；桌台实时占用状态仍需现场核对后重新开桌。
+- **小程序未正式发布**：开发模式与真机预览可用；正式版仍缺备案域名 + HTTPS 等发布条件。
 - **支付未接入**：客诉补偿只生成凭证与审批记录，不对接支付渠道。
 
 ## 许可
@@ -232,7 +267,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   │   ├── auth.py                     四角色九权限 + 令牌签名 + 登录锁定（默认拒绝）
 │       │   │   ├── accounts.py                 账号表（KITCHEN_ACCOUNTS 可覆盖）+ 口令哈希
 │       │   │   ├── audit.py                    操作留痕（含被拒绝的动作）
-│       │   │   ├── routes.py                   65 条主路由（扩展 37 条在 *_api.py，合计 102 个 HTTP 接口）
+│       │   │   ├── routes.py                   67 条主路由（扩展 51 条在 *_api.py，合计 118 个 HTTP 接口）
 │       │   │   ├── views.py                    只读视图（订单/甘特/遥测/工单/KPI/参数…）
 │       │   │   ├── actions.py                  写动作（下单/派单/通道/阈值/配方版本/注入）
 │       │   │   ├── state.py                    AppState 门面：装配六域 + 线程安全快照
@@ -260,10 +295,12 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │       ├── adc.py                     衰减档量程、两点校准、电阻分压与推荐
 │       │       └── frontend.py                MQ-2 / 火焰 / SCT-013 / HX711 → 契约量纲
 │       ├── scenarios/kitchen.json     场景契约（12 遥测 + 9 动作）
-│       ├── migrations/                数据库迁移 001–019（底座 13 表 + 本工程 6 个版本，共 51 表）
+│       ├── migrations/                数据库迁移 001–020（20 份迁移，共 52 表）
 │       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json，内容未改
 │       │   ├── 014_kitchen_core.sql       本工程正式版（旧工程同名文件是草案）
 │       │   └── BASELINE.json              基线校验和，防止回头改已执行的迁移
+│       ├── assets/vision-v4/           可选本地受控分块包；大体积资产可外置（非当前发布依据）
+│       ├── weights/kitchen.pt         当前 kitchen-v1 活性权重（随克隆交付）
 │       ├── fixtures/
 │       │   ├── kitchen_sim_profiles.json  演示注入曲线与事件时间线
 │       │   ├── kitchen_rules.json         场景级规则补充（动作建议/闩锁/多源交叉/文案/工单）
@@ -271,11 +308,13 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
 │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
 │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
-│       ├── tests/                     1778 条单测（含 MQTT 链路 6 条、调度器 9 条、prod 安全 4 条）
+│       ├── tests/                     2790 条单测（含 MQTT 链路 6 条、调度器 9 条、prod 安全 4 条）
 │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
 │       ├── tools/
 │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
 │       │   ├── migrate.py                 迁移校验链（check / sqlite / list / json）
+│       │   ├── vision_assets.py           v4 验证集分块校验、安全导入与内容树复核
+│       │   ├── vision_repro.py            v4 活性 manifest 驱动的现场指标复现
 │       │   ├── gas_demo.py                #1 燃气分级处置离线演示（四段场景全跑）
 │       │   ├── hood_demo.py               #2 排烟分档调度离线演示（压缩一天，4 次切档）
 │       │   ├── flame_demo.py              #3 明火离人离线演练（离人→联锁→刷卡→视觉掉线）
@@ -291,9 +330,9 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── gen_vision_scenarios.py    生成 6 个视觉时序剧本夹具（去抖/遮挡/离岗）
 │       │   ├── cam_check.py               摄像头节点自检（帧间隔/大小/时间戳/头尾完整）
 │       │   ├── resilience_demo.py         A6 异常兜底演练（断网/掉电/传感器坏/三端降级 10 段）
-│       │   ├── web_check.py               A7 管理端验收自检（构建产物/8 页链路/21 写接口/29 项）
-│       │   ├── tft_demo.py               A8 TFT 终端九段全链路（新单/刷卡/工序/断网/恢复/出餐）
-│       │   ├── miniapp_check.py           A9 顾客小程序验收（工程/契约/越界/全链路 46 项）
+│       │   ├── web_check.py               管理端验收自检（12 个业务页另登录页/写接口，项数以脚本输出为准）
+│       │   ├── tft_demo.py               A8 TFT 模拟终端九段全链路（真机驱动与装配待验证）
+│       │   ├── miniapp_check.py           顾客小程序验收（9 页/工程/契约/越界/全链路 135 项）
 │       │   ├── soak_test.py               A10 稳定性压测（7 项判定 + 内存收敛）
 │       │   ├── experiment.py              A10 三组对比实验（仿真数据 → 报告）
 │       │   ├── build_config.py            由 seed + 场景规则重建端侧内置配置
@@ -306,7 +345,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 └── 05_系统记录/
 ```
 
-**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，8 页）
+**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，12 个业务页，另登录页）
 
 ```
 web/
@@ -319,7 +358,7 @@ web/
     ├── stores/auth.js                会话与权限（can(perm)）
     ├── stores/live.js                overview 快照 + 事件流 + 400ms 合并刷新
     ├── components/                   Icon / ChartPanel（ECharts 按需）/ DegradeBanner / StatCard / ConfirmDialog / ToastHost
-    ├── views/                        8 个页面 + LoginView（kpi / orders / stations / environment / recipes / compliance / tickets / control）
+    ├── views/                        12 个业务页 + LoginView（kpi / orders / stations / environment / recipes / compliance / tickets / control / guest / finance / credential / ai）
     └── utils/                        format.js（展示口径唯一出口）/ chart.js（主题取色）
 ```
 
@@ -332,11 +371,11 @@ web/
 PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
 cd "02_项目代码/kitchen"
 
-# 跑全部单测（1778 条）
+# 跑全部单测（2790 条）
 # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
 "$PY" -m pytest -q
 
-# 本地 CI（A7）：一条命令验全部（pytest + 迁移校验 + web_check + miniapp_check）
+# 本地 CI（A7）：一条命令验全部（pytest + 迁移校验 + web_check + miniapp_check + Node 运行时回归）
 # Windows 双击可用：tools\kitchen.bat（ci / test / serve / backup 四个子命令）
 "$PY" tools/ci.py
 
@@ -377,7 +416,8 @@ python tools/miniapp_check.py --serve --lan
 #   若报域名错，手机端开发版打开「调试模式」。
 
 # 场景 3：只跑验收，不起服务
-python tools/miniapp_check.py        # 46 项（含 AppID 格式/非占位断言）
+python tools/miniapp_check.py        # 135 项（含 AppID 格式/非占位断言）
+node tests/test_miniapp_runtime.js   # 401/断网自愈与购物车事件调用顺序
 python tools/miniapp_netcheck.py     # 网络体检（报「网络不可用」时先跑这个）
 ```
 
@@ -399,7 +439,7 @@ cd "02_项目代码/kitchen"
 ```bash
 cd "02_项目代码/kitchen"
 
-# 1) 验收自检（构建产物 / 8 页数据链路 / 21 个写接口，共 29 项）
+# 1) 验收自检（构建产物 / 12 个业务页另登录页数据链路 / 写接口，项数以脚本输出为准）
 "$PY" tools/web_check.py
 
 # 2) 起服务（同时托管构建产物；浏览器打开 http://127.0.0.1:8848/）
@@ -408,12 +448,18 @@ cd "02_项目代码/kitchen"
 # 3) 改前端时用 dev 模式（/api 代理到 8848，改完即刷）
 cd web && npm run dev            # http://127.0.0.1:5173
 
-# 4) 出构建产物
-cd web && npm run build          # → web/dist（约 745KB / gzip 258KB）
+# 4) 出生产构建（不含演示账号清单、默认口令与自动登录）
+cd web && npm run build          # → web/dist
+
+# 隔离演示构建（页面带“演示环境”标识；禁止部署到生产）
+cd web && npm run build:demo     # → web/dist-demo
 ```
 
-演示账号：`admin`（管理员）/ `lead01`（组长）/ `chef01`（厨师）/ `guest`（只读），
-默认口令 `kitchen2026`（生产必须用 `KITCHEN_ADMIN_PASSWORD` 或 `KITCHEN_ACCOUNTS` 覆盖）。
+内置演示账号与口令见 `.env.demo`，仅用于隔离答辩环境。生产必须同时设置
+`KITCHEN_ENV=production` 和完整 `KITCHEN_ACCOUNTS`（建议只存 PBKDF2 摘要）；
+账号表缺失或非法会拒绝启动。`KITCHEN_ADMIN_PASSWORD` 会覆盖全部内置账号口令，
+适用于兼容部署；独立分权账号应使用生产整表配置。`VITE_*` 会进入公开前端产物，
+禁止写入生产口令等秘密。
 
 > **本机构建坑**：esbuild 收尾时删不掉自己写在 `%TEMP%`（8.3 短名）里的临时文件，
 > 报 `Access is denied` 导致构建失败。把临时目录指到普通路径即可：
@@ -483,21 +529,21 @@ cd web && npm run build          # → web/dist（约 745KB / gzip 258KB）
 | 供应链与溯源（A4-08） | ✅ 溯源码→批次/供应商/检测一屏 + 出库门禁 + 自研二维码标签（`process/trace.py` / `qr.py`） |
 | 派单资质联调（A4-09） | ✅ `StaffMatcher` + 不符自动改派 + 上灶复校（`process/dispatch.py`） |
 | 视觉帧源（A5-01） | ✅ MJPEG 按 FFD8/FFD9 切帧 + 时间戳单调化 + 看门狗（`vision/stream.py`） |
-| 视觉判定（A5-02） | ✅ 框→人员状态 + 跨帧去抖 + 正向证据优先（`vision/postprocess.py`）；6 类模型权重已入库，指标见 `docs/vision_model_metrics.json`（4 类有验证集） |
+| 视觉判定（A5-02） | ✅ 框→人员状态 + 跨帧去抖 + 正向证据优先（`vision/postprocess.py`）；当前 kitchen-v1 四类离线指标可复算，旧 v4 已撤销、clean v4 未达标并回退；OV3660 真机未验证 |
 | 证据链（A5-03） | ✅ 多图 + sha256 + 元数据，可验签（`vision/evidence.py`） |
 | #16 违规处置（A5-04） | ✅ 行为类切电/着装类只语音 + 双通道复核 + 最短 10s（`vision/disposal.py`） |
 | #11 离岗转派（A5-05） | ✅ 离岗 12s → 未开火转派；已开火只报组长接手（`vision/absence.py`） |
-| #3 真实视觉（A5-06） | ✅ 按工位算人数 + 离线不喂（`vision/link.py`） |
+| #3 视觉接线（软件链路） | ✅ 按工位算人数 + 离线不喂（`vision/link.py`）；OV3660 真机未验证 |
 | #17 端侧队列（A6-01） | ✅ 有界落盘 + seq 跨重启不重号 + 关键记录不丢（`resilience/queue.py`） |
 | #17 补传去重（A6-02） | ✅ 批量补传 + 唯一键去重 + 冲突单独报 + 时钟校准（`resilience/upload.py`） |
 | #17 三条保守保护（A6-03） | ✅ 燃气突变/超温联动/长烧无人，不经规则引擎（`resilience/guards.py`） |
 | #17 传感器故障工单（A6-04） | ✅ 卡死/超量程/心跳丢失 → 工单 → 超时升级（`resilience/health.py`） |
 | #17 三端降级（A6-05） | ✅ 同一份事实三种排版，逐条点名不可用能力（`resilience/degrade.py`） |
-| #17 端到端装配（A6） | ✅ `tick()` 内无网络 IO，断网只影响上报（`resilience/offline.py`） |
+| #17 端到端软件装配（A6） | ✅ `tick()` 内无网络 IO，断网只影响上报（`resilience/offline.py`）；真机时序待测 |
 | 管理端壳与鉴权（A7-01） | ✅ 自研 hash 路由 + 四角色九权限 + 登录锁定（`web/` + `api/auth.py`） |
 | 后厨 TFT 终端（A8-02~06） | ✅ 模拟版全链路：4 屏帧模型 + 离线缓冲/恢复同步 + 语音编号表（电脑端播放）+ cooking 5 条 API（`tft/`，`tools/demos/tft_demo.py` 九段）；真机等板子（设计文档 08 §六） |
-| 顾客端小程序（A9-01~07） | ✅ 模拟版全链路：顾客通道 7 条 API + `miniapp/` 原生 3 页（`miniapp_check.py` **46 项**）；**11/13 测试用途 AppID 已填 + 手机真机预览链路打通**（设计文档 09 §7.1~7.2）；正式发布等 H4（§7.3） |
-| 联调/演示/验收（A10-01~07） | ✅ 软件侧收口：三端联调测试 5 条（抓 2 真 bug）+ `soak_test.py` 7 项（12000 帧内存收敛）+ 演示脚本/录屏分镜 + 对比实验三组（燃气/超温 0.0s、明火离人 12.0s、误报 0）+ 注入演示角标 + 答辩问答 13 问；录屏与真机长跑待人工/硬件 |
+| 顾客端小程序（A9-01~07） | ✅ 软件全链路：顾客通道 17 条 API + `miniapp/` 原生 9 页（`miniapp_check.py` **135 项** + Node 运行时回归）；测试用途 AppID 与手机预览链路已就位；正式发布未完成，支付未接入 |
+| 联调/演示/验收（A10-01~07） | ✅ 软件侧收口：三端联调测试 5 条（抓 2 真 bug）+ `soak_test.py` 7 项（12000 帧内存收敛）+ 演示脚本/录屏分镜 + 离线仿真/注入三组（燃气/超温 0.0s、明火离人 12.0s、用例集误报 0）+ 注入演示角标；真机长跑未执行，答辩材料待项目完成后统一处理 |
 | 订单与调度（A7-02） | ✅ 实时订单流 / 派单 / 催菜置顶 / 沽清（`views/OrdersView.vue`） |
 | 工位甘特（A7-03） | ✅ ECharts `custom` 按真实起止画段 + 转派留痕 + 上灶/释放（`views/StationsView.vue`） |
 | 环境与设备（A7-04） | ✅ 12 路曲线 + 三通道状态机（`views/EnvironmentView.vue`） |
@@ -507,7 +553,7 @@ cd web && npm run build          # → web/dist（约 745KB / gzip 258KB）
 | KPI 看板（A7-08） | ✅ 四项口径随数据下发 `note`（`views/KpiView.vue`） |
 | 远程控制与参数（A7-09） | ✅ 输动作名二次确认 + 阈值按行提交 + 演示值↔真实值对照（`views/ControlView.vue`） |
 | 前端契约测试（A7） | ✅ 静态扫描接口路径/图标名 + 真 payload 字段核对（`tests/test_api_web_contract.py`） |
-| P1 T3–T8、硬件驱动 | ⬜ 待开工 |
+| P1 T3–T8、硬件驱动 | ⬜ 模拟层已完成；真机驱动、整机装配与联调待验证 |
 | M0 平台底座接入 | ⬜ 用 `fetch` 取 CORE 包后按新分层接入 |
 
 原 369 条旧工程回归不受影响——旧目录一行未改。
