@@ -14,8 +14,8 @@
 #      这是可被直接猜到的默认口令。现改为：只从 EnvironmentFile 读，且文件
 #      缺失时服务直接启动失败（去掉 `-` 前缀），宁可起不来也不裸奔。
 #   2) 原模板没有 --trust-proxy。挂在 nginx 后面时后端看到的来源 IP 全是
-#      127.0.0.1，登录防爆破的锁定键被所有人共用：任意访客输错 5 次，
-#      全体管理员一起被锁 60 秒。现补上（仅限 nginx 反代场景）。
+#      127.0.0.1，登录防爆破的锁定键被所有人共用。现改为显式可信代理
+#      白名单 127.0.0.1；直连部署必须移除该变量，且 Nginx 覆盖 XFF。
 #   3) 原模板没写 --static，靠默认值 web/dist 相对 WorkingDirectory 猜。
 #      前端没构建/没上传时只会静默 404。现显式指定，路径错了一眼能看出来。
 
@@ -31,7 +31,7 @@ Group=kitchen
 WorkingDirectory=/opt/kitchen
 
 # 必须存在：/etc/kitchen/kitchen.env（chmod 600，属主 root）
-# 必填项：KITCHEN_ADMIN_PASSWORD、KITCHEN_API_SECRET
+# 必填项：KITCHEN_ACCOUNTS（完整生产账号表 JSON）、KITCHEN_API_SECRET
 # 选填项：KITCHEN_LLM_*（客诉 AI 走在线模型时才需要）
 # 注意：llm.py 也会读工程根的 /opt/kitchen/.env，真环境变量优先于文件。
 EnvironmentFile=/etc/kitchen/kitchen.env
@@ -39,12 +39,14 @@ EnvironmentFile=/etc/kitchen/kitchen.env
 # （不依赖 pip install：核心零第三方依赖，venv 只做解释器隔离）
 Environment=PYTHONPATH=/opt/kitchen/src
 
-ExecStart=/opt/kitchen/.venv/bin/python -m kitchen.api.server \
+# /usr/bin/env 在 EnvironmentFile 之后强制生产模式与可信代理，防止 env 文件
+# 降级；生产账号仍由 AccountStore 统一校验，缺失/非法时拒绝启动。
+ExecStart=/usr/bin/env KITCHEN_ENV=production KITCHEN_TRUSTED_PROXIES=127.0.0.1 \
+    /opt/kitchen/.venv/bin/python -m kitchen.api.server \
     --host 127.0.0.1 --port 8848 \
     --var /opt/kitchen/var \
     --db /opt/kitchen/var/runtime.db \
     --static /opt/kitchen/web/dist \
-    --trust-proxy \
     --schedule
 Restart=on-failure
 RestartSec=5

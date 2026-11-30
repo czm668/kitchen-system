@@ -12,13 +12,15 @@
 - pytest 用例数 = `--collect-only` 的收集数
 - AI 场景 = `src/kitchen/ai/specs.py::SCENARIOS` 的键 + 既有四场景
 
-**第二层：数据源 vs 文档宣称**（README / 矩阵都只允许按数据源的口径写）
+**第二层：数据源 vs 文档宣称**（README / 矩阵 / 部署文档只允许按数据源口径写）
 - "N 条主路由 / N 条 JSON 路由" / "N 个 HTTP 接口" / "扩展 N 条"
 - "数据库迁移 001–NNN"
 - "共 N 个 pytest 用例" / "矩阵规模表 N"
 - "七/7 个 AI 场景" / "N 个 AI 场景"
+- deploy/README.md 与 deploy/docker-compose.yml 的当前迁移数、表数、pytest 数
 
-不检查"取用自旧工程 001–013"这类历史说明（口径不同）。
+不检查"取用自旧工程 001–013"这类历史说明（口径不同）。部署 README 中明确标注的
+阶段历史快照章节保留当时数字，不作为当前口径校验。
 
 用法：
     python tools/consistency_check.py        # 只检查，不改文件
@@ -213,6 +215,140 @@ def check_docs_vs_source(src: dict[str, Any], readme: str, matrix: str) -> list[
     return issues
 
 
+_DEPLOY_HISTORY_LINE = re.compile(r"历史|时点|当次|阶段快照|不代表当前")
+_DEPLOY_HISTORY_HEADING = re.compile(r"历史快照|阶段历史|当次实测")
+
+
+def _runtime_write_table(line: str, match: re.Match[str]) -> bool:
+    """“运行时写库覆盖 27 张表”不是 schema 总表数，不能按 52 纠正。"""
+    prefix = line[:match.start()]
+    return "运行时写" in prefix and "覆盖" in prefix
+
+
+def _mask_deploy_history(text: str) -> list[str]:
+    """保留行号，屏蔽部署手册里明确标注的阶段历史快照章节/引用块。"""
+    lines = text.splitlines()
+    masked = list(lines)
+    skip_level: int | None = None
+    history_quote = False
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if history_quote:
+            if stripped.startswith(">") and stripped != ">":
+                masked[idx] = ""
+                continue
+            history_quote = False
+        if stripped.startswith(">") and _DEPLOY_HISTORY_LINE.search(stripped):
+            history_quote = True
+            masked[idx] = ""
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*)", line)
+        if heading:
+            level = len(heading.group(1))
+            if skip_level is not None:
+                if level <= skip_level:
+                    skip_level = None
+                else:
+                    masked[idx] = ""
+                    continue
+            if _DEPLOY_HISTORY_HEADING.search(heading.group(2)):
+                skip_level = level
+                masked[idx] = ""
+                continue
+        if skip_level is not None:
+            masked[idx] = ""
+    return masked
+
+
+def check_deploy_vs_source(src: dict[str, Any], deploy_readme: str,
+                           compose: str) -> list[str]:
+    """部署 README / Compose 的当前数字宣称必须跟随 requirements.json。"""
+    scale = src["scale"]
+    expected_migrations = int(scale["migrations"])
+    expected_tables = int(scale["tables"])
+    expected_pytest = int(scale["pytest_cases"])
+    issues: list[str] = []
+    seen: set[tuple[str, int, str, int]] = set()
+
+    def check_doc(label: str, text: str, *, is_compose: bool) -> None:
+        lines = _mask_deploy_history(text) if not is_compose else text.splitlines()
+        for lineno, line in enumerate(lines, start=1):
+            # pytest 的“当前规模”即使和历史时点写在同一行也必须校验。
+            for pat in (r"pytest\s*规模为\s*(\d+)\s*项",
+                        r"(\d+)\s*项\s*pytest",
+                        r"pytest[-\s]+(\d+)"):
+                for match in re.finditer(pat, line, re.IGNORECASE):
+                    value = int(match.group(1))
+                    key = (label, lineno, "pytest", value)
+                    if value != expected_pytest and key not in seen:
+                        seen.add(key)
+                        issues.append(f"{label}:{lineno} pytest：写 {value}，应为 {expected_pytest}")
+
+            # README 的历史快照/时点记录保留原数字；Compose 没有历史段落。
+            if not is_compose and _DEPLOY_HISTORY_LINE.search(line):
+                continue
+
+            checks = (
+                (r"(\d+)\s*份?\s*迁移", "迁移", expected_migrations),
+                (r"migrations/001[-–](\d+)", "迁移编号", expected_migrations),
+                (r"001→(\d+)", "迁移编号", expected_migrations),
+                (r"(\d+)\s*张?\s*表", "表", expected_tables),
+                (r"表数\s*(\d+)", "表数", expected_tables),
+            )
+            for pat, kind, expected in checks:
+                for match in re.finditer(pat, line):
+                    if kind == "表" and _runtime_write_table(line, match):
+                        continue
+                    value = int(match.group(1))
+                    key = (label, lineno, kind, value)
+                    if value != expected and key not in seen:
+                        seen.add(key)
+                        issues.append(f"{label}:{lineno} {kind}：写 {value}，应为 {expected}")
+    check_doc("deploy/README.md", deploy_readme, is_compose=False)
+    check_doc("deploy/docker-compose.yml", compose, is_compose=True)
+    return issues
+
+
+def apply_fix_deploy(deploy_readme: str, compose: str,
+                     src: dict[str, Any]) -> tuple[str, str]:
+    """只修正部署文档的当前数字；历史快照章节保持原样。"""
+    scale = src["scale"]
+    migrations = int(scale["migrations"])
+    tables = int(scale["tables"])
+    pytest_cases = int(scale["pytest_cases"])
+
+    def fix_readme_line(line: str) -> str:
+        line = re.sub(r"(pytest\s*规模为\s*)\d+(\s*项)",
+                      rf"\g<1>{pytest_cases}\2", line, flags=re.IGNORECASE)
+        line = re.sub(r"(\d+)(\s*项\s*pytest)", rf"{pytest_cases}\2", line,
+                      flags=re.IGNORECASE)
+        line = re.sub(r"(pytest[-\s]+)\d+", rf"\g<1>{pytest_cases}", line,
+                      flags=re.IGNORECASE)
+        if _DEPLOY_HISTORY_LINE.search(line):
+            return line
+        line = re.sub(r"(\d+)(\s*份?\s*迁移)", rf"{migrations}\2", line)
+        line = re.sub(r"(migrations/001[-–])\d+", rf"\g<1>{migrations:03d}", line)
+        line = re.sub(r"(001→)\d+", rf"\g<1>{migrations:03d}", line)
+        line = re.sub(r"(\d+)(\s*张?\s*表)",
+                      lambda m: m.group(0) if _runtime_write_table(line, m)
+                      else rf"{tables}\2", line)
+        line = re.sub(r"(表数\s*)\d+", rf"\g<1>{tables}", line)
+        return line
+
+    masked = _mask_deploy_history(deploy_readme)
+    original_lines = deploy_readme.splitlines()
+    fixed_lines = [orig if orig and not masked_line else fix_readme_line(masked_line)
+                   for orig, masked_line in zip(original_lines, masked)]
+    fixed_readme = "\n".join(fixed_lines) + ("\n" if deploy_readme.endswith("\n") else "")
+
+    fixed_compose = re.sub(r"(\d+)(\s*份?\s*迁移)", rf"{migrations}\2", compose)
+    fixed_compose = re.sub(r"(migrations/001[-–])\d+",
+                           rf"\g<1>{migrations:03d}", fixed_compose)
+    fixed_compose = re.sub(r"(001→)\d+", rf"\g<1>{migrations:03d}", fixed_compose)
+    fixed_compose = re.sub(r"(\d+)(\s*张?\s*表)", rf"{tables}\2", fixed_compose)
+    return fixed_readme, fixed_compose
+
+
 def apply_fix(readme: str, src: dict[str, Any]) -> str:
     scale = src["scale"]
     main = scale["main_routes"]
@@ -266,11 +402,16 @@ def check(fix: bool = False) -> int:
     src = _load_source()
     readme_path = ROOT / "README.md"
     matrix_path = ROOT / "docs" / "功能证据矩阵.md"
+    deploy_readme_path = ROOT / "deploy" / "README.md"
+    compose_path = ROOT / "deploy" / "docker-compose.yml"
     readme = readme_path.read_text(encoding="utf-8")
     matrix = matrix_path.read_text(encoding="utf-8")
+    deploy_readme = deploy_readme_path.read_text(encoding="utf-8")
+    compose = compose_path.read_text(encoding="utf-8")
 
     source_issues = check_source_vs_code(src)
     doc_issues = check_docs_vs_source(src, readme, matrix)
+    doc_issues.extend(check_deploy_vs_source(src, deploy_readme, compose))
 
     if not source_issues and not doc_issues:
         s = src["scale"]
@@ -280,20 +421,24 @@ def check(fix: bool = False) -> int:
         return 0
 
     if source_issues:
-        print("数据源与代码漂移（先改 docs/requirements.json，再跑 --fix 改 README / 矩阵）：\n"
+        print("数据源与代码漂移（先改 docs/requirements.json，再跑 --fix 改文档）：\n"
               + "\n".join("  - " + i for i in source_issues))
     if fix and not source_issues:
         readme_path.write_text(apply_fix(readme, src), encoding="utf-8")
         matrix_path.write_text(apply_fix_matrix(matrix, src), encoding="utf-8")
-        print(f"已按数据源修正 README / 矩阵的 {len(doc_issues)} 处数字，请人工检查 git diff")
+        fixed_deploy, fixed_compose = apply_fix_deploy(deploy_readme, compose, src)
+        deploy_readme_path.write_text(fixed_deploy, encoding="utf-8")
+        compose_path.write_text(fixed_compose, encoding="utf-8")
+        print(f"已按数据源修正 README / 矩阵 / 部署文档的 {len(doc_issues)} 处数字，请人工检查 diff")
         return 0
     if doc_issues:
-        print("README / 矩阵与数据源漂移：\n" + "\n".join("  - " + i for i in doc_issues))
+        print("README / 矩阵 / 部署文档与数据源漂移：\n"
+              + "\n".join("  - " + i for i in doc_issues))
     return 1
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="数字守卫（docs/requirements.json 单一数据源）")
-    parser.add_argument("--fix", action="store_true", help="按数据源改 README，需人工复核")
+    parser.add_argument("--fix", action="store_true", help="按数据源改 README/矩阵/部署文档，需人工复核")
     args = parser.parse_args()
     raise SystemExit(check(args.fix))

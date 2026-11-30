@@ -13,8 +13,8 @@
 
 是否触碰业务状态机（订单 / 派单 / 门禁 / 阈值）？
 
-> AI 改动必须确认：**只出建议，不改业务状态**。结果里不得有 `approve` / `decision` / `amount`；
-> 异常不关阀、派单不下发、问答不改门禁。
+> AI 改动必须确认：**分层受控执行，不绕过权限与审计**。结果里不得有 `approve` / `decision` / `amount`；
+> T1 仅核验后建单，T2 须双确认与目标域权限，T3（关阀/恢复供电/退款金额/改阈值）不可达。
 
 ## 本地验证
 
@@ -22,7 +22,7 @@
 python tools/ci.py
 ```
 
-关卡：审查守卫（RL001/RL002）/ ruff 语法 / R5 时钟 / 数字守卫 / pytest 全量 / migrate check / web_check / miniapp_check / PR 体积提示。贴结果（`X/X 关通过`）：
+关卡（以 `tools/ci.py` 的 `STAGES` 为唯一清单）：审查静态守卫 / ruff 语法守卫 / R5 时钟守卫 / 文档数字守卫 / 意图语料回归 / 交付安全自检 / pytest 全量单测 / 迁移校验 / 管理端 npm 构建 / 管理端 web_check / 小程序 miniapp_check / 小程序运行时回归 / PR 体积提示。审查静态守卫对应 RL001/RL002/RL003。贴结果（`X/X 关通过`，有 SKIP 也贴）：
 
 ## 云端验证（改 `deploy/` 或 API 时必填）
 
@@ -54,7 +54,7 @@ python tools/miniapp_cloud_check.py
 - [ ] **R4**：数字来自 `docs/requirements.json`，未手抄；`consistency_check.py` 绿
 - [ ] **R5**：参数名没有用 `now` 传 epoch；`state.py` 只暴露 `monotonic()` / `wall_epoch()`
 - [ ] **R6**：外部验收带了服务器本机基线对照，抖动归因先比两端
-- [ ] 六条 AI 护栏未放松：只出建议 · 离线降级 · 白名单 · 逐次审计 · 不喂隐私 · 可复现
+- [ ] 六条 AI 护栏未放松：分层受控执行 · 离线降级 · 白名单 · 逐次审计 · 不喂隐私 · 可复现
 
 ## 审查结论（审查者填，作者不要代填）
 

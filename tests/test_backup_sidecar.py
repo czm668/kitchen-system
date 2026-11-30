@@ -53,7 +53,10 @@ def _seed_old_backups(dest: Path) -> tuple[Path, Path]:
     return paths
 
 
-def _run_sidecar(tmp_path: Path, *, fail: str = "", loops: int = 1, old: bool = False):
+def _run_sidecar(tmp_path: Path, *, fail: str = "", loops: int = 1, old: bool = False,
+                 capacity_kb: int = 10 * 1024 * 1024, free_kb: int | None = None,
+                 dest_usage_kb: int | None = None, old_file_kb: int | None = None,
+                 day: str = "20261122", hour: str = "02", marker_blocked: bool = False):
     dest = tmp_path / "dest"
     source = tmp_path / "source"
     work = tmp_path / "work"
@@ -63,11 +66,13 @@ def _run_sidecar(tmp_path: Path, *, fail: str = "", loops: int = 1, old: bool = 
         directory.mkdir(parents=True, exist_ok=True)
     if old:
         _seed_old_backups(dest)
+    if marker_blocked:
+        (dest / ".last_backup_attempt").mkdir()
 
     _fake_command(bin_dir, "date", '''echo call >> "$TEST_STATE/date.calls"
 case "$1" in
-  +%H) echo 02 ;;
-  +%Y%m%d) echo 20261122 ;;
+  +%H) echo "$TEST_HOUR" ;;
+  +%Y%m%d) echo "$TEST_DAY" ;;
   -Iseconds) echo 2026-11-22T02:00:00+08:00 ;;
 esac
 ''')
@@ -85,6 +90,18 @@ echo 0
     _fake_command(bin_dir, "find", '''echo "$*" >> "$TEST_STATE/find.calls"
 /usr/bin/find "$@"
 ''')
+    available_kb = capacity_kb if free_kb is None else free_kb
+    _fake_command(bin_dir, "df", f'''echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "probe {capacity_kb} 0 {available_kb} 0% /dest"
+''')
+    _fake_command(bin_dir, "du", f'''if [ "$1" = "-sk" ] && [ "$2" = "$KITCHEN_BACKUP_DEST_DIR" ] && [ -n "${{TEST_DEST_KB:-}}" ]; then
+    echo "$TEST_DEST_KB $2"
+elif [ "$1" = "-sk" ] && [ -n "${{TEST_OLD_KB:-}}" ]; then
+    case "$2" in *20000101*) echo "$TEST_OLD_KB $2" ;; *) /usr/bin/du "$@" ;; esac
+else
+    /usr/bin/du "$@"
+fi
+''')
     _fake_command(bin_dir, "sleep", "exit 0\n")
 
     env = os.environ.copy()
@@ -95,6 +112,10 @@ echo 0
         "KITCHEN_BACKUP_DEST_DIR": _shell_path(dest),
         "KITCHEN_BACKUP_SOURCE_DIR": _shell_path(source),
         "KITCHEN_BACKUP_WORK_DIR": _shell_path(work),
+        "TEST_DEST_KB": str(dest_usage_kb or ""),
+        "TEST_OLD_KB": str(old_file_kb or ""),
+        "TEST_DAY": day,
+        "TEST_HOUR": hour,
     })
     # 仓库在 Windows 可检出 CRLF；临时转 LF，避免 \r 进入 shell 参数。
     script = tmp_path / "backup-sidecar.sh"
@@ -118,17 +139,45 @@ def _calls(state: Path, command: str) -> list[str]:
 
 
 @pytest.mark.parametrize("failed_command", ["mysqldump", "tar"])
-def test_任一备份失败都保留旧包且下周期重试(tmp_path: Path, failed_command: str):
+def test_任一备份失败都保留旧包且本小时冷却重启后仍不重试(tmp_path: Path, failed_command: str):
     dest, state, proc = _run_sidecar(tmp_path, fail=failed_command, loops=2, old=True)
     for path in (dest / "mysql_20000101.sql.gz", dest / "api_var_20000101.tar.gz"):
         assert path.read_bytes() == b"old"
-    assert len(_calls(state, failed_command)) == 2
-    assert len(_calls(state, "mysqldump")) == 2
-    assert len(_calls(state, "tar")) == 2
+    assert len(_calls(state, failed_command)) == 1
+    assert len(_calls(state, "mysqldump")) == 1
+    assert len(_calls(state, "tar")) == 1
     assert not _calls(state, "mysql")
     assert not _calls(state, "find")
     assert not (dest / ".last_backup").exists()
-    assert proc.stderr.count("backup INCOMPLETE") == 2
+    assert (dest / ".last_backup_attempt").read_text(encoding="utf-8").strip() == "2026112202"
+    assert proc.stderr.count("ALERT: backup INCOMPLETE") == 1
+
+    # 模拟侧车进程重启：小时标记必须阻止同一小时内再次完整备份。
+    _dest, state, _ = _run_sidecar(tmp_path, fail=failed_command, loops=3, old=True)
+    assert len(_calls(state, failed_command)) == 1
+    assert len(_calls(state, "mysqldump")) == 1
+    assert len(_calls(state, "tar")) == 1
+    assert not (dest / ".last_backup").exists()
+
+    # 03 点不属于备份窗口，不能借“小时变化”补跑。
+    _dest, state, _ = _run_sidecar(tmp_path, fail=failed_command, hour="03", old=True)
+    assert len(_calls(state, "mysqldump")) == 1
+    assert len(_calls(state, "tar")) == 1
+
+
+@pytest.mark.parametrize("failed_command", ["mysqldump", "tar"])
+def test_备份失败次日可重试且成功才写完成标记(tmp_path, failed_command):
+    dest, state, _ = _run_sidecar(tmp_path, fail=failed_command, loops=2, old=True)
+    assert not (dest / ".last_backup").exists()
+
+    _dest, state, proc = _run_sidecar(tmp_path, loops=2, old=True, day="20261123")
+    assert len(_calls(state, "mysqldump")) == 2
+    assert len(_calls(state, "tar")) == 2
+    assert len(_calls(state, "mysql")) == 2
+    assert (dest / ".last_backup").read_text(encoding="utf-8").strip() == "20261123"
+    assert "ALERT:" not in proc.stderr
+    for path in (dest / "mysql_20000101.sql.gz", dest / "api_var_20000101.tar.gz"):
+        assert not path.exists()
 
 
 def test_双备份成功才轮转清理并写完成标记(tmp_path: Path):
@@ -139,15 +188,72 @@ def test_双备份成功才轮转清理并写完成标记(tmp_path: Path):
     assert (dest / "mysql_20261122.sql.gz").is_file()
     assert (dest / "api_var_20261122.tar.gz").is_file()
     assert len(_calls(state, "mysql")) == 2
-    assert len(_calls(state, "find")) == 2
+    assert sum("-delete" in call for call in _calls(state, "find")) == 2
     assert "backup INCOMPLETE" not in proc.stderr
+
+
+def test_容量不足时备份前跳过且本小时冷却次日可恢复(tmp_path: Path):
+    # 总容量 1 MiB，低于 100 MiB 安全余量：不得先写新包再发现空间不足。
+    dest, state, proc = _run_sidecar(
+        tmp_path, old=True, loops=2, capacity_kb=1024,
+    )
+    for path in (dest / "mysql_20000101.sql.gz", dest / "api_var_20000101.tar.gz"):
+        assert path.read_bytes() == b"old"
+    assert not (dest / "mysql_20261122.sql.gz").exists()
+    assert not (dest / "api_var_20261122.tar.gz").exists()
+    assert not any("-delete" in call for call in _calls(state, "find"))
+    assert not _calls(state, "mysql")
+    assert not (dest / ".last_backup").exists()
+    assert (dest / ".last_backup_attempt").read_text(encoding="utf-8").strip() == "2026112202"
+    assert not _calls(state, "mysqldump")
+    assert not _calls(state, "tar")
+    assert proc.stderr.count("ALERT: backup SKIPPED") == 1
+
+    # 重启并恢复容量后，同一小时仍不重复；次日才做下一次完整备份。
+    _dest, state, _ = _run_sidecar(tmp_path, old=True, capacity_kb=1024)
+    assert not _calls(state, "mysqldump")
+    assert not _calls(state, "tar")
+    _dest, state, proc = _run_sidecar(tmp_path, old=True, day="20261123")
+    assert len(_calls(state, "mysqldump")) == 1
+    assert len(_calls(state, "tar")) == 1
+    assert len(_calls(state, "mysql")) == 2
+    assert (dest / ".last_backup").read_text(encoding="utf-8").strip() == "20261123"
+    assert "ALERT:" not in proc.stderr
+
+
+def test_冷却标记无法写入时跳过完整备份且不反复执行(tmp_path: Path):
+    dest, state, proc = _run_sidecar(
+        tmp_path, loops=3, marker_blocked=True,
+    )
+    assert not _calls(state, "mysqldump")
+    assert not _calls(state, "tar")
+    assert not (dest / ".last_backup").exists()
+    assert proc.stderr.count("cannot record backup cooldown") == 3
+    assert "backup skipped" in proc.stderr
+
+
+def test_容量估算不得把新包和保留包当作可回收空间(tmp_path: Path):
+    # 总容量 1 GiB、剩余 100 MiB；连本次源卷与 dump 余量都放不下，不得开始备份。
+    dest, state, proc = _run_sidecar(
+        tmp_path, old=True, capacity_kb=1024 * 1024, free_kb=100 * 1024,
+        dest_usage_kb=500 * 1024, old_file_kb=1024,
+    )
+    for path in (dest / "mysql_20000101.sql.gz", dest / "api_var_20000101.tar.gz"):
+        assert path.read_bytes() == b"old"
+    assert not (dest / "mysql_20261122.sql.gz").exists()
+    assert not (dest / "api_var_20261122.tar.gz").exists()
+    assert not _calls(state, "mysqldump")
+    assert not _calls(state, "tar")
+    assert not any("-delete" in call for call in _calls(state, "find"))
+    assert not (dest / ".last_backup").exists()
+    assert proc.stderr.count("backup SKIPPED") == 1
 
 
 def test_同日完成标记阻止重复备份与清理(tmp_path: Path):
     dest, state, _ = _run_sidecar(tmp_path)
     first_counts = {name: len(_calls(state, name))
                     for name in ("mysqldump", "tar", "mysql", "find")}
-    assert first_counts == {"mysqldump": 1, "tar": 1, "mysql": 2, "find": 2}
+    assert first_counts == {"mysqldump": 1, "tar": 1, "mysql": 2, "find": 3}
 
     _dest, state, _ = _run_sidecar(tmp_path, loops=2)
     for name, count in first_counts.items():

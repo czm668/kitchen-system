@@ -56,6 +56,9 @@ USER kitchen
 # prod 安全：KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET 只由 compose/systemd
 # 运行时注入，镜像里不写任何默认值（Dockerfile lint 会拦 ENV 中的敏感变量名）。
 ENV PYTHONUNBUFFERED=1
+# 标准镜像只交付 API/Web/MySQL 链路，不包含 ultralytics、numpy、opencv 与受控模型资产。
+# 传入视觉参数时 server 会快速失败，避免“镜像启动成功但视觉实际不可用”。
+ENV KITCHEN_VISION_RUNTIME_SUPPORTED=0
 
 EXPOSE 8848
 
@@ -66,8 +69,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # 生产入口（A18）：--db-url 由 server 从 KITCHEN_DB_URL 环境变量读取，
 # compose 注入 mysql://... 即连 MySQL；未注入时 --db 兜底走容器内 SQLite。
-# 密钥/口令经环境变量注入（KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET /
-# MYSQL_PASSWORD），镜像里不写任何默认值。
+# 公网直连默认只认 TCP 对端，不信任 X-Forwarded-For。反代部署必须在
+# Compose/systemd 显式设置 KITCHEN_TRUSTED_PROXIES（仅 IP/CIDR 白名单）。
 CMD ["python", "-m", "kitchen.api.server", \
      "--host", "0.0.0.0", "--port", "8848", \
      "--var", "/app/var", \

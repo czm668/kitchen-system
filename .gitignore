@@ -19,21 +19,40 @@ vendor/*
 
 # 固件凭据（模板是 secrets.h.example，填好的 secrets.h 不入库）
 secrets.h
+# 固件验证日志与修复前副本留在本机作为证据，不作为可构建源码入库。
+firmware/esp32node/**/verify_logs/
 
 # 前端：依赖与构建产物不入库（`npm ci && npm run build` 可重建）
 web/node_modules/
 web/dist/
+web/dist-demo/
 
-# 数据集与训练产物：几 GB，可重新生成，绝不入库
+# 数据集与训练产物：几 GB，可重新生成，绝不入库；仅保留活性证据 JSON。
 datasets/
-runs/
+# 大体积视觉受控包默认外置；需要本地复现时用环境变量显式指定。
+assets/vision-v4/
+runs/*
+!runs/vision/
+runs/vision/*
+!runs/vision/kitchen-v4-clean/
+runs/vision/kitchen-v4-clean/*
+!runs/vision/kitchen-v4-clean/run_manifest.json
+!runs/vision/kitchen-v4-clean/verdict.json
+!runs/vision/kitchen-v1-clean/
+runs/vision/kitchen-v1-clean/*
+!runs/vision/kitchen-v1-clean/evaluation.json
 
 # 预训练底座权重（Ultralytics 官方模型，首次运行自动下载）
 yolov8n.pt
 yolov8s.pt
+# 微调发布物可由 runs/vision/*/weights/best.pt 重建；当前 kitchen-v1 保留，污染 v4 权重仅作隔离证据，不是发布物。
+weights/*.pt
+!weights/kitchen.pt
+!weights/kitchen-v4.pt
 
 # 视觉复现脚本的临时字体缓存（Windows 系统字体目录被拒时生成）
 kitchen-mplconfig/
+matplotlib-*/
 
 # 本机安装依赖时的 pip 临时目录残留（不是工程内容）
 /pip-*/
@@ -57,8 +76,8 @@ docs/menu_assets/*.png
 docs/menu_assets/*.svg
 docs/menu_assets/manifest.json
 
-# 本机全量测试日志（不是工程内容）
-.local-fulltest*.log
+# 本机测试日志（根目录临时输出；正式证据放 var/ 或 05_系统记录）
+/*.log
 
 # 本机运行时产物：Ultralytics 自动生成的设置（含本机绝对路径）、旧备份包
 Ultralytics/

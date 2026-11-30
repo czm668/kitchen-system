@@ -1,10 +1,11 @@
 # 后厨管理系统 - Docker Compose（A4）
 # 用法：docker compose up -d ；日志：docker compose logs -f api
-# MySQL 部署路径：migrations/001-019 在 mysql 服务首次启动时自动执行
+# MySQL 部署路径：migrations/001-020 在 mysql 服务首次启动时自动执行
 # （./migrations 挂到 /docker-entrypoint-initdb.d，MySQL 官方镜像首启自动跑 .sql）。
 #
-# ⚠️ 上生产前必须改的三个值（.env 或直接改这里）：
-#   KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET / MYSQL_ROOT_PASSWORD
+# ⚠️ 上生产前必须改掉 .env.example 中全部 5 个 CHANGE_ME* 必填值：
+#   KITCHEN_ACCOUNTS / KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET /
+#   MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD
 
 services:
   api:
@@ -17,9 +18,13 @@ services:
         PIP_INDEX_URL: "${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     container_name: kitchen-api
     ports:
-      - "8848:8848"
+      - "127.0.0.1:8848:8848"
     environment:
       # —— prod 安全（A5 基础）：账号口令只给 PBKDF2 摘要，见 accounts.py
+      KITCHEN_ENV: production
+      KITCHEN_ACCOUNTS: "${KITCHEN_ACCOUNTS:?请设置完整生产账号表 JSON}"
+      # 仅回环 Nginx 可作为代理；账号缺失/非法由 AccountStore 拒绝启动。
+      KITCHEN_TRUSTED_PROXIES: "127.0.0.1"
       KITCHEN_ADMIN_PASSWORD: "${KITCHEN_ADMIN_PASSWORD:?请设置管理口令}"
       KITCHEN_API_SECRET: "${KITCHEN_API_SECRET:?请设置 API 签名密钥}"
       # —— MySQL 连接（A18 已接线，不再是预留）
@@ -28,12 +33,36 @@ services:
       #    优先级高于 Dockerfile CMD 里的 --db（SQLite 兜底）；
       #    mysql:// 一旦设置，连不上明确抛错，不静默退回文件库。
       KITCHEN_DB_URL: "mysql://kitchen:${MYSQL_PASSWORD}@mysql:3306/kitchen"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?请设置 MySQL 口令}"
       # —— 客诉 AI（可选）：.env 里配了 key 就会切 live，没配则走离线规则 ——
       #    之前这几行是注释状态，等于 .env 填了 key 也传不进容器，AI 静默降级。
       KITCHEN_LLM_API_KEY: "${KITCHEN_LLM_API_KEY:-}"
       KITCHEN_LLM_BASE_URL: "${KITCHEN_LLM_BASE_URL:-https://api.deepseek.com/v1}"
       KITCHEN_LLM_MODEL: "${KITCHEN_LLM_MODEL:-deepseek-chat}"
       KITCHEN_LLM_USE_PROXY: "${KITCHEN_LLM_USE_PROXY:-false}"
+    # Compose 的 ${VAR:?} 只拒绝未设置/空值，不拒绝非空 CHANGE_ME*。
+    # 在容器入口用 shell 参数展开补上占位符校验，再 exec 原 Dockerfile CMD。
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for assignment in \
+          "KITCHEN_ACCOUNTS=$$KITCHEN_ACCOUNTS" \
+          "KITCHEN_ADMIN_PASSWORD=$$KITCHEN_ADMIN_PASSWORD" \
+          "KITCHEN_API_SECRET=$$KITCHEN_API_SECRET" \
+          "MYSQL_PASSWORD=$$MYSQL_PASSWORD"
+        do
+          name="$${assignment%%=*}"
+          value="$${assignment#*=}"
+          case "$$value" in
+            ''|CHANGE_ME*)
+              echo "拒绝启动：$$name 为空或仍为 CHANGE_ME* 占位值" >&2
+              exit 1
+              ;;
+          esac
+        done
+        exec "$$@"
+      - sh
     volumes:
       - api_var:/app/var          # 队列/审计/运行时库持久化
       - api_backups:/app/backups  # 备份输出
@@ -50,9 +79,29 @@ services:
       MYSQL_USER: kitchen
       MYSQL_PASSWORD: "${MYSQL_PASSWORD:?请设置 MySQL 口令}"
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?请设置 root 口令}"
+    # MySQL 官方入口也要先过占位符守卫，避免带 CHANGE_ME* 初始化数据卷。
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for assignment in \
+          "MYSQL_PASSWORD=$$MYSQL_PASSWORD" \
+          "MYSQL_ROOT_PASSWORD=$$MYSQL_ROOT_PASSWORD"
+        do
+          name="$${assignment%%=*}"
+          value="$${assignment#*=}"
+          case "$$value" in
+            ''|CHANGE_ME*)
+              echo "拒绝启动：$$name 为空或仍为 CHANGE_ME* 占位值" >&2
+              exit 1
+              ;;
+          esac
+        done
+        exec /usr/local/bin/docker-entrypoint.sh "$$@"
+      - sh
     volumes:
       - mysql_data:/var/lib/mysql
-      # 19 份迁移 / 51 表：首启自动执行（按文件名序 001→019）
+      # 20 份迁移 / 52 表：首启自动执行（按文件名序 001→020）
       # 仅在 mysql_data 卷为空时执行；有旧数据时见 deploy/README.md §四第 3 条
       - ../migrations:/docker-entrypoint-initdb.d:ro
     command: >

@@ -13,6 +13,7 @@
 # 用法：
 #   cd deploy
 #   cp .env.example .env      # 填 KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET
+#                             # 与完整 KITCHEN_ACCOUNTS JSON（见 gen-env.sh）
 #                             # （MySQL 那两个变量本文件用不到，留着无害）
 #   docker compose -f docker-compose.lite.yml config   # 先校验
 #   docker compose -f docker-compose.lite.yml up -d --build
@@ -30,6 +31,9 @@ services:
     ports:
       - "127.0.0.1:8848:8848"
     environment:
+      KITCHEN_ENV: production
+      KITCHEN_ACCOUNTS: "${KITCHEN_ACCOUNTS:?请设置完整生产账号表 JSON}"
+      KITCHEN_TRUSTED_PROXIES: "127.0.0.1"
       KITCHEN_ADMIN_PASSWORD: "${KITCHEN_ADMIN_PASSWORD:?请设置管理口令}"
       KITCHEN_API_SECRET: "${KITCHEN_API_SECRET:?请设置 API 签名密钥}"
       # 关键：**不要**设置 KITCHEN_DB_URL。不注入即走 Dockerfile CMD 里的

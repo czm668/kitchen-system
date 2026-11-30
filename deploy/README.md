@@ -1,18 +1,23 @@
 # 部署手册（A4）
 
 > 本目录的 Dockerfile / compose 是**当前部署路径**：云端实跑
-> `docker-compose.1g.yml`（api + MySQL + backup 三容器，`--static` 单端口直连 80）。
+> `docker-compose.1g.yml`（api + mysql + backup 三容器，`--static` 同源托管，单端口 80、
+> HTTP 裸 IP）。nginx/TLS 仅在 `legacy/` 作为可选加固路径，当前云端未使用。
+> 当前数字统一为 **20 份迁移 / 52\2 / 27 张运行时写表**，唯一数字源是
+> `docs/requirements.json`。MySQL 是 1 GiB 单机调优部署，非高可用。
 >
 > **`legacy/` 是归档的裸机可选路径，云端未使用**：`nginx.conf` +
 > `kitchen-api.service` 对应 systemd + nginx 反代那套部署。保留是为了"三种部署形态"
 > 叙述完整（`aliyun-setup.sh` 仍可用），但**线上没走它**——别看到就以为生产环境有 nginx。
 > 见审查报告 §2.1 P2。
 >
-> 答辩演示机跑 compose 栈（api + MySQL 同机，8848 端口），**存储引擎为 MySQL 8**,
-> 已实测通过；无 MySQL 环境时 `server` 自动回退 SQLite（零依赖开发回退，非设计主线）。
+> A17 的 17 份迁移 / 50 表是阶段历史快照，不代表当前 20 份迁移 / 52 表。
 >
-> **11/15 14:12 容器实测已完成**：Docker Desktop 4.99 / 引擎 29.9.3，
-> `docker compose up -d --build` 三容器全起（api healthy、mysql healthy、
+> 本地答辩演示可用 8848 端口；无 MySQL 环境时 `server` 自动回退 SQLite
+> （零依赖开发回退，非设计主线）。
+>
+> **11/15 14:12 容器实测已完成（A17 阶段历史快照，非当前规模）**：Docker Desktop 4.99 /
+> 引擎 29.9.3，`docker compose up -d --build` 三容器全起（api healthy、mysql healthy、
 > backup running），`/api/health` 200、登录后 5 个核心接口全 200，
 > MySQL 首启 17 份迁移建出 50 张表。详见
 > `05_系统记录/20261115_A17容器实测记录.md`。
@@ -39,31 +44,34 @@ Windows 进程守护不用 NSSM/任务计划也行——答辩演示场景「一
 
 ### 路径 B：Linux（systemd 或 Docker）
 
-**systemd 裸机**：
+**systemd 裸机（legacy 可选，非当前云端）**：
 
 ```bash
 sudo useradd -r -s /usr/sbin/nologin kitchen
 sudo rsync -a --exclude '.local' --exclude 'backups' ./ /opt/kitchen/
 cd /opt/kitchen && python3 -m venv .venv && .venv/bin/pip install .
 sudo cp deploy/legacy/kitchen-api.service /etc/systemd/system/
-# 编辑 /etc/kitchen/kitchen.env：KITCHEN_ADMIN_PASSWORD / KITCHEN_API_SECRET
+# 编辑 /etc/kitchen/kitchen.env：完整 KITCHEN_ACCOUNTS JSON、KITCHEN_API_SECRET
+# 单元强制 KITCHEN_ENV=production；账号缺失/非法会拒绝启动
 sudo systemctl enable --now kitchen-api
 journalctl -u kitchen-api -f    # 看日志
 ```
 
-**Docker Compose**（含 MySQL 51 表部署路径）：
+**Docker Compose**（含 MySQL，当前 20 迁移 / 52\2部署路径）：
 
 ```bash
 cd deploy
 cp .env.example .env        # Windows PowerShell：Copy-Item .env.example .env
-# 编辑 .env，把 4 个 CHANGE_ME 全改掉（随机串生成命令在模板注释里）
-docker compose config       # 先校验变量，不启容器
-docker compose up -d --build
+# 编辑 .env，替换所有 CHANGE_ME*，并填完整 KITCHEN_ACCOUNTS JSON；
+# 推荐 bash deploy/gen-env.sh --public 自动生成随机口令与 PBKDF2 账号表
+# 注意：compose config 只检查未设置/空值；CHANGE_ME* 由 api/mysql 入口守卫在 up 时拒绝
+docker compose -f docker-compose.1g.yml config    # 先校验变量，不启容器
+docker compose -f docker-compose.1g.yml up -d --build
 ```
 
 `.env` 已被 `.gitignore` 排除，真实口令不要提交进版本库。
 
-MySQL 首启自动按 001→019 顺序执行 `migrations/`（**19 份 / 51 表**，索引数由迁移脚本运行时统计）。
+MySQL 首启自动按 001→020 顺序执行 `migrations/`（**20 份 / 52\2**，索引数由迁移脚本运行时统计）。
 
 **A18 起 api 真正连 MySQL**（11/15 14:44 实测）：compose 注入的
 `KITCHEN_DB_URL` 由 `server.py --db-url` → `AppStateConfig.db_url` →
@@ -78,41 +86,56 @@ compose 场景下 db_url 优先，SQLite 文件不再被写。若需裸机（无
 
 方言差异（占位符 `?`/`%s`、事务上下文、异常类型、表清单查询）收敛在
 `backend.py`，`recorders.py` 的 SQL 只有一份，**SQLite 路径行为零变化**
-（1376 例单测全绿；裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
+（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 2790 项，
+  来源：`docs/requirements.json` 的 `scale.pytest_cases`。
+  裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
 
-⚠️ **如实边界，答辩务必照说**：
-- 运行时写库只覆盖 `sensor_readings`（遥测帧）与 `alarm_events`（告警事件）
-  **2 张表**；其余 48 张是 DDL 空表，订单/菜品/人员等业务状态仍是内存态
-  （A1 设计如此，「业务写路径第二轮」从未实施，不是接线漏了）。
+⚠️ **如实边界，答辩务必照说**（A23 业务写路径第二轮已收口）：
+- 运行时写库当前覆盖 **27 张表**：A1 第一轮的 `sensor_readings` / `alarm_events`，
+  加配置基线、订单链、人员域、上灶占用、留样/消毒、工单、审计等业务 25 张
+  （A23 时点曾为 26 张，属阶段历史快照）。清单由
+  `storage/business.py::RUNTIME_WRITE_TABLES` 单点维护，`/api/admin/db/stats` 用
+  `write_paths` / `write_paths_count` 直接回显。
+- 当前 52\2中 **21 张有运行时数据**；其余为空是因为对应模块未在演示流程产生事件
+  （如晨检/工序/留样/消毒会话）或属于 DDL 预留表（如日报/账本/视觉事件），
+  **不是写路径漏接**。进程内运行时是业务状态机，业务库与运行时快照共同提供恢复依据；
+  MySQL 写穿、运行时恢复与备份已验证，但桌台实时占用状态尚未整体恢复，需现场核对后重新开桌。
 - 备份侧车 `backup-sidecar.sh` 每天 02:00 同时做 **mysqldump（kitchen 库，
   `--single-transaction` 一致性快照）与 `api_var` 卷 tar 归档**，14 天滚动
-  （A19 已接入，恢复演练实测通过；见 §三）。⚠️ 其余 48 张空表只在 dump 里有
-  DDL，没数据可备。
+  （A19 已接入，恢复演练实测通过；见 §三）。有数据的表随 dump 一并备份。
 - 架构文档 §7 所谓「生产化不在范围」指 nginx / HTTPS / 浏览器实机点检等规模化加固，
   **不指存储引擎**——MySQL 是设计起就定的运行时库（见 §一与 `03_数据库设计.md`）。
 
-### 反向代理与 HTTPS（两路径通用）
+### 反向代理与 HTTPS（legacy 可选路径）
 
-`deploy/legacy/nginx.conf`：反代 8848、HTTPS 证书位、**SSE 长连接配置**
-（`/api/events` 禁缓冲 + 1h 读超时——不配的话前端事件流每 60s 断连）、
-登录接口限速、`X-Forwarded-For` 转发。`certbot` 换真证书即可。
+当前云端 compose 直接以单端口 80 提供 HTTP 站点与 REST/SSE，不经 nginx。以下内容仅用于
+`legacy/` 可选加固路径，不是当前云端部署步骤：`deploy/legacy/nginx.conf` 反代 8848、
+提供 HTTPS 证书位、**SSE 长连接配置**（`/api/stream` 禁缓冲 + 1h 读超时——
+反代时未配会导致前端事件流每 60s 断连）、登录接口限速、`X-Forwarded-For` 转发。
+`certbot` 换真证书即可。
 
-> ⚠️ **`--trust-proxy` 与 XFF 的信任边界（A5）**：登录防爆破的锁定键是
-> 「服务端看到的来源 IP」。默认**只信 TCP 对端地址**（直连场景 XFF 是
-> 请求头，攻击者可伪造绕过锁定）；只有部署在 nginx 这类可信反代后面时
-> 才加 `--trust-proxy`（nginx 用 `$proxy_add_x_forwarded_for` 覆盖追加，
-> 模板已配好）。直接裸露公网又开 `--trust-proxy` 等于没防爆破。
+接口区分：`GET /api/stream` 是 **SSE 长连接**，成功响应头为
+`Content-Type: text/event-stream; charset=utf-8`；需先登录，再用
+`POST /api/stream/ticket` 获取 30 秒有效的一次性 `ticket`。`GET /api/events?since=...`
+则是需员工登录的 **JSON 增量事件查询**（`application/json`），不是 SSE；
+`deploy/verify-cloud.sh` 的“实时事件”项检查的是这个 JSON 查询，不能据此认定 SSE 已验收。
+
+> ⚠️ **可信代理白名单与 XFF 边界（R8）**：登录限流键默认只认 TCP 对端。
+> 反代模式用 `KITCHEN_TRUSTED_PROXIES` 显式填写代理 IP/CIDR（禁止
+> `0.0.0.0/0`、`::/0`）；只有对端命中白名单才解析 XFF。Nginx 模板用
+> `$remote_addr` **覆盖** XFF，后端从转发链右向左取首个非可信地址。
+> `docker-compose.1g.yml` 公网直连默认白名单为空，不启用代理信任。
 
 ## 二、dev / prod 差异表
 
 | 维度 | dev（现状） | prod（本目录口径） |
 |---|---|---|
-| 管理口令 | 默认 kitchen2026（启动有 WARNING） | `KITCHEN_ADMIN_PASSWORD` 或 `KITCHEN_ACCOUNTS`（PBKDF2 摘要） |
-| API 签名密钥 | 进程随机（重启令牌全失效） | `KITCHEN_API_SECRET` 固定（多实例互认） |
-| 数据库 | 纯内存 / `--db` SQLite | SQLite 挂卷 或 MySQL（migrations 自动建表） |
+| 管理口令 | 默认演示口令（启动有 WARNING） | 必须 `KITCHEN_ENV=production` + 完整 `KITCHEN_ACCOUNTS`（PBKDF2 摘要）；缺失或坏配置拒绝启动 |
+| API 签名密钥 | 进程随机（员工令牌随密钥变化失效） | `KITCHEN_API_SECRET` 固定（员工签名互认）；顾客令牌摘要另持久化 |
+| 数据库 | 纯内存 / `--db` SQLite | SQLite 挂卷 或 MySQL（当前 20 份迁移自动建 52\2） |
 | 定时任务 | 手动触发 | `--schedule` 托管（留样 30s + 证件每日 06:00） |
-| 传输 | 明文 http://IP:8848 | nginx 终结 TLS（Let's Encrypt），80→443 强跳 |
-| 登录防爆破 | `LoginLimiter` 5次/5分钟锁60s（键=服务端鉴定的来源 IP） | 同左 + nginx 登录限速；反代后加 `--trust-proxy` |
+| 传输 | 明文 http://IP:8848 | 当前 compose 单端口 80、HTTP 裸 IP；nginx/TLS 仅 `legacy/` 可选 |
+| 登录防爆破 | `LoginLimiter` 5次/5分钟锁60s（键=服务端鉴定的来源 IP） | 同左；反代仅信任 `KITCHEN_TRUSTED_PROXIES` 显式 IP/CIDR，公网直连不信任 XFF |
 | 备份 | 无 | `tools/backup.py`（SQLite 在线快照 + 轮转）/ compose 备份侧车 |
 | 进程 | 手动脚本 | systemd（自动重启 + 沙箱加固）/ Docker restart policy |
 
@@ -144,6 +167,11 @@ python tools/backup.py --db var/runtime.db --keep 14
    kitchen 库权限，不碰 root）
 2. `tar` 打包 `api_var` 卷 → `/dest/api_var_YYYYMMDD.tar.gz`
 
+两份备份**全部成功**才轮转旧包、执行遥测/告警清理并写当日完成标记；任一失败
+都不清理、不记完成，下一周期自动重试，并输出 `backup INCOMPLETE`。
+故障注入用例：`python -m pytest -q tests/test_backup_sidecar.py`（需 POSIX shell，
+全程使用临时目录与假命令，不连数据库或生产卷）。
+
 **恢复（mysqldump 路径，A19 已实测演练）**：
 
 ```bash
@@ -153,26 +181,30 @@ python tools/backup.py --db var/runtime.db --keep 14
 # 3) 起服务；GET /api/admin/db/stats 核对 backend=mysql 与表行数
 ```
 
-> 演练记录（2026-11-15）：probe dump 灌入临时库 `kitchen_restore_probe`，
+> 演练记录（2026-11-15，A19 阶段历史快照）：probe dump 灌入临时库 `kitchen_restore_probe`，
 > 50 表 / sensor_readings 13020 行 / alarm_events 5011 行与源库时点快照
 > 一致，核对后临时库已删。注意 `kitchen` 账号无建库权限，整库恢复用 root。
+> 当前 schema 为 20 份迁移 / 52 表；恢复验证需按当次 schema 核对，不沿用历史表数。
 
 **api_var 卷恢复**：解 tar 包，把 `var/` 覆盖回卷（审计 `audit.jsonl`、
-队列 `queue.jsonl`）。2026-11-15 A17 遗留的 15MB 旧 `runtime.db` 已归档
+队列 `queue.jsonl`、顾客令牌摘要与会话档案 `customer_journal.jsonl`）。顾客原令牌
+可凭持久化摘要恢复会话档案及进行中的订单；桌台实时占用状态尚未整体恢复，需现场核对后重新开桌。
+2026-11-15 A17 遗留的 15MB 旧 `runtime.db` 已归档
 （`_backup_20261115/runtime-db-a17-archive.db`）并从卷内删除——api 自 A18
 起走 MySQL，不再读写该文件。
 
 ## 四、常见坑
 
-1. **SSE 每 60s 断连**：nginx 没配 `/api/events` 的 `proxy_buffering off` +
-   放长 `proxy_read_timeout`（模板里已配好，别删）。
+1. **SSE 每 60s 断连（仅 legacy 反代路径）**：nginx 没配 `/api/stream` 的
+   `proxy_buffering off` + 放长 `proxy_read_timeout`（模板里已配好，别删）。
+   当前 compose 不经反代，不适用此项。
 2. **compose 起来 API 一直重启**：`.env` 四个口令变量没设（模板见
    `deploy/.env.example`）——compose 用 `:?` 语法强制报错，这是故意的。
    先跑 `docker compose config` 校验，比 `up` 起来再排查快得多。
 3. **MySQL 首启没建表**：`migrations/` 只在**数据卷为空的首启**执行；
    卷里有旧数据时改用 `docker exec -i kitchen-mysql mysql -ukitchen -p
    kitchen < migrations/0XX_xxx.sql` 手动补（或清空 `mysql_data` 卷重建）。
-   当前共 19 份（001→019），逐份补时按文件名序。
+   当前共 20 份（001→020），逐份补时按文件名序。
 4. **国内拉镜像超时 / 慢源拖死 build**：`python:3.11-slim` / `mysql:8.4`
    从 Docker Hub 拉取，直连超时报 `registry-1.docker.io:443` 连接失败。
    在 Docker Desktop → Settings → Docker Engine 配 `registry-mirrors`，
@@ -191,19 +223,20 @@ python tools/backup.py --db var/runtime.db --keep 14
    而 `%` **不是** compose 转义符（`%%` 会原样传给 sh），算术表达式非法，
    容器每分钟崩一次。现改为独立脚本 `deploy/backup-sidecar.sh` 以
    `:ro` 挂载、`entrypoint: ["sh", "/backup-sidecar.sh"]`，无插值歧义。
-8. **admin 口令不是 `kitchen2026`**：api 启动日志里那句是没设环境变量时
-   的兜底演示账号；compose 通过 `.env` 注入 `KITCHEN_ADMIN_PASSWORD`
-   会覆盖它。登录用 `.env` 里的真实口令，别拿日志里的默认值试。
+8. **admin 口令不是 `kitchen2026`**：生产 Compose/systemd 强制
+   `KITCHEN_ENV=production` 与完整 `KITCHEN_ACCOUNTS`，不加载内置共享账号。
+   登录用生成器打印的口令；账号缺失或 JSON 非法会拒绝启动。
 9. **MySQL 索引数对不上**：`tools/migrate.py check` 报的索引数与 MySQL
    `information_schema.statistics` 行数天然不等——后者把每个 PRIMARY 与
    各列的 UNIQUE/隐式索引都算进去了。两者口径不同，不是迁移漏执行；
-   **表数 51 才是对齐判据**（A20 起 019 加了 `ingredient_batches`）。
+   **表数 52 才是对齐判据**（当前迁移至 020；历史 A20 时点 019 后为 51 表）。
 
 ## 五、阿里云 ECS 上线清单（A20）
 
-> 目标：一台阿里云 ECS 上跑 `api + nginx`，对外只开 80/443，8848 留在回环口。
-> 存储走 SQLite（零第三方依赖，最简单）；要 MySQL 就改 `KITCHEN_DB_URL` 或走
-> §一 的 Docker Compose 路径。
+> **当前云端路径已切换为 §5.8 的 `docker-compose.1g.yml`：api + mysql + backup，
+> 单端口 80、HTTP 裸 IP，不装 nginx。** 本节 A20 的 systemd + SQLite + nginx
+> 步骤作为 legacy 历史快照保留；其中 8848、443、HTTPS 与域名要求不适用于当前云端。
+> 需要 legacy 可选加固时，目标才是 `api + nginx`，对外开 80/443，8848 留在回环口。
 
 ### 5.1 机型与账号
 
@@ -225,8 +258,8 @@ python tools/backup.py --db var/runtime.db --keep 14
    默认参数空库就吃 350–450 MB，加上 Docker 守护进程和 api，1 GiB 余量很小，
    初始化阶段容易被 OOM Killer 杀掉（表现为容器反复 `Restarting`）。
    两条路：**只想跑通 → 用 `docker-compose.lite.yml`（只 api + SQLite）；
-   要生产级 MySQL → 用 `docker-compose.1g.yml` 并先加 swap，见 §5.6**。
-   轻量只支持升配、不支持降配，想要更省心直接上 2 GiB 也行。
+   要 MySQL → 用 `docker-compose.1g.yml` 并先加 swap，见 §5.6**。
+   这是 1 GiB 单机调优方案，非高可用；轻量只支持升配、不支持降配，2 GiB 更宽裕。
 
 流量方面：套餐显示「无固定流量」表示**流量费已含在套餐价内，不产生超额
 流量费**，只需关注峰值带宽（200 Mbps 对答辩演示绰绰有余）。只有「每月
@@ -235,14 +268,15 @@ python tools/backup.py --db var/runtime.db --keep 14
 轻量控制台没有「安全组」，对应的是**实例详情页的「防火墙」**页签，
 规则等价于 §5.2 那张表。
 
-### 5.2 安全组（这一步漏了会表现为"网站打不开"）
+### 5.2 安全组（当前云端；legacy 规则另列）
 
 | 端口 | 来源 | 说明 |
 |---|---|---|
 | 22 | 你的公网 IP/32 | **不要** 0.0.0.0/0，公网爆破很凶 |
-| 80 | 0.0.0.0/0 | HTTP（证书签发 + 301 跳转） |
-| 443 | 0.0.0.0/0 | HTTPS |
-| 8848 | **不开放** | 后端只监听 127.0.0.1，由 nginx 反代 |
+| 80 | 0.0.0.0/0 | 当前 compose 单端口 HTTP 站点与 API |
+| 8848 | **不开放** | 当前容器不对外发布；本地绑定调试时也不直接暴露公网 |
+
+仅采用 §5.3 legacy nginx/TLS 路径时，才额外放行 443，并由 nginx 将 80 跳转至 HTTPS。
 
 ### 5.3 部署步骤
 
@@ -273,12 +307,28 @@ bash deploy/aliyun-setup.sh kitchen.你的域名.com   # 再跑一次 → 自动
 systemctl status kitchen-api --no-pager     # active (running)
 curl -s http://127.0.0.1:8848/api/health    # 200
 curl -sI https://你的域名/                   # 200 + HSTS 头
-curl -sN https://你的域名/api/events | head  # 有事件流出（SSE 没被缓冲）
+
+# 4) SSE 验收（替换实际管理账号与口令；一次性 ticket 有效期为 30 秒）
+TOKEN=$(curl -sS -X POST https://你的域名/api/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"username":"<管理账号>","password":"<口令>"}' \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
+TICKET=$(curl -sS -X POST https://你的域名/api/stream/ticket \
+    -H "Authorization: Bearer $TOKEN" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["ticket"])')
+SSE_RESPONSE=$(curl -sS -N -i --max-time 5 "https://你的域名/api/stream?ticket=$TICKET" || true)
+printf '%s\n' "$SSE_RESPONSE" | grep -Eq '^HTTP/[0-9.]+ 200' && \
+printf '%s\n' "$SSE_RESPONSE" | grep -Eiq '^Content-Type: text/event-stream' && \
+printf '%s\n' "$SSE_RESPONSE" | grep -q '^event: hello' && echo 'SSE 验收通过'
+# --max-time 主动截断长连接；上面显式校验 HTTP 200、SSE Content-Type 与首帧。
 ```
 
-管理端默认口令在 `/etc/kitchen/kitchen.env` 的 `KITCHEN_ADMIN_PASSWORD`；
-`/etc/kitchen/kitchen.env` 若留空，**服务会直接启动失败**（A20 故意去掉
-`-` 前缀）——宁可起不来，也不能用模板占位符当口令裸奔在公网上。
+以上是 legacy nginx/TLS 路径的验收命令；当前云端未启用该路径，**本文不声称已完成公网 Nginx 实测**。
+`GET /api/events?since=0` 仅用于 JSON 事件查询，不代替上述 `/api/stream` SSE 验收。
+
+管理端口令由 `aliyun-setup.sh` 首跑打印一次；`/etc/kitchen/kitchen.env`
+保存完整 PBKDF2 `KITCHEN_ACCOUNTS` 与固定 API 密钥。文件缺失、账号表缺失或非法
+都会拒绝启动；旧 env 文件需补齐 `KITCHEN_ACCOUNTS` 后再重启。
 
 ### 5.5 阿里云特有坑
 
@@ -289,24 +339,30 @@ curl -sN https://你的域名/api/events | head  # 有事件流出（SSE 没被�
    该指令要 1.25.1+。模板已改成兼容写法 `listen 443 ssl http2;`。
 4. **`limit_req_zone` 未声明**：nginx 直接起不来（`unknown limit_req_zone
    "login"`）。模板已把声明放进 `conf.d` 文件顶部（conf.d 属于 http{} 作用域）。
-5. **挂在 nginx 后没加 `--trust-proxy`**：后端看到的来源全是 127.0.0.1，
-   登录防爆破变成"一人失败全体锁定"。systemd 单元已带该参数。
+5. **挂在 nginx 后所有人共用一个锁定键**：unit 已强制
+   `KITCHEN_TRUSTED_PROXIES=127.0.0.1`，Nginx 用 `$remote_addr` 覆盖 XFF；
+   改部署位置时必须同步改成实际代理 IP/CIDR，不能填全网通配。
 6. **公网机器缺 `KITCHEN_API_SECRET`**：会退化成进程级随机密钥，重启即
    全员掉线。脚本已自动生成固定密钥。
 7. **服务器无外网代理**：`KITCHEN_LLM_USE_PROXY=false`，否则到 DeepSeek 的
    请求会被环境代理掐断，表现为客诉 AI 静默降级到离线规则。
-8. **用标准 `docker-compose.yml` 上线会绕过 nginx**：它把 api 发布成
-   `8848:8848`（监听 0.0.0.0），而 `docker-compose.1g.yml` 是
-   `127.0.0.1:8848:8848`。公网机器**必须用后者**，或把端口映射改成
-   `127.0.0.1:8848:8848`——否则既能被直连绕过 TLS 与限流，也让"8848 不开放"
-   这条安全组规则形同虚设（安全组挡的是外部入站，容器仍在本机监听全部网卡）。
+8. **legacy 反代与端口映射不是当前路径**：当前 `docker-compose.1g.yml`
+   由 `.env` 设置 `0.0.0.0:80` 直出，不经 nginx、不信任 XFF。标准
+   `docker-compose.yml` 与 lite 只发布 `127.0.0.1:8848`，信任本机 Nginx。
 
-### 5.6 1 GiB 机型跑 MySQL（完整生产口径）
+> **运行时改 AI API 不用改 `.env`**：管理端登录店长账号 → AI 面板 →
+> 「云端 AI API 配置」，切离线/在线、填 Key/Base URL/Model 并保存；保存后仍须
+> 通过共享 preflight 成功才进入在线 ready 状态，不是保存即生效、也不是有 key 即 live。
+> 当前云端口径为 `OFFLINE_RULE`。配置落在 `api_var` 卷的 `var/ai_api_config.json`
+> （0600，随卷持久化），GET 接口只回脱敏串；`.env` 里的 key 仅作为首次装配的兜底，
+> 撤下后不影响页面配置。
 
-> 目标：**内存只有 1 GiB，但毕设要写"生产级 MySQL"**。做法不是砍架构，
-> 而是把 MySQL 的内存参数压到适配，再加一块 swap 兜住初始化峰值。
+### 5.6 1 GiB 机型跑 MySQL（单机调优，非高可用）
+
+> 目标：**1 GiB 内存下运行 MySQL 8.4**。做法是把 MySQL 内存参数压到适配，
+> 再加 swap 兜住初始化峰值；这是单机调优部署，不是高可用架构。
 > 编排文件：`deploy/docker-compose.1g.yml`（api + mysql + backup 三容器，
-> 与 `docker-compose.yml` 架构一致，只改内存参数与端口绑定）。
+> 20 份迁移 / 52\2，端口由 `.env` 发布；默认回环 8848，云端公网演示设 80）。
 
 #### 内存账（调优后）
 
@@ -333,7 +389,7 @@ innodb 内部结构）。这个数字比按参数表估算出来的 350–450 MB
 
 | 参数 | 默认 | 本编排 | 作用 |
 |---|---|---|---|
-| `innodb_buffer_pool_size` | 128M | **64M** | 最大头；51 张空表 + 演示数据够用 |
+| `innodb_buffer_pool_size` | 128M | **64M** | 最大头；52\2 + 演示数据够用 |
 | `performance_schema` | ON | **OFF** | 省约 100 MB；演示不需要 P_S 采样 |
 | `mysqlx` | ON | **OFF** | 关掉 33060 的 X Plugin，省 20–30 MB |
 | `max_connections` | 151 | **40** | 每连接都有缓冲占用，按实际并发收窄 |
@@ -341,8 +397,8 @@ innodb 内部结构）。这个数字比按参数表估算出来的 350–450 MB
 | `tmp_table_size` | 16M | **16M** | 内存临时表上限，超出自动落盘 |
 
 > **没有动 `innodb_flush_log_at_trx_commit`（保持默认 1）。** 调成 2 能提升
-> 写入吞吐，但会牺牲崩溃时的持久性——那就不叫"生产级"了，写论文时这点
-> 反而是加分项：能说清"我为了内存做了哪些取舍、哪些底线不能碰"。
+> 写入吞吐，但会牺牲崩溃时的持久性；本编排保留默认 1，不把低内存调优
+> 等同于高可用或完整生产保障。
 
 #### 启动顺序（顺序错了会在初始化阶段被 OOM 打断）
 
@@ -364,31 +420,27 @@ sudo systemctl restart docker
 # 4) 起三容器
 cd /opt/kitchen/deploy
 cp .env.example .env         # 改 4 个 CHANGE_ME
+# 公网演示：在 .env 设 KITCHEN_BIND_ADDR=0.0.0.0、KITCHEN_HTTP_PORT=80
 docker compose -f docker-compose.1g.yml config    # 先校验，比 up 再排查快
 docker compose -f docker-compose.1g.yml up -d --build
 
-# 4.5) 宿主机 nginx 反代 + HTTPS
-#      容器只绑 127.0.0.1:8848，不装 nginx 外网是访问不到的
-sudo apt-get install -y nginx certbot
-sudo systemctl stop nginx                     # 让 certbot 独占 80 签发
-sudo certbot certonly --standalone -d 你的域名 --agree-tos -m you@example.com
-sudo sed "s/kitchen\.example\.com/你的域名/g" deploy/legacy/nginx.conf > /etc/nginx/conf.d/kitchen.conf
-sudo rm -f /etc/nginx/sites-enabled/default
-sudo nginx -t && sudo systemctl enable --now nginx
+# 4.5) 当前路径不需要 nginx/TLS；容器直接以 HTTP 80 同源托管站点与 API。
+#      仅选择 legacy 可选加固时，才按 deploy/legacy/nginx.conf 另配反代与证书，
+#      并避免同时把 api 的 80 直接暴露给公网。
 
 # 5) 验证
 docker compose -f docker-compose.1g.yml ps        # 三个都是 healthy/running
-curl -s http://127.0.0.1:8848/api/health
-curl -s http://127.0.0.1:8848/api/admin/db/stats  # 登录后应为 backend=mysql
+curl -s http://127.0.0.1/api/health
+curl -s http://127.0.0.1/api/admin/db/stats  # 登录后应为 backend=mysql
 docker stats --no-stream                          # 核对真实内存
 ```
 
-> **还没域名怎么办**：先跳过 4.5，把 compose 的端口改成 `"8848:8848"`，
-> 再在轻量「防火墙」放行 8848，用 `http://公网IP:8848` 直接演示。
-> 这是临时口径——8848 对公网开放有风险，答辩前务必改回 `127.0.0.1:8848`
-> 并补上 nginx + 证书。小程序无论如何都用不了 IP，必须走域名。
+> **没有域名也能按当前口径演示**：`.env` 设 `KITCHEN_BIND_ADDR=0.0.0.0`、
+> `KITCHEN_HTTP_PORT=80`，在轻量「防火墙」放行 80，用 `http://公网IP` 直接演示。
+> 这是 HTTP 裸 IP 的已知边界；小程序可开发者调试，但未正式发布，正式版仍需
+> 备案域名与 HTTPS。nginx + 证书仅是 legacy 可选加固，不是当前云端前置条件。
 
-首次启动时 MySQL 要跑完 19 份迁移建 51 张表，healthcheck 已给 180 秒
+首次启动时 MySQL 要跑完 20 份迁移建 52\2，healthcheck 已给 180 秒
 `start_period`，这段时间 `docker ps` 显示 `health: starting` 是正常的。
 
 #### 1 GiB 特有的排障
@@ -426,7 +478,7 @@ pymysql.err.OperationalError: (1146, "Table 'kitchen.ingredient_batches' doesn't
 ```bash
 docker exec kitchen-mysql mysql -uroot -p -N -e \
   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='kitchen';"
-# 019 之后应为 51；少几份迁移就差几张表
+# 020 之后应为 52；少几份迁移就差几张表
 ```
 
 **修法**：用仓库里的补迁移脚本（幂等，空库/存量库/已最新库都能跑）：
@@ -434,12 +486,12 @@ docker exec kitchen-mysql mysql -uroot -p -N -e \
 ```bash
 bash deploy/apply-migrations.sh --dry-run   # 先看会执行哪些
 bash deploy/apply-migrations.sh             # 真跑
-docker compose -f deploy/docker-compose.yml up -d --force-recreate api
+docker compose -f deploy/docker-compose.1g.yml up -d --force-recreate api
 ```
 
 脚本按文件名序把 `migrations/*.sql` 逐份送进容器；迁移全是 DDL，重复执行只会
 撞到「已存在」类错误（1050/1060/1061 等），脚本判为跳过，不算失败。结尾会打印
-当前表数，和 51 对不上就说明迁移没补齐。口令从 `deploy/.env` 读 root 口令，
+当前表数，和 52 对不上就说明迁移没补齐。口令从 `deploy/.env` 读 root 口令，
 用 `MYSQL_PWD` 传给容器内客户端，不落在进程 argv 里。
 
 > **不要图省事 `docker compose down -v`**：那会删掉 `mysql_data` 卷，等于清库重来。
@@ -464,8 +516,8 @@ api 于是"重启几次之后自己好了"（实测 `RestartCount=7` 后连上�
 实际是认证依赖侥幸通过；MySQL 一旦重启清缓存，同样的循环会重演。
 
 ```bash
-docker compose -f deploy/docker-compose.yml build api   # 必须显式 build
-docker compose -f deploy/docker-compose.yml up -d --force-recreate api
+docker compose -f deploy/docker-compose.1g.yml build api   # 必须显式 build
+docker compose -f deploy/docker-compose.1g.yml up -d --force-recreate api
 docker inspect kitchen-api --format 'RestartCount={{.RestartCount}} | Health={{.State.Health.Status}}'
 # 期望 RestartCount=0（容器重建后计数归零）、Health=healthy
 ```
@@ -485,10 +537,10 @@ docker run --rm --network deploy_default --entrypoint python deploy-api -c \
 ```bash
 git pull                                   # 或 rsync 新代码上来
 bash deploy/setup-swap.sh 2G               # 仅当机器是 1 GiB 且之前没开过
-docker compose -f deploy/docker-compose.yml build api
+docker compose -f deploy/docker-compose.1g.yml build api
 bash deploy/apply-migrations.sh            # 先补结构，再起新代码
-docker compose -f deploy/docker-compose.yml up -d
-curl -s http://127.0.0.1:8848/api/health
+docker compose -f deploy/docker-compose.1g.yml up -d
+curl -s http://127.0.0.1/api/health    # 云端 .env 发布 80 时；本地默认改为 :8848
 ```
 
 顺序不能反：**先补迁移再起新代码**。反过来的话 api 会因缺列缺表反复重启，
@@ -507,7 +559,7 @@ curl -s http://127.0.0.1:8848/api/health
 
 - **一个容器同时是站点和 API**，不需要宿主机 nginx，也没有跨域/代理问题
 - **8848 不对外发布**：compose 里用 `KITCHEN_HTTP_PORT=80` 让容器直接接管 80
-- SSE（`/api/events`）不经过任何反向代理，不存在 `proxy_buffering` 把事件流
+- SSE（`/api/stream`）不经过任何反向代理，不存在 `proxy_buffering` 把事件流
   截断的问题——这是省掉 nginx 的额外收益
 
 > 2026-11-18 修正：`.dockerignore` 原来整目录排除 `web/`，镜像里没有任何页面，
@@ -584,7 +636,11 @@ docker stats --no-stream
    真的撞上 `port is already allocated` 才是本地占用，那时再
    `ss -ltnp 'sport = :80'` 找到进程停掉，或改 `KITCHEN_HTTP_PORT=8080`。
 
-### 5.9 首次真实上线的记录（A24，2026-11-18）
+### 5.9 首次真实上线的记录（A24，2026-11-18，阶段历史快照）
+
+> 本节保留 A24 当次实测：19 份迁移 / 51 表、当时资源占用与启动耗时，不代表当前
+> 20 份迁移 / 52 表，也不代表当前云服务仍在线。当前云端 AI 为 `OFFLINE_RULE`；
+> 本节后续 `mode=live` 输出只证明当时页面配置与 preflight 后的在线运行。
 
 > 环境：阿里云轻量 `Docker-kchi`，华东1（杭州），2 vCPU / 1 GiB / 30 GiB ESSD，
 > 镜像 **Docker 26.1.3（应用镜像，底层 Alibaba Cloud Linux 3.2104）**，
@@ -651,7 +707,10 @@ docker inspect kitchen-api --format '{{.HostConfig.RestartPolicy.Name}}'
   真机/正式版走不通。
 - 80 是明文 HTTP，管理口令必须用 `gen-env.sh` 生成的 24 位随机串。
 
-### 5.10 上线后加固：四个只有真跑起来才会暴露的问题（A24 续）
+### 5.10 上线后加固：四个只有真跑起来才会暴露的问题（A24 续，历史快照）
+
+> 以下修复与输出均为 2026-11-18 A24 时点记录，51 表及 `live` 不是当前口径；
+> 当前 schema 为 52 表、AI 为 `OFFLINE_RULE`。当前订单与事件可恢复，桌台实时占用状态仍需现场核对。
 
 > 2026-11-18 部署完成当天，按「进程活着 ✅ ≠ 业务可用 ✅」的标准又做了一轮
 > 端到端验证。下面三个问题都不会让容器崩，但会静默损坏数据或让每日备份失效。
@@ -661,6 +720,7 @@ docker inspect kitchen-api --format '{{.HostConfig.RestartPolicy.Name}}'
 订单只存在于内存，运行时库是**写穿镜像**（UPSERT 落库）。进程重启后内存清空、
 `_next_order` 回到 1，而库里还留着上次运行的行 —— 于是重启后新下的单会拿到
 id=1、2、3 去 UPSERT，把历史订单整行覆盖掉。**不抛异常、不写审计、日志无痕迹。**
+这是 A24 时点的历史故障；当前已接入订单恢复与启动 ID 对齐，相关回归覆盖重启及覆盖风险。
 
 实测现场（`docker restart kitchen-api` 之后）：
 
@@ -694,10 +754,10 @@ INFO kitchen.api.server: 运行时库已有 2 条订单快照，跳过自动播�
 要在已有数据上再造演示单：界面点「生成演示订单」，或 `--seed-demo` 启动。
 `--no-seed` 语义不变（永不播种）。
 
-> 注意：内存态与库是两回事——重启后**内存里的订单列表是空的**（库里的行不会
-> 被读回内存），界面上看不到重启前的单。这是本项目的既有设计（订单只活在进程
-> 内、库用于留痕与统计），不是这次改动引入的。演示前若要"有单可看"，点一次
-> 「生成演示订单」即可。
+> A24 历史边界：当时内存态与库是两回事——重启后**内存里的订单列表是空的**（库里的行不会
+> 被读回内存），界面上看不到重启前的单。这不是本次订单恢复改动引入的。当前行为已不同：
+> 重启会从业务库与运行时快照恢复进行中的订单及事件，但桌台实时占用状态仍需现场核对；
+> 需要造演示数据时仍可点一次「生成演示订单」。
 
 #### 问题三：夜间备份其实会失败，且失败信息被 `2>/dev/null` 吞掉
 
@@ -774,9 +834,10 @@ bash deploy/verify-cloud.sh http://127.0.0.1        # 服务器上（含容器�
 bash deploy/verify-cloud.sh http://101.37.82.186    # 从外部验（只验对外可见的部分）
 ```
 
-它查 10 项：健康检查、首页（前端是否真在镜像里）、JS 资源、管理端登录、51 张表、
-菜单 24 道且参考时长齐全、溯源码→原料批次、客诉 AI 是 live 还是 rule、实时事件、
-容器健康与内存。任何一项不对都会给出可操作的提示，退出码非 0 便于脚本调用。
+它查 10 项：健康检查、首页（前端是否真在镜像里）、JS 资源、管理端登录、表数（当前应为 52）、
+菜单 24 道且参考时长齐全、溯源码→原料批次、客诉 AI 是 live 还是 rule、
+实时事件（JSON 查询 `GET /api/events?since=0`，不是 SSE）、容器健康与内存。
+任何一项不对都会给出可操作的提示，退出码非 0 便于脚本调用。
 
 实测输出（服务器上跑）：
 
@@ -802,7 +863,7 @@ bash deploy/verify-cloud.sh http://101.37.82.186    # 从外部验（只验对�
 | 客诉提交（走 DeepSeek） | `ai_mode=live`，1.4–1.9 s 返回，分类`温度`、SLA 30 min |
 | 对话式客服 | 意图 `complaint`、置信度 0.5，自动催菜 + 引用订单快照 |
 | 管理端 30 个 GET 接口 | 27 个 200；另 4 个是「只接受 POST」的写接口（非故障） |
-| 容器重启后顾客令牌 | 旧 token 仍 200（会话 journal 持久化生效），api 4 s 内恢复 |
+| 容器重启后顾客令牌 | A26 时点旧 token 仍 200；当前语义为令牌摘要持久化、原令牌恢复会话档案与进行中的订单，桌台实时占用状态需现场核对 |
 | mysqldump 备份 | 退出码 0、51 表、37 KB（修 `--no-tablespaces` 后） |
 
 ### 5.11 小程序连云端：当前配置与三个开关
@@ -837,7 +898,10 @@ const PROD_BASE_URL = 'http://101.37.82.186';   // 发布地址（此处仅作�
 ICP 备案域名 + HTTPS，IP 与 http 一律拒绝。这是套餐的客观约束，不是实现缺陷；
 答辩时如实说明即可。要真机正式版，就得换 ≥3 个月的付费实例并提前 20–30 天备案。
 
-### 5.12 小程序链路的云端验收（可复跑，A26）
+### 5.12 小程序链路的云端验收（可复跑，A26 阶段历史快照）
+
+> 以下 `live` 与 24/24 是 A26 当次记录，不代表当前 `OFFLINE_RULE`；当前小程序
+> 未正式发布。脚本复跑结果须以当次页面配置与 preflight 状态为准。
 
 `tools/miniapp_check.py` 验的是**代码本身**：它在本机起一个内存里的 AppState，
 压根不出网，所以「云端 Docker + MySQL + 反向代理这一整套对顾客端通不通」
@@ -909,7 +973,7 @@ DELETE FROM orders           WHERE id=@oid;
 | `request:fail url not in domain list` | 手机端调试模式没开（真机只认备案域名 + HTTPS） |
 | `request:fail timeout`，模拟器却正常 | 手机不在同一网络 / 服务只绑了 127.0.0.1（云端是公网，不适用） |
 | 「我的」页显示的是旧 IP | 代码包里还是旧值：点「编译」或重新扫码；或手动改「服务地址」 |
-| 401 不断重开桌 | 服务端重启过（顾客令牌是纯内存的），属预期行为 |
+| 401 不断重开桌 | 先确认服务地址与重启状态；顾客令牌摘要持久化，原令牌可恢复会话档案与进行中的订单，桌台实时占用状态需现场核对；摘要损坏或丢失时才需重新开桌 |
 
 ### 5.13 遥测表每天长 100 万行：滚动清理放在备份侧车里
 

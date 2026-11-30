@@ -1,17 +1,20 @@
-# Windows 开发机上 core.autocrlf=true，会把 sh 脚本 checkout 成 CRLF；
-# 挂进 Linux 容器后 `sh /backup-sidecar.sh` 会报 `\r: not found`。
-# 强制 shell 脚本在索引与工作树都用 LF（2026-11-15 A17）。
+# Windows 开发机上 core.autocrlf=true，shell 脚本挂进 Linux 容器后不能带 CRLF。
 .gitattributes text eol=lf
 *.sh text eol=lf
-
-# 同理：compose / Dockerfile / nginx.conf 被 Linux daemon 解析，统一 LF。
 Dockerfile text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.conf text eol=lf
-
-# A18：.env.example 会被用户复制成 .env 供 compose 读取；CRLF 会让
-# 口令末尾带 \r，MySQL 连接直接失败。Python 源码同样统一 LF（跨平台一致）。
 .env.example text eol=lf
 *.py text eol=lf
 *.toml text eol=lf
+
+# 受控视觉资产的 SHA-256 按字节计算；历史 evidence JSON 保留原始换行字节。
+fixtures/vision_dataset*.yaml text eol=lf
+src/kitchen/ai/active_vision_model.json text eol=lf
+runs/vision/**/*.json -text
+assets/vision-v4/package.json text eol=lf
+assets/vision-v4/SOURCES.json text eol=lf
+tools/vision_assets.py text eol=lf
+tools/vision_repro.py text eol=lf
+src/kitchen/ai/vision_manifest.py text eol=lf

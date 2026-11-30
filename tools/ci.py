@@ -10,20 +10,24 @@ Python 版本与依赖安装）。
 
 ## 关卡
 
-0. `tools/review_lint.py`（审查守卫 RL001/RL002：宽异常吞掉必须写理由、AI 输出不得有
-   approve/decision/amount 键。纯静态、约 1 秒，最先跑；口径见
+0. `tools/review_lint.py`（审查守卫 RL001/RL002/RL003：宽异常吞掉必须写理由、AI 输出不得有
+   approve/decision/amount 键、审计敏感键必须脱敏。纯静态、约 1 秒，最先跑；口径见
    `docs/15_代码审查标准与流程.md` §5.1 / §5.4）
 1. `ruff check`（语法级 E9/F63/F7，配置在 pyproject.toml。**本机没装 ruff 时打印 SKIP**，
    不算通过也不算失败；GitHub Actions 会 `pip install ruff` 让它真跑）
 2. `tools/rule_lint.py`（R5 时钟守卫：api/ 无 state.now/wall 旧名、epoch 不传 now= 参数）
 3. `tools/consistency_check.py`（README 规模数字守卫，慢关卡之前先跑）
-4. `tools/delivery_audit.py`（交付安全：凭据是否被跟踪 / 交付物是否齐全 / 小程序是否还指
+4. `tools/intent_sampler.py --check`（真实对话语料回归：正常请求不得误建客诉单）
+5. `tools/delivery_audit.py`（交付安全：凭据是否被跟踪 / 交付物是否齐全 / 小程序是否还指
    HTTP 裸 IP。阻断项只认「凭据入库」与「核心交付物缺失」）
-5. pytest 全量单测（约 8 分钟，本机实测 509s）
-6. `tools/migrate.py check`（51 表迁移校验，SQLite 真跑两遍）
-7. `tools/web_check.py`（管理端静态检查 + 构建 + HTTP 冒烟）
-8. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言）
-9. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
+6. pytest 全量单测（约 8 分钟，本机实测 509s）
+7. `tools/migrate.py check`（52 表迁移校验，SQLite 真跑两遍）
+8. `npm run build`（管理端真实构建，临时文件隔离到工程 `var/` 下的独立构建目录）
+9. `tools/web_check.py`（构建产物与接口冒烟）
+10. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言与顾客全链路）
+11. `node tests/test_miniapp_runtime.js`（mock wx 验证 401 恢复、写请求不重试、
+    订单详情失效会话只读态、地址自愈与购物车事件到 API 的真实调用顺序）
+12. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
    默认含未提交工作区，只看已提交加 `--committed-only`）
 
 用法：
@@ -37,13 +41,20 @@ Python 版本与依赖安装）。
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+if sys.stdout.encoding and sys.stdout.encoding.lower() not in {"utf-8", "utf8"}:
+    # 子进程统一 UTF-8，GBK 终端遇替换字符也不能掩盖原关卡退出码。
+    sys.stdout.reconfigure(errors="backslashreplace")
+    sys.stderr.reconfigure(errors="backslashreplace")
 
 #: 关卡清单：(名称, argv, 是否允许跳过)。argv 在 ROOT 下执行。
 #: 名称以 `ruff` 开头的那关在装了 ruff 时真跑、没装时明示跳过（不伪造 PASS）。
@@ -52,11 +63,14 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("ruff 语法守卫", [], True),
     ("R5 时钟守卫", [sys.executable, "tools/rule_lint.py"], False),
     ("文档数字守卫", [sys.executable, "tools/consistency_check.py"], False),
+    ("意图语料回归", [sys.executable, "-m", "tools.intent_sampler", "--check"], False),
     ("交付安全自检", [sys.executable, "tools/delivery_audit.py"], False),
     ("pytest 全量单测", [sys.executable, "-m", "pytest", "-o", "addopts=", "-q", "tests/"], False),
     ("迁移校验", [sys.executable, "tools/migrate.py", "check"], False),
+    ("管理端 npm 构建", ["npm", "run", "build"], False),
     ("管理端 web_check", [sys.executable, "tools/web_check.py"], False),
     ("小程序 miniapp_check", [sys.executable, "tools/miniapp_check.py"], False),
+    ("小程序运行时回归", ["node", "tests/test_miniapp_runtime.js"], False),
     ("PR 体积提示", [sys.executable, "tools/pr_size.py"], True),
 ]
 
@@ -81,10 +95,32 @@ def _run(name: str, argv: list[str]) -> tuple[bool, float, str]:
     下次复跑又不复现——没有完整日志等于没法修。
     """
     started = time.perf_counter()
-    proc = subprocess.run(
-        argv, cwd=ROOT, capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
+    cwd = ROOT / "web" if argv[:2] == ["npm", "run"] else ROOT
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    if argv[:2] == ["npm", "run"]:
+        # 工程 var 继承项目 ACL；用户目录曾导致 esbuild 删除临时文件 Access denied。
+        npm = shutil.which("npm")
+        if npm is None:
+            return False, time.perf_counter() - started, "未安装 Node.js / npm，无法构建管理端"
+        temp_root = ROOT / "var"
+        temp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="kitchen-web-build-", dir=temp_root, ignore_cleanup_errors=True,
+        ) as temporary:
+            temp = Path(temporary)
+            env.update(TEMP=str(temp), TMP=str(temp))
+            argv = [npm, *argv[1:]]
+            proc = subprocess.run(
+                argv, cwd=cwd, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
+            )
+    else:
+        proc = subprocess.run(
+            argv, cwd=cwd, env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
     elapsed = time.perf_counter() - started
     ok = proc.returncode == 0
     tail = "\n".join((proc.stdout or "").splitlines()[-5:])

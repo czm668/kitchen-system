@@ -126,7 +126,7 @@ fi
 
 # ── 3. 业务层
 if [ -z "$PW" ]; then
-    c_skip "管理端登录" "未提供口令（-p 或 KITCHEN_ADMIN_PASSWORD）"
+    c_bad "管理端登录" "未提供口令（-p 或 KITCHEN_ADMIN_PASSWORD），无法完成上线验收"
 else
     resp=$(fetch POST /api/auth/login "{\"username\":\"$USER_NAME\",\"password\":\"$PW\"}")
     code=$(printf '%s' "$resp" | cut -f1)
@@ -141,16 +141,26 @@ fi
 if [ -n "$TOKEN" ]; then
     resp=$(fetch GET /api/admin/db/stats)
     backend=$(body | jget data.backend)
-    ntab=$(body | python3 -c 'import json,sys
-try: d=json.load(sys.stdin)["data"]["tables"]
-except Exception: print(0); raise SystemExit
-print(len(d) if isinstance(d,(list,dict)) else 0)' 2>/dev/null)
+    table_info=$(body | python3 -c 'import json,sys
+try:
+    tables=json.load(sys.stdin)["data"]["tables"]
+except Exception:
+    print("0"); print("0"); raise SystemExit
+if isinstance(tables, dict):
+    names=set(tables)
+elif isinstance(tables, list):
+    names={x if isinstance(x, str) else str(x.get("name", "")) for x in tables if isinstance(x, (str, dict))}
+else:
+    names=set()
+print(len(names)); print(1 if "ai_events" in names else 0)' 2>/dev/null)
+    ntab=$(printf '%s\n' "$table_info" | sed -n '1p')
+    has_ai_events=$(printf '%s\n' "$table_info" | sed -n '2p')
     case "$backend" in
         mysql|sqlite)
-            if [ "${ntab:-0}" -ge 51 ] 2>/dev/null; then
-                c_ok "数据库结构与表数" "$backend，${ntab} 张表"
+            if [ "${ntab:-0}" = "52" ] && [ "${has_ai_events:-0}" = "1" ]; then
+                c_ok "数据库结构与表数" "$backend，${ntab} 张表，含 020 ai_events"
             else
-                c_bad "数据库结构与表数" "$backend，只有 ${ntab:-0} 张（应为 51，迁移没补齐）"
+                c_bad "数据库结构与表数" "$backend，${ntab:-0} 张，ai_events=${has_ai_events:-0}（应为 52 且含 migration 020）"
             fi ;;
         *) c_bad "数据库结构与表数" "读不到 backend（HTTP $(printf '%s' "$resp" | cut -f1)）" ;;
     esac

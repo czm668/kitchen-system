@@ -1,11 +1,11 @@
 # 后厨管理系统 - 1 GiB 机型专用 MySQL 编排（A21）
 #
 # 与 docker-compose.yml 的差异：**只改了内存相关参数**，架构完全一致
-# （api + mysql + backup 三容器，MySQL 8.4，19 份迁移自动建 51 张表）。
+# （api + mysql + backup 三容器，MySQL 8.4，20 份迁移自动建 52 张表）。
 # 毕设写"生产级 MySQL"时，这份就是可直接引用的部署口径。
 #
 # ⚠️ 启动前必须先建 swap（见 deploy/setup-swap.sh）。MySQL 首次初始化
-#    要分配 buffer pool 并跑完 19 份 DDL，是内存峰值最高的时刻；
+#    要分配 buffer pool 并跑完 20 份 DDL，是内存峰值最高的时刻；
 #    1 GiB 无 swap 时容易在 init 阶段被 OOM Killer 杀掉，表现为容器
 #    反复 Restarting 且 mysqld 日志停在 "Initializing database"。
 #    —— 先 `sudo bash deploy/setup-swap.sh 2G`，再 up。
@@ -37,9 +37,15 @@ services:
     #       KITCHEN_BIND_ADDR=0.0.0.0
     #       KITCHEN_HTTP_PORT=80
     #   这样 80 直接由容器接管，不必在宿主机装 nginx，8848 也不对外发布。
+#   直连模式不信任 XFF；反代到容器时须显式设置 KITCHEN_TRUSTED_PROXIES
+#   为实际代理 IP/CIDR（不是 0.0.0.0/0），且 Nginx 必须覆盖 XFF。
     ports:
       - "${KITCHEN_BIND_ADDR:-127.0.0.1}:${KITCHEN_HTTP_PORT:-8848}:8848"
     environment:
+      KITCHEN_ENV: production
+      KITCHEN_ACCOUNTS: "${KITCHEN_ACCOUNTS:?请设置完整生产账号表 JSON}"
+      # 公网直连默认空 = 不信任 XFF。若改回环 + Nginx，显式填代理 IP/CIDR。
+      KITCHEN_TRUSTED_PROXIES: "${KITCHEN_TRUSTED_PROXIES:-}"
       KITCHEN_ADMIN_PASSWORD: "${KITCHEN_ADMIN_PASSWORD:?请设置管理口令}"
       KITCHEN_API_SECRET: "${KITCHEN_API_SECRET:?请设置 API 签名密钥}"
       KITCHEN_DB_URL: "mysql://kitchen:${MYSQL_PASSWORD}@mysql:3306/kitchen"
@@ -71,7 +77,7 @@ services:
       TZ: Asia/Shanghai      # 让容器内时间与备份侧车的 02:00 对齐
     volumes:
       - mysql_data:/var/lib/mysql
-      # 19 份迁移 / 51 表：首启自动执行（001→019）；仅卷为空时执行
+      # 20 份迁移 / 52 表：空卷首启执行；已有卷须另跑 tools/migrate.py 增量迁移。
       - ../migrations:/docker-entrypoint-initdb.d:ro
     # —— 1 GiB 内存调优（这是本文件的核心）——
     # 默认配置空库就要 350–450 MB，大头是 buffer pool 128M 与
@@ -101,7 +107,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-      # 首次初始化要跑完 19 份迁移，给它 3 分钟宽限，别提前判死
+      # 首次初始化要跑完 20 份迁移，给它 3 分钟宽限，别提前判死
       start_period: 180s
     restart: unless-stopped
     mem_limit: 512m          # 实际约 260–320 MB；超了是容器内 OOM，不拖垮整机

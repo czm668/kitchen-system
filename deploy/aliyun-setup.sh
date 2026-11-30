@@ -59,10 +59,21 @@ fi
 
 echo "==> [3/6] 同步代码到 ${DEST}"
 mkdir -p "$DEST"
+# 不传 --delete：生产 var / backups 和既有 .env 必须原样保留。
 rsync -a \
-  --exclude '.git' --exclude '.local' --exclude 'backups' \
-  --exclude 'node_modules' --exclude '.pytest_cache' --exclude 'runs' \
-  --exclude '__pycache__' --exclude '.esbuild-tmp' \
+  --include '/runs/' --include '/runs/vision/' --include '/runs/vision/kitchen-v4-clean/' \
+  --include '/runs/vision/kitchen-v4-clean/run_manifest.json' \
+  --include '/runs/vision/kitchen-v4-clean/verdict.json' \
+  --exclude '/runs/vision/kitchen-v4-clean/*' \
+  --exclude '/runs/vision/*' --exclude '/runs/*' \
+  --exclude '.git' --exclude '.local' --exclude 'backups' --exclude 'var' \
+  --exclude 'node_modules' --exclude '.pytest_cache' --exclude 'runs/' \
+  --exclude '__pycache__' --exclude '.esbuild-tmp' --exclude '.venv' \
+  --exclude '.env' --exclude '.env.*' --exclude '*.pem' --exclude '*.key' \
+  --exclude 'secrets.h' --exclude 'firmware/**/secrets.h' \
+  --exclude '*.p12' --exclude '*.pfx' --exclude 'id_rsa*' --exclude 'id_ed25519*' \
+  --exclude '*.sqlite' --exclude '*.db' --exclude '*.db-*' --exclude '*.log' \
+  --exclude '.DS_Store' --exclude '*.pyc' \
   "$SRC"/ "$DEST"/
 mkdir -p "$DEST/var" "$DEST/backups"
 
@@ -77,12 +88,30 @@ mkdir -p /etc/kitchen
 if [ ! -f /etc/kitchen/kitchen.env ]; then
   ADMIN_PW="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
   API_SECRET="$(openssl rand -base64 48 | tr -d '/+=' | cut -c1-48)"
+  # 与 AccountStore 共用 TokenSigner 的 PBKDF2 参数；env 文件不保存明文账号表。
+  ACCOUNTS_JSON="$(
+    KITCHEN_ADMIN_PASSWORD="$ADMIN_PW" PYTHONPATH="$DEST/src" \
+      "$DEST/.venv/bin/python" - <<'PY'
+import json
+import os
+import secrets
+from kitchen.api.auth import TokenSigner
+
+password = os.environ["KITCHEN_ADMIN_PASSWORD"]
+salt = secrets.token_hex(16)
+digest = TokenSigner("account-generation-only").digest_password(password, salt)
+print(json.dumps([{"subject": "admin", "role": "manager", "display": "系统管理员",
+                   "salt": salt, "digest": digest}], ensure_ascii=True, separators=(",", ":")))
+PY
+  )"
   cat >/etc/kitchen/kitchen.env <<EOF
 # 后厨管理系统 - 生产环境变量（自动生成，请妥善保管）
-# 管理端登录口令：
-KITCHEN_ADMIN_PASSWORD=${ADMIN_PW}
+# 完整生产账号表（PBKDF2 摘要；systemd 强制 KITCHEN_ENV=production）：
+KITCHEN_ACCOUNTS=${ACCOUNTS_JSON}
 # 令牌签名密钥（改这里会导致所有已登录会话失效）：
 KITCHEN_API_SECRET=${API_SECRET}
+# 本机 Nginx 是唯一可信代理，后端只从该对端读取覆盖后的 XFF：
+KITCHEN_TRUSTED_PROXIES=127.0.0.1
 # —— 客诉 AI（可选）：填了才切在线模型，不填走离线规则层 ——
 # KITCHEN_LLM_API_KEY=
 # KITCHEN_LLM_BASE_URL=https://api.deepseek.com/v1
@@ -144,7 +173,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_read_timeout 30s;
     }

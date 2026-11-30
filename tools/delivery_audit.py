@@ -37,7 +37,7 @@ _REQUIRED = (
 
 #: 命中的已跟踪文件视为凭据泄漏。`*.example` 是模板，允许入库。
 _SECRET_FILE = re.compile(
-    r"(^|/)(?:\.env|id_rsa[^/]*|[^/]+\.(?:pem|key|p12|pfx))$", re.IGNORECASE)
+    r"(^|/)(?:\.env|id_rsa[^/]*|secrets\.h|[^/]+\.(?:pem|key|p12|pfx))$", re.IGNORECASE)
 
 #: 源码里的真实凭据形态（示例/占位符不会命中）。
 _SECRET_CONTENT = (
@@ -79,12 +79,13 @@ def _check_secrets(fails: list[str], warns: list[str]) -> None:
             if _SECRET_FILE.search(rel):
                 fails.append(f"凭据文件被 git 跟踪：{rel}（移出版本库并轮换密钥）")
 
-    for sub in ("src", "tools", "miniapp", "web/src"):
+    for sub in ("src", "tools", "miniapp", "web/src", "firmware"):
         base = ROOT / sub
         if not base.is_dir():
             continue
         for path in base.rglob("*"):
-            if not path.is_file() or path.suffix not in (".py", ".js", ".ts", ".vue"):
+            if not path.is_file() or path.suffix not in (
+                    ".py", ".js", ".ts", ".vue", ".ino", ".h", ".cpp", ".c"):
                 continue
             if "__pycache__" in path.parts:
                 continue
@@ -97,9 +98,13 @@ def _check_secrets(fails: list[str], warns: list[str]) -> None:
                     fails.append(f"源码含疑似真实凭据：{path.relative_to(ROOT)}")
                     break
 
-    for rel in (".env", "deploy/.env", "firmware/esp32cam/secrets.h"):
+    for rel in (".env", "deploy/.env"):
         if (ROOT / rel).is_file():
             warns.append(f"{rel} 存在：可正常运行，但**不要**拷进交付包 / 投屏目录")
+    firmware_secrets = [path for path in (ROOT / "firmware").rglob("secrets.h")
+                        if path.is_file()] if (ROOT / "firmware").is_dir() else []
+    for path in firmware_secrets:
+        warns.append(f"{path.relative_to(ROOT).as_posix()} 存在：可正常运行，但**不要**拷进交付包 / 投屏目录")
 
 
 def _check_dist_fresh(warns: list[str]) -> None:
@@ -145,7 +150,19 @@ def audit() -> tuple[list[str], list[str]]:
     return fails, warns
 
 
+def _make_console_encoding_safe() -> None:
+    """保留控制台编码（如 Windows GBK），只替换无法编码的字符。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass  # 被重定向/已关闭的流不需要也无法重配
+
+
 def main() -> int:
+    _make_console_encoding_safe()
     fails, warns = audit()
     print(f"交付自检：{ROOT}")
     for msg in fails:

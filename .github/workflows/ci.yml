@@ -1,6 +1,6 @@
 # CI（A7）：只是 tools/ci.py 的平台包装——逻辑全部本地已验证。
-# 前端构建产物（web/dist）不入库，所以这里先装 Node 把前端构建出来，
-# 否则 web_check 的第一项「dist/index.html 存在」必然失败。
+# 前端依赖只安装一次；真实构建由 tools/ci.py 的管理端 npm 构建关卡完成，
+# 随后 web_check 校验产物，避免 workflow 与本地门禁重复构建。
 name: kitchen-ci
 
 on:
@@ -37,20 +37,19 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: 构建管理端（web_check 要验产物）
+      - name: 安装管理端依赖
         working-directory: web
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
 
       - name: 安装依赖（含可选组）
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[test]"
           pip install pytest-cov   # 覆盖率可选依赖，ci.py --cov 用
+          pip install matplotlib    # 论文图解析/延迟证据回归必须执行，不能整模块跳过
           pip install ruff         # 语法级守卫；本机没装时 ci.py 会 SKIP，CI 里必须真跑
 
-      - name: 跑全部质量关卡（审查守卫 + ruff + pytest + 迁移 + 前端 + 小程序 + 体积提示）
+      - name: 跑全部质量关卡（清单以 tools/ci.py 的 STAGES 为准）
         run: python tools/ci.py --cov
 
       - name: 上传覆盖率报告

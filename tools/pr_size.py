@@ -209,12 +209,12 @@ def report(size: Size, base: str, include_working_tree: bool,
     print(f"  域分布：{top}")
 
     if over:
-        print(f"  ⚠️  超阈值：{'；'.join(over)}")
+        print(f"  [WARN] 超阈值：{'；'.join(over)}")
         print("  建议：按「实现 / 测试 / 文档」拆开；确实不可拆（如迁移+模型联动）")
         print("        就在 PR 描述里写清为什么不能拆（标准 §8.2）。")
         return True
 
-    print(f"  ✅ 在阈值内（≤{max_lines} 行 / ≤{max_files} 文件 / ≤{max_domains} 域）")
+    print(f"  [OK] 在阈值内（≤{max_lines} 行 / ≤{max_files} 文件 / ≤{max_domains} 域）")
     return False
 
 

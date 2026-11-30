@@ -8,7 +8,7 @@
 
 用法::
 
-    python -m kitchen --port 8848 --static web/dist --db var/runtime.db --secret <s>
+    python -m kitchen --port 8848 --static web/dist --db var/runtime.db --secret <s> --demo
     python tools/acceptance_smoke.py --base http://127.0.0.1:8848
 
 退出码：0 全过；1 有 FAIL。默认不打印 PASS 明细，`-v` 打印每一条。
@@ -163,16 +163,21 @@ def main(argv: list[str] | None = None) -> int:
     status, headers, raw = c.call("GET", "/assets/__nope__.js", headers={"Accept-Encoding": "gzip"})
     r.check("静态不存在 404", status == 404, str(status))
 
-    try:
-        req = urllib.request.Request(c.base + "/api/stream",
-                                     headers={"Authorization": "Bearer " + token})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            ctype = resp.headers.get("Content-Type", "")
-            lines = [resp.readline().decode("utf-8", "replace").strip() for _ in range(4)]
-        r.check("SSE 正常", "text/event-stream" in ctype and any("hello" in x for x in lines),
-                ctype)
-    except Exception as exc:  # noqa: BLE001 - 冒烟脚本要把失败当结果，不是崩掉
-        r.check("SSE 正常", False, f"{type(exc).__name__}: {exc}")
+    ticket_status, _h, ticket_body = c.json_call("POST", "/api/stream/ticket", {}, token=token)
+    ticket = ticket_body.get("data", {}).get("ticket", "")
+    r.check("SSE 一次性票据", ticket_status == 200 and bool(ticket), str(ticket_status))
+    if ticket:
+        try:
+            req = urllib.request.Request(c.base + "/api/stream?ticket=" + ticket)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                ctype = resp.headers.get("Content-Type", "")
+                lines = [resp.readline().decode("utf-8", "replace").strip() for _ in range(4)]
+            r.check("SSE 正常", "text/event-stream" in ctype and any("hello" in x for x in lines),
+                    ctype)
+        except Exception as exc:  # noqa: BLE001 - 冒烟脚本要把失败当结果，不是崩掉
+            r.check("SSE 正常", False, f"{type(exc).__name__}: {exc}")
+    else:
+        r.check("SSE 正常", False, "未取得一次性票据")
 
     # ------------------------------------------------------------ 业务边界：顾客
     status, _h, sess = c.json_call("POST", "/api/customer/session",
