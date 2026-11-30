@@ -1,95 +1,98 @@
 <import src="../../templates/common.wxml"/>
 
 <view class="page">
-  <view class="card">
-    <view class="row gap-16">
-      <view class="avatar num">{{tableIndex + 1}}</view>
-      <view class="grow">
-        <view class="h2">{{tableLabels[tableIndex]}} · 顾客 {{customerRef}}</view>
-        <view class="caption" style="margin-top: 6rpx;">匿名会话 {{tokenShort}}，不含姓名与手机号</view>
-      </view>
-      <view class="badge {{probeState === 'ok' ? 'ok' : (probeState === 'fail' ? 'danger' : 'plain')}}">
-        {{probeState === 'ok' ? '在线' : (probeState === 'fail' ? '离线' : '检测中')}}
-      </view>
+  <!-- 会员卡视觉：借鉴品牌小程序卡包的卡片质感与信息层级。
+       口径如实：这是匿名桌台会话卡，不是会员体系（后端无会员/积分接口）。
+       卡号用桌台 + 顾客编号，与订单对单口径一致。 -->
+  <view class="member-card">
+    <view class="member-card__chip"></view>
+    <view class="member-card__eyebrow">云后厨 · 桌台会话卡</view>
+    <view class="member-card__title">{{tableLabels[tableIndex]}}</view>
+    <view class="member-card__no">顾客编号 {{customerRef}} · {{tokenShort}}</view>
+  </view>
+  <view class="promo-strip" style="margin-top: 0;">
+    <view class="promo-strip__tag">说明</view>
+    <view class="promo-strip__text">演示版为匿名会话，不含会员等级、积分与优惠券；编号仅用于对单</view>
+  </view>
+
+  <!-- 常用服务四宫格：品牌小程序会员页的「权益宫格」范式，
+       四格全部是已实现的真实能力入口，不做任何假权益。 -->
+  <view class="card benefit-grid">
+    <view class="benefit-item pressable" bindtap="goOrders" hover-class="hover-feedback">
+      <view class="benefit-item__glyph">▤</view>
+      <view class="benefit-item__label">我的订单</view>
+      <view class="benefit-item__hint">进度追踪</view>
+    </view>
+    <view class="benefit-item pressable" bindtap="goNotifications" hover-class="hover-feedback">
+      <view class="benefit-item__glyph">✉</view>
+      <view class="benefit-item__label">消息中心</view>
+      <view class="benefit-item__hint">{{unread > 0 ? unread + ' 条未读' : '暂无未读'}}</view>
+    </view>
+    <view class="benefit-item pressable" bindtap="goTrace" hover-class="hover-feedback">
+      <view class="benefit-item__glyph">◎</view>
+      <view class="benefit-item__label">食品溯源</view>
+      <view class="benefit-item__hint">扫码可查</view>
+    </view>
+    <view class="benefit-item pressable" bindtap="goService" hover-class="hover-feedback">
+      <view class="benefit-item__glyph">✦</view>
+      <view class="benefit-item__label">帮助与客诉</view>
+      <view class="benefit-item__hint">咨询 · 投诉</view>
     </view>
   </view>
 
   <view class="section"><view class="section-title">用餐设置</view></view>
   <view class="card">
     <picker mode="selector" range="{{tableLabels}}" value="{{tableIndex}}" bindchange="onTableChange">
-      <view class="list-link">
+      <view class="list-link pressable">
         <view class="kv__k">桌台</view>
         <view class="row gap-8"><text class="kv__v">{{tableLabels[tableIndex]}}</text><text class="arrow">›</text></view>
       </view>
     </picker>
-    <view class="list-link" bindtap="goNotifications">
-      <view class="kv__k">消息中心</view>
-      <view class="row gap-8">
-        <text wx:if="{{unread > 0}}" class="badge danger badge--sm num">{{unread}} 未读</text>
-        <text class="arrow">›</text>
-      </view>
-    </view>
-    <view class="list-link" bindtap="goOrders">
-      <view class="kv__k">我的订单</view><text class="arrow">›</text>
-    </view>
-    <view class="list-link" bindtap="goService">
-      <view class="kv__k">智能客服与客诉</view>
-      <view class="row gap-8">
-        <text class="kv__v">AI 受理 · 进度查询</text><text class="arrow">›</text>
-      </view>
-    </view>
-    <view class="list-link" bindtap="goTrace">
-      <view class="kv__k">食品溯源</view><text class="arrow">›</text>
-    </view>
   </view>
 
   <view class="section"><view class="section-title">连接与数据</view></view>
   <view class="card">
-    <view class="list-link" bindtap="probe">
+    <view class="list-link pressable" bindtap="probe" hover-class="hover-feedback">
       <view class="col grow">
         <view class="kv__v">服务连通性</view>
-        <view class="caption" style="margin-top: 6rpx;">{{probeText}}</view>
+        <view class="caption mt-6">{{probeText}}</view>
       </view>
       <text class="arrow">↻</text>
     </view>
-    <view class="list-link" bindtap="editBaseUrl">
+    <view class="list-link pressable" bindtap="editBaseUrl" hover-class="hover-feedback">
       <view class="col grow">
         <view class="kv__v">服务地址 <text wx:if="{{baseUrlOverridden}}" class="badge plain badge--sm">已自定义</text></view>
-        <view class="caption" style="margin-top: 6rpx;">{{baseUrl}} · 点击修改（换 WiFi 后改这里，不用重编译）</view>
+        <view class="caption mt-6">{{baseUrl}} · 点击修改（换 WiFi 后改这里，不用重编译）</view>
       </view>
       <text class="arrow">›</text>
     </view>
-    <view class="list-link" bindtap="copyBaseUrl">
+    <view class="list-link pressable" bindtap="copyBaseUrl" hover-class="hover-feedback">
       <view class="kv__k">复制当前地址</view><text class="arrow">⧉</text>
     </view>
-    <view wx:if="{{baseUrlOverridden}}" class="list-link" bindtap="resetBaseUrl">
+    <view wx:if="{{baseUrlOverridden}}" class="list-link pressable" bindtap="resetBaseUrl" hover-class="hover-feedback">
       <view class="kv__k">恢复代码包默认地址</view><text class="arrow">↻</text>
     </view>
-    <view class="list-link" bindtap="reopen">
+    <view class="list-link pressable" bindtap="reopen" hover-class="hover-feedback">
       <view class="kv__k">重新开桌</view><text class="arrow">›</text>
     </view>
-    <view class="list-link" bindtap="clearCache">
+    <view class="list-link pressable" bindtap="clearCache" hover-class="hover-feedback">
       <view class="kv__k">清理本机缓存</view><text class="arrow">›</text>
     </view>
   </view>
 
   <view class="card card--flat">
     <view class="section-title">关于账号与订单归属</view>
-    <view class="caption" style="margin-top: 12rpx;">
+    <view class="caption mt-12">
       扫码点餐无需登录。后厨屏与管理端按「桌台 + 匿名顾客编号」识别这一桌下的单，
       看不到姓名、手机号或微信账号。
     </view>
-    <view class="caption" style="margin-top: 12rpx;">
-      演示版不含会员、积分、支付与跨设备历史订单；重新开桌会换编号，
-      之前的订单在本机不再显示（后厨数据仍保留）。
+    <view class="caption mt-12">
+      重新开桌会换编号，之前的订单在本机不再显示（后厨数据仍保留）。
     </view>
   </view>
 
   <view class="card card--flat">
-    <view class="caption">
-      三端（管理端 / 后厨屏 / 本小程序）共用同一个后厨服务：下单、进度、溯源查询都是实时读取，
-      没有「同步」步骤。演示环境用局域网直连，正式发布需要已备案 HTTPS 域名与小程序后台登记。
-    </view>
-    <view class="caption" style="margin-top: 16rpx;">版本 {{version}}</view>
+    <view class="caption">订单、进度与溯源均来自同一后厨服务，无需手动同步。</view>
+    <view class="caption mt-16">版本 {{version}}</view>
   </view>
 </view>

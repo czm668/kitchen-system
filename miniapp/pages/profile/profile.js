@@ -54,6 +54,7 @@ Page({
     var that = this;
     api.authed('GET', '/api/customer/notifications', { since: store.getReadSeq() })
       .then(function (data) {
+        if (data.cursor_reset) { store.setReadSeq(0); }
         that.setData({ unread: (data.notifications || []).length });
       }).catch(function () { /* 探活/未读失败不阻塞页面 */ });
   },

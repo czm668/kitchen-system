@@ -7,7 +7,7 @@
 }
 .qr-img { width: 184rpx; height: 184rpx; }
 .qr-fallback { text-align: center; line-height: 1.8; }
-.qr-fallback:active { opacity: .65; }  /* 失败态可点「重新载图」，给个按压反馈 */
+.qr-fallback:active { opacity: .8; }  /* 失败态可点「重新载图」，给个按压反馈 */
 
 /* ---- 空态引导 ---- */
 .intro-card { padding-bottom: 28rpx; }
@@ -18,10 +18,10 @@
   padding: 18rpx 20rpx; margin-top: 12rpx;
   background: var(--panel-2, #f1ebdd); border-radius: 14rpx;
 }
-.demo-item:active { opacity: .7; }
+.demo-item:active { opacity: .8; }
 .ing-item {
   padding: 16rpx 0; margin-top: 12rpx;
-  border-top: 1rpx solid var(--border, #e6dfd0);
+  border-top: 1rpx solid var(--line, #e6dfd0);
 }
 .ing-item:first-of-type { border-top: none; }
 .demo-item .title { font-size: 27rpx; font-weight: 600; letter-spacing: .5rpx; }
@@ -47,7 +47,7 @@
 .check-icon--ok { background: rgba(47,125,91,.12); color: var(--green, #2f7d5b); }
 .check-icon--warn { background: rgba(178,104,10,.12); color: var(--orange, #b2680a); }
 .check-icon--danger { background: rgba(178,58,46,.12); color: var(--red, #b23a2e); }
-.check-icon--plain { background: var(--panel-2, #f1ebdd); color: var(--text-3, #988f7f); }
+.check-icon--plain { background: var(--panel-2, #f1ebdd); color: var(--text-3, #6f6758); }
 .check-icon--info { background: rgba(63,101,119,.12); color: var(--info, #3f6577); }
 
 /* ---- 保质期进度条 ---- */
@@ -73,6 +73,6 @@
 .tl-dot--warn { color: var(--orange, #b2680a); background: var(--orange, #b2680a); }
 .tl-dot--danger { color: var(--red, #b23a2e); background: var(--red, #b23a2e); }
 .tl-dot--info { color: var(--info, #3f6577); background: var(--info, #3f6577); }
-.tl-dot--plain { color: var(--text-3, #988f7f); background: var(--text-3, #988f7f); }
+.tl-dot--plain { color: var(--text-3, #6f6758); background: var(--text-3, #6f6758); }
 .tl-line { flex: 1; width: 2rpx; background: var(--line, #e6dfd0); margin: 6rpx 0; }
 .tl-body { padding-bottom: 20rpx; }

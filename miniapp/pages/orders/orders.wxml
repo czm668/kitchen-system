@@ -2,10 +2,13 @@
 
 <view class="page">
   <!-- 消息中心入口：未读角标来自 /api/customer/notifications?since=已读序号 -->
-  <view class="card card--tap row between" bindtap="goNotifications">
+  <view class="card card--tap row between notice-entry" bindtap="goNotifications" hover-class="hover-feedback">
     <view class="row gap-12">
-      <view class="badge info">消息</view>
-      <view class="title">出餐通知</view>
+      <view class="notice-entry__ico">✦</view>
+      <view class="grow">
+        <view class="title">出餐通知</view>
+        <view class="caption mt-8;">后厨动态实时同步</view>
+      </view>
     </view>
     <view class="row gap-8">
       <view wx:if="{{unread > 0}}" class="badge danger badge--sm num">{{unread}} 条未读</view>
@@ -23,25 +26,40 @@
       <view class="section-title">进行中</view>
       <view class="section-hint num">{{activeOrders.length}} 单</view>
     </view>
-    <view wx:for="{{activeOrders}}" wx:key="id" class="card card--tap"
-          bindtap="openDetail" data-id="{{item.id}}">
+    <view wx:for="{{activeOrders}}" wx:key="id" class="card card--tap order-card"
+          bindtap="openDetail" data-id="{{item.id}}" hover-class="hover-feedback">
+      <!-- 头部：单号 + 桌台/顾客归属 + 状态 -->
       <view class="row between">
-        <view class="title">{{item.order_no}}</view>
-        <view class="badge info badge--sm">{{item.table_id || '-'}} 号桌</view>
+        <view class="order-card__head">
+          <view class="title num">{{item.order_no}}</view>
+          <view class="caption num mt-8;">
+            {{item.created_text}} 下单 · {{item.table_id || '-'}} 号桌<text wx:if="{{item.customer_ref}}"> · 顾客 {{item.customer_ref}}</text>
+          </view>
+        </view>
+        <view class="badge info badge--sm">{{item.finished ? '已完成' : '进行中'}}</view>
       </view>
-      <view class="muted" style="margin-top: 8rpx;">
-        {{item.created_text}} 下单 · 预计 {{item.due_text}} 出餐 · 剩 {{item.remain_minutes}} 分钟
+
+      <!-- 出餐时间：整单最重要的信息，做成视觉焦点 -->
+      <view class="order-card__eta">
+        <view>
+          <view class="order-card__eta-label">预计出餐</view>
+          <view class="order-card__eta-time num">{{item.due_text}}</view>
+        </view>
+        <view class="order-card__remain num">剩 {{item.remain_minutes}} 分钟</view>
       </view>
-      <view wx:if="{{item.customer_ref}}" class="caption" style="margin-top: 6rpx;">
-        顾客 {{item.customer_ref}} · 后厨按此编号对单
+
+      <!-- 6 阶段时间轴：已到达节点实心、当前节点带光晕，替代原来的细进度条 -->
+      <view class="stage-track">
+        <view wx:for="{{stages}}" wx:for-item="stageName" wx:key="*this"
+              class="stage-track__node {{index > 0 ? 'has-line' : ''}} {{index <= item.stage ? 'is-done' : ''}} {{index === item.stage ? 'is-current' : ''}}">
+          <view class="stage-track__dot"></view>
+          <view class="stage-track__label">{{stageName}}</view>
+        </view>
       </view>
-      <view class="progress" style="margin-top: 20rpx;">
-        <view class="progress__fill" style="width: {{item.percent}}%;"></view>
-      </view>
-      <view class="caption" style="margin-top: 8rpx;">整单进度 {{item.percent}}% · 共 {{item.item_count}} 份</view>
+      <view class="order-card__summary caption">整单进度 {{item.percent}}% · 共 {{item.item_count}} 份</view>
 
       <view wx:for="{{item.items}}" wx:for-item="dish" wx:key="id" class="dish-row">
-        <view class="dish-thumb">
+        <view class="dish-thumb dish-thumb--{{dish.state_tone}}">
           <image wx:if="{{dish.image}}" class="dish-thumb__img" src="{{dish.image}}"
                  mode="aspectFill" lazy-load/>
           <view wx:else class="dish-thumb__ph">菜</view>
@@ -51,11 +69,11 @@
             <text>{{dish.dish_name}} × {{dish.qty}}</text>
             <text class="badge {{dish.state_tone}} badge--sm">{{dish.state_label}}</text>
           </view>
-          <view class="caption" style="margin-top: 6rpx;">
-            {{dish.eta_text}}<text wx:if="{{dish.urge_count > 0}}"> · 已催 {{dish.urge_count}} 次</text>
+          <view class="caption mt-6">
+            {{dish.eta_text}}<text wx:if="{{dish.urge_count > 0}}" class="urge-count"> · 已催 {{dish.urge_count}} 次</text>
           </view>
         </view>
-        <view wx:if="{{dish.can_urge}}" class="btn ghost btn--sm {{dish.urge_disabled ? 'disabled' : ''}}"
+        <view wx:if="{{dish.can_urge}}" class="btn ghost btn--sm urge-btn {{dish.urge_disabled ? 'disabled' : ''}}"
               catchtap="urge" data-id="{{dish.id}}">{{dish.urge_text}}</view>
       </view>
     </view>
@@ -64,16 +82,16 @@
       <view class="section-title">已完成</view>
       <view class="section-hint num">{{doneOrders.length}} 单</view>
     </view>
-    <view wx:for="{{doneOrders}}" wx:key="id" class="card card--tap"
-          bindtap="openDetail" data-id="{{item.id}}">
+    <view wx:for="{{doneOrders}}" wx:key="id" class="card card--tap order-card"
+          bindtap="openDetail" data-id="{{item.id}}" hover-class="hover-feedback">
       <view class="row between">
-        <view class="title">{{item.order_no}}</view>
-        <view class="badge ok badge--sm">已完成</view>
+        <view class="order-card__head">
+          <view class="title num">{{item.order_no}}</view>
+          <view class="caption num mt-8;">{{item.created_text}} · 共 {{item.item_count}} 份</view>
+        </view>
+        <view class="badge ok badge--sm">✓ 已完成</view>
       </view>
-      <view class="muted" style="margin-top: 8rpx;">
-        {{item.created_text}} · 共 {{item.item_count}} 份
-      </view>
-      <view class="caption" style="margin-top: 12rpx;">
+      <view class="caption order-card__done-dishes">
         <text wx:for="{{item.items}}" wx:for-item="dish" wx:key="id">
           {{dish.dish_name}} ×{{dish.qty}}{{index === item.items.length - 1 ? '' : '、'}}
         </text>

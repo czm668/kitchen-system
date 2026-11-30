@@ -1,12 +1,52 @@
 @import "../../templates/common.wxss";
 
+/* ---------------------------------------------------------------- 消息入口 */
+.notice-entry { border-left: 6rpx solid var(--accent, #1f4d3a); }
+.notice-entry__ico {
+  width: 52rpx; height: 52rpx; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 14rpx;
+  background: rgba(31, 77, 58, .08);
+  color: var(--accent, #1f4d3a);
+  font-size: 28rpx;
+}
+
+/* ---------------------------------------------------------------- 订单卡 */
+.order-card__head { min-width: 0; flex: 1; }
+
+/* 出餐时间做成整单视觉焦点：标签 + 大号时间 + 剩余胶囊 */
+.order-card__eta {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  margin-top: 22rpx; padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: var(--panel-2, #f1ebdd);
+}
+.order-card__eta-label { font-size: 24rpx; color: var(--text-2, #6b6355); }
+.order-card__eta-time {
+  font-size: 34rpx; font-weight: 700; line-height: 1.25;
+  color: var(--text, #241f18);
+  margin-top: 2rpx;
+}
+.order-card__remain {
+  flex-shrink: 0;
+  padding: 8rpx 18rpx; border-radius: 999rpx;
+  background: rgba(180, 71, 31, .1);
+  color: var(--price, #b4471f);
+  font-size: 24rpx; font-weight: 650;
+}
+
+/* 阶段时间轴样式在 app.wxss 全局定义，订单列表/详情共用同一套视觉 */
+.order-card__summary { text-align: right; margin-top: 8rpx; }
+
+/* ---------------------------------------------------------------- 菜品行 */
 .dish-row {
   display: flex; flex-direction: row; align-items: center;
   padding: 18rpx 0; margin-top: 4rpx;
   border-top: 1rpx solid var(--line, #e6dfd0);
 }
 
-/* 订单里的菜品行缩略图：72rpx，只为「一眼认出是哪道菜」，不做主角 */
+/* 订单里的菜品行缩略图：72rpx，只为「一眼认出是哪道菜」，不做主角。
+   状态色环让「制作中 / 已上桌 / 已退菜」在扫视时就能分辨。 */
 .dish-thumb {
   width: 72rpx; height: 72rpx;
   flex-shrink: 0;
@@ -15,10 +55,19 @@
   overflow: hidden;
   background: var(--panel-2, #f1ebdd);
 }
+.dish-thumb--warn   { box-shadow: inset 0 0 0 3rpx rgba(178, 104, 10, .45); }
+.dish-thumb--ok     { box-shadow: inset 0 0 0 3rpx rgba(47, 125, 91, .45); }
+.dish-thumb--danger { box-shadow: inset 0 0 0 3rpx rgba(178, 58, 46, .45); }
 .dish-thumb__img { width: 100%; height: 100%; display: block; }
 .dish-thumb__ph {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
-  font-size: 22rpx; color: var(--text-3, #988f7f);
+  font-size: 24rpx; color: var(--text-3, #6f6758);
   background: linear-gradient(160deg, #f7f3ea, #ece6da);
 }
+.urge-count { color: var(--price, #b4471f); }
+.urge-btn { min-width: 96rpx; text-align: center; }
+.urge-btn.disabled { opacity: .55; }
+
+/* 已完成卡的菜品摘要：收紧行高，避免长列表占屏 */
+.order-card__done-dishes { line-height: 1.7; margin-top: 12rpx; }

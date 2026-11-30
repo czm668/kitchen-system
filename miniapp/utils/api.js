@@ -3,8 +3,8 @@
 // ## 令牌放哪
 //
 // `wx.setStorageSync('customer_token')`。顾客通道的令牌**不是登录态**：
-// 不存在过期刷新的问题（服务端重启即失效，届时统一弹「请重新开桌」）。
-// 401 时清掉本地令牌并重开桌，这是唯一的恢复路径。
+// 服务端按摘要持久化会话，不提供刷新；令牌缺失、损坏或档案不匹配时，
+// 401 统一清掉本地令牌并重开桌，这是唯一恢复路径。
 //
 // ## 五个容易踩的坑（都是实测踩出来的）
 //
@@ -53,6 +53,7 @@ function getBaseUrl() {
 }
 
 function setBaseUrl(url) {
+  if (getBaseUrl() !== url) { clearPendingOrder(); }
   wx.setStorageSync(config.KEYS.BASE_URL_OVERRIDE, url);
   // 手动改过地址后，允许下一次自愈再提示一次，并立刻解除探测冷却
   _fallbackNotified = false;
@@ -61,6 +62,7 @@ function setBaseUrl(url) {
 }
 
 function clearBaseUrl() {
+  if (getBaseUrl() !== config.BASE_URL) { clearPendingOrder(); }
   wx.removeStorageSync(config.KEYS.BASE_URL_OVERRIDE);
   _fallbackCooldownUntil = 0;
   notifyBaseUrlChanged(config.BASE_URL);
@@ -219,11 +221,18 @@ function getToken() {
   return wx.getStorageSync(config.KEYS.TOKEN) || '';
 }
 
+// 待确认订单只属于创建它时的后端与顾客令牌，换任何一个都不能复用旧事件号。
+function clearPendingOrder() {
+  try { wx.removeStorageSync(config.KEYS.ORDER_PENDING); } catch (e) { /* ignore */ }
+}
+
 function setToken(token) {
+  if (getToken() !== token) { clearPendingOrder(); }
   wx.setStorageSync(config.KEYS.TOKEN, token);
 }
 
 function clearToken() {
+  clearPendingOrder();
   wx.removeStorageSync(config.KEYS.TOKEN);
 }
 
@@ -276,6 +285,11 @@ function authed(method, path, data, options) {
         if (method !== 'GET') { throw err; }   // 写操作不重试，见文件头
         var retry = Object.assign({ customer_token: getToken() }, data || {});
         return request(method, path, retry, opts);
+      }, function (reopenErr) {
+        // 重开桌本身失败时也要把原始 401 交给页面：页面据此进入会话失效态，
+        // 而不是把网络错误误显示成普通请求失败。写请求仍不重发。
+        err.reopenError = reopenErr;
+        throw err;
       });
     });
   }

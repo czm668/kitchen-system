@@ -669,24 +669,27 @@ def mock_page(dishes: list, featured: dict) -> Path:
     with Image.open(ASSETS / "banner" / "menu_banner.jpg") as b:
         img.paste(b.convert("RGB").resize((702, 228), Image.LANCZOS), (24, 16))
 
-    # 搜索框
-    rr(24, 260, 702, 72, 14, (241, 235, 221))
-    d.text((48, 296), "搜菜名 / 分类 / 编码", font=_font(26), fill=(152, 143, 127), anchor="ls")
+    # 找菜工具区：搜索 + 分类同一张白卡（对应 menu.wxss 的 .finder）
+    rr(24, 260, 702, 176, 18, (255, 253, 248))
+    rr(44, 276, 662, 72, 12, (241, 235, 221))
+    d.text((64, 312), "搜菜名 / 分类 / 编码", font=_font(26), fill=(152, 143, 127), anchor="ls")
 
-    # 分类 chip
+    # 分类 tab：等分铺满、全部可见，文字 + 选中下划线（对应 .finder .chip），
+    # 不再画圆角胶囊/描边——用户反馈胶囊远看像药丸、还要横滑才看得到甜品/饮品。
     chips = ["全部", "热菜", "凉菜", "素菜", "汤羹", "主食", "甜品", "饮品"]
-    x = 24
+    tab_w = 662 / len(chips)          # 白卡内宽 662rpx 等分
     for i, c in enumerate(chips):
-        w = 24 + len(c) * 26
         active = i == 0
-        rr(x, 352, w, 56, 28, (31, 77, 58) if active else (255, 253, 248))
-        d.text((x + w / 2, 380), c, font=_font(26, active),
-               fill=(255, 255, 255) if active else (107, 99, 85), anchor="mm")
-        x += w + 14
+        cx = 44 + tab_w * (i + 0.5)   # 每格中心
+        d.text((cx, 390), c, font=_font(25, active),
+               fill=(31, 77, 58) if active else (107, 99, 85), anchor="mm")
+        if active:
+            d.rounded_rectangle([cx - 18, 406, cx + 18, 411], radius=3,
+                                fill=(31, 77, 58))   # 选中短下划线
 
-    # 段标题
-    d.text((24, 462), "今日菜单", font=_font(30, True), fill=(36, 31, 24), anchor="ls")
-    d.text((726, 462), "隐藏沽清 · 共 %d 道" % len(dishes), font=_font(22),
+    # 段标题（真机选中分类时标题会变成分类名，预览固定默认态）
+    d.text((24, 500), "今日菜单", font=_font(30, True), fill=(36, 31, 24), anchor="ls")
+    d.text((726, 500), "隐藏沽清 · 共 %d 道" % len(dishes), font=_font(22),
            fill=(152, 143, 127), anchor="rs")
 
     # 主推前置
@@ -694,7 +697,7 @@ def mock_page(dishes: list, featured: dict) -> Path:
     tail = [x for x in dishes if x["code"] not in featured][:1]
     rows = head + tail
 
-    y = 486
+    y = 524  # 找菜工具区加高后整体下移
     for dish in rows:
         rr(24, y, 702, 190, 18, (255, 253, 248))
         # 缩略图 200×150

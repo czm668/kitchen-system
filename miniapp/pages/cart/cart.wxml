@@ -6,6 +6,33 @@
   并去掉 WXML 内联样式，全部交给 cart.wxss 的类。
 -->
 <view class="page page--bar cart-page">
+  <!-- 顶部用餐信息条：把「送到哪桌」放在确认页最上方，下单前再次确认 -->
+  <view class="info-bar">
+    <view class="info-bar__dot"></view>
+    <view class="info-bar__main">
+      {{table}} 号桌 · 确认订单
+      <view class="info-bar__sub">{{tableSyncing ? '正在同步桌号，请稍候…' : summary.qty + ' 份 · 参考 ' + summary.minutes + ' 分钟出餐'}}</view>
+    </view>
+    <view class="info-bar__tag">堂食</view>
+  </view>
+
+  <view wx:if="{{pendingOrder}}" class="card card--flat cart-pending">
+    <view class="title">上次下单待确认</view>
+    <view class="caption mt-8">
+      {{pendingOrder.table_id}} 号桌 · {{pendingOrder.qty}} 份 · {{pendingOrder.items_text}}
+    </view>
+    <view class="caption mt-8">
+      {{pendingOrder.stale ? '该记录属于旧会话或旧服务，不能直接重发。请核对当前订单后放弃。' : '网络结果不明。请按原单重试，或先核对订单避免重复下单。'}}
+    </view>
+    <view class="cart-pending__actions">
+      <view wx:if="{{!pendingOrder.stale}}" class="submit-btn" bindtap="retryPending">按原单重试</view>
+      <view class="submit-btn ghost" bindtap="verifyPending">
+        {{verifyingPending ? '核对中…' : '核对订单'}}
+      </view>
+      <view class="submit-btn ghost" bindtap="discardPending">已核对，放弃重试</view>
+    </view>
+  </view>
+
   <template wx:if="{{rows.length === 0}}" is="state-empty"
             data="{{mark: '·', title: '购物车是空的', hint: '先去菜单挑几道菜吧', actionText: '去点菜'}}"/>
 
@@ -31,9 +58,9 @@
         <view class="cart-row__side">
           <view class="price">￥{{item.subtotal_text}}</view>
           <view class="stepper cart-row__stepper">
-            <view class="stepper__btn" bindtap="minus" data-code="{{item.code}}">－</view>
+            <view class="stepper__btn stepper__btn--muted pressable" bindtap="minus" data-code="{{item.code}}" hover-class="hover-feedback">－</view>
             <view class="stepper__num">{{item.qty}}</view>
-            <view class="stepper__btn stepper__btn--primary" bindtap="plus" data-code="{{item.code}}">＋</view>
+            <view class="stepper__btn stepper__btn--primary pressable" bindtap="plus" data-code="{{item.code}}" hover-class="hover-feedback">＋</view>
           </view>
         </view>
       </view>
@@ -42,7 +69,7 @@
     <!-- 用餐信息 -->
     <view class="section"><view class="section-title">用餐信息</view></view>
     <view class="card order-summary">
-      <picker mode="selector" range="{{tableLabels}}" value="{{tableIndex}}" bindchange="onTableChange">
+      <picker mode="selector" range="{{tableLabels}}" value="{{tableIndex}}" bindchange="onTableChange" disabled="{{submitting || tableSyncing}}">
         <view class="list-link">
           <view class="kv__k">桌台</view>
           <view class="row gap-8"><text class="kv__v">{{tableLabels[tableIndex]}}</text><text class="arrow">›</text></view>
@@ -75,9 +102,9 @@
   </block>
 </view>
 
-<!-- 结算动作固定在底部 -->
+<!-- 结算动作固定在底部：主按钮带按压反馈，提交中禁用防重复下单 -->
 <view wx:if="{{rows.length > 0}}" class="checkout-bar checkout-bar--submit">
-  <view class="btn {{submitting ? 'disabled' : ''}} btn--block checkout-bar__submit" bindtap="submit">
-    {{submitting ? '提交中…' : '确认下单 · ￥' + summary.money_text}}
+  <view class="btn {{(submitting || tableSyncing) ? 'disabled' : 'pressable'}} btn--block checkout-bar__submit" bindtap="submit" aria-disabled="{{submitting || tableSyncing}}">
+    {{submitting ? '提交中…' : (tableSyncing ? '同步桌号中…' : '确认下单 · ￥' + summary.money_text)}}
   </view>
 </view>

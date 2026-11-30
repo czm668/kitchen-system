@@ -2,7 +2,7 @@
 
 .avatar {
   width: 92rpx; height: 92rpx; border-radius: 28rpx;
-  background: var(--panel-2, #f1ebdd); color: var(--text-2, #6b6355);
+  background: var(--panel-2, #f1ebdd);
   display: flex; align-items: center; justify-content: center;
   font-size: 44rpx; font-weight: 650; color: var(--text, #241f18); flex-shrink: 0;
 }

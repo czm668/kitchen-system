@@ -27,31 +27,30 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-from miniapp_check import _lan_ip  # noqa: E402
+from miniapp_check import _lan_ip, config_base_url as _shared_config_base_url  # noqa: E402
 
 PORT = 8848
 PROBE_PATH = "/api/customer/menu"
 
 
 def _config_base_url() -> str:
-    text = (ROOT / "miniapp" / "config.js").read_text(encoding="utf-8")
-    match = re.search(r"const\s+BASE_URL\s*=\s*['\"]([^'\"]+)['\"]", text)
-    return match.group(1) if match else "（读不到）"
+    return _shared_config_base_url(ROOT / "miniapp" / "config.js") or "（读不到）"
 
 
 def _section(title: str) -> None:
     print(f"\n[{title}]")
 
 
-def _check_port(host: str = "127.0.0.1") -> bool:
+def _check_port(host: str = "127.0.0.1", port: int = PORT) -> bool:
     """TCP 三次握手能否完成。只判断「有没有人在听」，不判断 HTTP 对不对。"""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.6)
-        return sock.connect_ex((host, PORT)) == 0
+        return sock.connect_ex((host, port)) == 0
 
 
 def _http(url: str) -> tuple[bool, str]:
@@ -66,7 +65,7 @@ def _http(url: str) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {exc}"
 
 
-def auto_start_server() -> bool:
+def auto_start_server(host: str = "127.0.0.1", port: int = PORT) -> bool:
     """`--fix`：8848 无监听时，新开一个**最小化控制台**把后端拉起来。
 
     之所以开新控制台而不是本进程内 serve：体检命令跑完就退出，服务必须
@@ -74,7 +73,7 @@ def auto_start_server() -> bool:
     这件事依然肉眼可见（任务栏里能看到 Kitchen API 图标）。
     返回是否就绪（端口有监听）。
     """
-    if _check_port():
+    if _check_port(host, port):
         return True
     startupinfo = subprocess.STARTUPINFO()
     startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -100,7 +99,7 @@ def auto_start_server() -> bool:
         )
     for _ in range(15):  # 最多等 ~6 秒
         time.sleep(0.4)
-        if _check_port():
+        if _check_port(host, port):
             return True
     return False
 
@@ -109,67 +108,79 @@ def main() -> int:
     fix = "--fix" in sys.argv
     print("顾客小程序网络体检" + ("（--fix：服务没起会自动拉起）" if fix else "（只读）"))
     base = _config_base_url()
+    if "://" not in base:
+        print(f"  [失败] 无法解析 miniapp/config.js 的 BASE_URL：{base}")
+        return 1
+    parsed = urlsplit(base)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    probe = f"{parsed.scheme}://{parsed.netloc}{PROBE_PATH}"
     lan = _lan_ip()
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    local_base = loopback or host == lan
 
     _section("0 当前配置")
     cfg_text = (ROOT / "miniapp" / "project.config.json").read_text(encoding="utf-8")
     appid_match = re.search(r'"appid"\s*:\s*"([^"]+)"', cfg_text)
     appid = appid_match.group(1) if appid_match else "（读不到）"
     print(f"  miniapp/config.js  BASE_URL = {base}")
+    print(f"  小程序实际探针地址 = {probe}")
     print(f"  miniapp/project.config.json  appid = {appid}")
     print(f"  本机局域网 IP = {lan}")
-    if "127.0.0.1" in base or "localhost" in base:
-        print("  ⓘ 当前是【模拟器】配置；手机真机预览必须改成 http://" + lan + ":8848")
+    if loopback:
+        print("  [失败] 当前是回环配置：模拟器可用，手机真机请求的是手机自身。")
+        print(f"     → 真机请改为 http://{lan}:8848 或云端地址。")
 
-    _section("1 端口 8848 有没有服务在听")
-    listening = _check_port()
-    if not listening:
-        print("  ❌ 无监听（后端服务未启动 —— 最常见根因）")
-        if fix:
-            print("  → --fix：自动拉起后端（新开最小化窗口，关窗口=停服务）...")
-            if auto_start_server():
-                listening = True
-                print("  ✅ 已拉起，端口恢复监听")
-            else:
-                print("  ❌ 拉起后仍未监听，看最小化窗口里的报错")
+    _section("1 小程序实际地址（唯一通过判据）")
+    ok_actual, msg_actual = _http(probe)
+    print(f"  {'[OK]' if ok_actual else '[失败]'} {msg_actual}")
+    listening = _check_port(host, port)
+    if local_base and not listening and fix:
+        print("  → --fix：本地服务没起，自动拉起后端...")
+        if auto_start_server(host, port):
+            listening = True
+            ok_actual, msg_actual = _http(probe)
+            print(f"  {'[OK]' if ok_actual else '[失败]'} 拉起后复测：{msg_actual}")
+        else:
+            print("  [失败] 拉起后仍无法连接，看最小化窗口里的报错")
+
+    _section("2 本地诊断（不替代实际地址核验）")
+    if local_base:
+        print(f"  {'[OK]' if listening else '[失败]'} {host}:{port} 端口监听")
     else:
-        print("  ✅ 有监听")
-
-    _section("2 回环 HTTP（开发者工具模拟器走这条）")
+        print("  [i] BASE_URL 是远程地址；本机 8848 是否监听与小程序访问无关。")
     ok_loop, msg_loop = _http(f"http://127.0.0.1:{PORT}{PROBE_PATH}")
-    print(f"  {'✅' if ok_loop else '❌'} {msg_loop}")
-
-    _section("3 局域网 HTTP（手机真机预览走这条）")
     ok_lan, msg_lan = _http(f"http://{lan}:{PORT}{PROBE_PATH}")
-    print(f"  {'✅' if ok_lan else '❌'} {msg_lan}")
+    print(f"  回环诊断：{'[OK]' if ok_loop else '[失败]'} {msg_loop}")
+    print(f"  局域网诊断：{'[OK]' if ok_lan else '[失败]'} {msg_lan}")
 
-    _section("4 环境干扰")
+    _section("3 环境干扰")
     proxies = {k: v for k, v in os.environ.items()
                if k.lower() in ("http_proxy", "https_proxy", "all_proxy")}
     if proxies:
         for key, value in proxies.items():
-            print(f"  ⓘ {key}={value}")
-        print("  ⓘ curl 默认走代理会拿回 502 假象；验证请用 curl --noproxy '*' ...")
+            print(f"  [i] {key}={value}")
+        print("  [i] curl 默认走代理会拿回 502 假象；验证请用 curl --noproxy '*' ...")
     else:
-        print("  ✅ 未设置 HTTP(S)_PROXY")
-    print("  ⓘ 手机端若超时，另查 Windows 防火墙是否放行 TCP 8848 入站")
+        print("  [OK] 未设置 HTTP(S)_PROXY")
+    print("  [i] 手机端若超时，另查 Windows 防火墙与小程序服务器域名/调试模式设置")
 
     _section("结论")
-    if ok_loop and ok_lan:
-        print("  ✅ 后端就绪：模拟器与手机都不该再报「网络不可用」。")
-        print("     仍报错 → 查开发者工具「不校验合法域名」/ 手机端「调试模式」/ BASE_URL 拼写。")
+    if ok_actual and not loopback:
+        print(f"  [OK] 小程序实际 BASE_URL 可访问：{probe}")
+        print("     真机仍需验证微信域名校验、调试模式与设备网络；脚本通过不等于真机通过。")
         return 0
-    if not listening:
-        print("  ❌ 根因：8848 没有服务在监听，后端没起（或窗口被关了）。")
-        print("     修复：双击 tools/start_miniapp_server.bat 并**保持窗口开着**；")
-        print("     或执行  python tools/miniapp_netcheck.py --fix   （自动拉起）")
+    if loopback:
+        print("  [失败] BASE_URL 指向回环地址，真机无法访问后端。")
+        print(f"     修复：改为 http://{lan}:{port} 或云端地址后重新编译。")
         return 1
-    if ok_loop and not ok_lan:
-        print("  ❌ 回环通、局域网不通：服务只绑了 127.0.0.1，或防火墙拦了入站。")
-        print("     修复：改用 --serve --lan 绑 0.0.0.0；放行 TCP 8848 入站。")
+    if not listening and local_base:
+        print("  [失败] 本地服务没有监听，后端没起（或窗口被关了）。")
+        print("     修复：双击 tools/start_miniapp_server.bat 并保持窗口开着；")
+        print("     或执行  python tools/miniapp_netcheck.py --fix")
         return 1
-    print(f"  ❌ 端口在监听但请求不正常（回环 {msg_loop} / 局域网 {msg_lan}）。")
-    print("     修复：确认 8848 上跑的是本工程 API，而不是别的进程占了端口。")
+    print(f"  [失败] 小程序实际地址不可访问（{msg_actual}）。")
+    print("     本机回环/局域网诊断不能覆盖此失败；请检查 BASE_URL、服务与网络。")
     return 1
 
 

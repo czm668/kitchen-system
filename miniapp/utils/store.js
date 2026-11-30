@@ -132,6 +132,22 @@ function setGuestTags(rows) {
   return clean;
 }
 
+// ---------------------------------------------------------------- 客诉草稿
+// event_id/payload_snapshot 与草稿一起落盘； ambiguous failure 后只能原样重试或放弃。
+function getComplaintDraft() {
+  var draft = read(K.COMPLAINT_DRAFT, null);
+  return draft && typeof draft === 'object' ? draft : null;
+}
+
+function setComplaintDraft(draft) {
+  write(K.COMPLAINT_DRAFT, draft || null);
+  return draft || null;
+}
+
+function clearComplaintDraft() {
+  remove(K.COMPLAINT_DRAFT);
+}
+
 // ---------------------------------------------------------------- 通知已读
 function getReadSeq() { return Number(read(K.READ_SEQ, 0)) || 0; }
 function setReadSeq(seq) { write(K.READ_SEQ, Number(seq) || 0); }
@@ -162,6 +178,8 @@ function resetSession() {
   remove(K.CUSTOMER_REF);
   remove(K.READ_SEQ);
   remove(K.DETAIL_ORDER);
+  // 订单幂等键按顾客令牌隔离；旧会话的待确认请求不能带到新会话。
+  remove(K.ORDER_PENDING);
   // 刻意保留 GUEST_KEY / GUEST_TAGS：画像与客诉历史跨开桌沉淀，
   // 清掉就等于每次开桌都是新顾客，习惯永远攒不起来。
 }
@@ -173,6 +191,8 @@ module.exports = {
   getTable: getTable, setTable: setTable,
   getCustomerRef: getCustomerRef, setCustomerRef: setCustomerRef,
   getGuestKey: getGuestKey, getGuestTags: getGuestTags, setGuestTags: setGuestTags,
+  getComplaintDraft: getComplaintDraft, setComplaintDraft: setComplaintDraft,
+  clearComplaintDraft: clearComplaintDraft,
   getReadSeq: getReadSeq, setReadSeq: setReadSeq,
   getTraceHistory: getTraceHistory, pushTraceHistory: pushTraceHistory,
   clearTraceHistory: clearTraceHistory,

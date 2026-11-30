@@ -49,6 +49,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_JS = ROOT / "miniapp" / "config.js"
+sys.path.insert(0, str(ROOT / "tools"))
+
+from miniapp_check import config_base_url as _shared_config_base_url  # noqa: E402
 
 #: 溯源页空态默认码（miniapp/pages/trace/trace.js::demoCode）
 DEMO_TRACE_CODE = "TC-DEMO-0001"
@@ -109,11 +112,16 @@ def load_self_host_samples(path: str) -> list[float]:
 class Report:
     def __init__(self) -> None:
         self.rows: list[tuple[bool, str, str]] = []
+        self.skipped = 0
 
     def check(self, ok: bool, name: str, detail: str = "") -> bool:
         self.rows.append((bool(ok), name, detail))
         print(f"  {'[PASS]' if ok else '[FAIL]'} {name}" + (f"  {detail}" if detail else ""))
         return bool(ok)
+
+    def skip(self, name: str, detail: str = "") -> None:
+        self.skipped += 1
+        print(f"  [SKIP] {name}" + (f"  {detail}" if detail else ""))
 
     @property
     def failures(self) -> int:
@@ -121,19 +129,15 @@ class Report:
 
     def summary(self) -> int:
         total = len(self.rows)
+        suffix = f"，跳过 {self.skipped} 项" if self.skipped else ""
         print(f"\n=== miniapp_cloud_check: {total - self.failures}/{total} passed "
-              f"({self.failures} failed) ===")
+              f"({self.failures} failed){suffix} ===")
         return 0 if self.failures == 0 else 1
 
 
 def config_base_url() -> str:
-    """从 config.js 里抠出编译进包的 BASE_URL，用来和 --base 对账。"""
-    try:
-        text = CONFIG_JS.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    m = re.search(r"const\s+BASE_URL\s*=\s*'([^']+)'", text)
-    return m.group(1).rstrip("/") if m else ""
+    """从 config.js 里解析编译进包的 BASE_URL，与其它小程序工具同口径。"""
+    return _shared_config_base_url(CONFIG_JS)
 
 
 class Client:
@@ -196,13 +200,19 @@ class Client:
 # ------------------------------------------------------------------ 只读体检
 def check_readonly(c: Client, rep: Report, table_id: int,
                    baseline_client: "Client | None" = None,
-                   baseline_samples: "list[float] | None" = None) -> tuple[str, str, dict]:
+                   baseline_samples: "list[float] | None" = None,
+                   write: bool = False) -> tuple[str, str, dict]:
     """返回 (token, guest_key, menu_data)，给 --write 阶段复用。
 
-    `baseline_client` / `baseline_samples` 二选一提供服务器本机基线（R6）：
+    默认只读模式只发匿名 GET：不开桌、不取画像，避免 customer journal / WAL
+    写入，也避免画像缓存未命中时触发 LLM。只有显式 ``--write`` 才创建会话并
+    检查画像/客服等可能写数据的接口。
+
+    ``baseline_client`` / ``baseline_samples`` 二选一提供服务器本机基线（R6）：
     前者现场打同一个接口，后者读预采样本。都为空则退化为只看外部延迟。
     """
     guest_key = f"cloudcheck-{int(time.time())}"
+    token = ""
 
     print("\n[1] 匿名探活（页面打开第一件事）")
     status, body, ms = c.call("GET", "/api/customer/menu")
@@ -218,20 +228,20 @@ def check_readonly(c: Client, rep: Report, table_id: int,
               "菜单字段齐全（code/name/price/sold_out）",
               ",".join(sorted(dishes[0].keys())[:6]))
 
-    print("\n[2] 开桌（POST /api/customer/session）")
-    status, data, ms = c.data("POST", "/api/customer/session",
-                              {"table_id": table_id, "guest_key": guest_key,
-                               "tags": ["少辣"]})
-    token = (data or {}).get("customer_token", "") if status == 200 else ""
-    ref = (data or {}).get("customer_ref", "") if status == 200 else ""
-    rep.check(status == 200 and bool(token), "开桌拿到 customer_token",
-              f"{status} token={len(token)} 位")
-    rep.check(bool(re.fullmatch(r"T\d{2}-[A-Z0-9]{4}", ref or "")),
-              "customer_ref 是「桌号-随机」格式", ref or "(空)")
-    rep.check(ms < 2000, "开桌耗时 < 2s", f"{ms:.0f}ms")
-
-    if not token:
-        return "", guest_key, menu
+    if write:
+        print("\n[2] 开桌（POST /api/customer/session，仅 --write）")
+        status, data, ms = c.data("POST", "/api/customer/session",
+                                  {"table_id": table_id, "guest_key": guest_key,
+                                   "tags": ["少辣"]})
+        token = (data or {}).get("customer_token", "") if status == 200 else ""
+        ref = (data or {}).get("customer_ref", "") if status == 200 else ""
+        rep.check(status == 200 and bool(token), "开桌拿到 customer_token",
+                  f"{status} token={len(token)} 位")
+        rep.check(bool(re.fullmatch(r"T\d{2}-[A-Z0-9]{4}", ref or "")),
+                  "customer_ref 是「桌号-随机」格式", ref or "(空)")
+        rep.check(ms < 2000, "开桌耗时 < 2s", f"{ms:.0f}ms")
+    else:
+        rep.skip("开桌 / 会话写入", "只读模式不 POST session；用 --write 才覆盖")
 
     print("\n[3] 令牌边界（顾客通道不认员工鉴权，只认令牌）")
     status, _, _ = c.call("GET", "/api/customer/orders")
@@ -239,37 +249,43 @@ def check_readonly(c: Client, rep: Report, table_id: int,
     status, _, _ = c.call("GET", "/api/customer/orders", {"customer_token": "0" * 32})
     rep.check(status == 401, "伪造令牌 → 401（不是 500/放行）", f"{status}")
 
-    print("\n[4] 带令牌的四个读接口（页面轮询都打这几个）")
-    status, data, ms = c.data("GET", "/api/customer/menu", {}, token)
-    rep.check(status == 200 and (data or {}).get("total") == menu.get("total"),
-              "带令牌取菜单与匿名一致", f"{status} total={(data or {}).get('total')}")
+    print("\n[4] 带令牌的只读接口")
+    if not token:
+        rep.skip("菜单 / 订单 / 通知令牌读", "只读模式不创建令牌；用 --write 才覆盖")
+    else:
+        status, data, ms = c.data("GET", "/api/customer/menu", {}, token)
+        rep.check(status == 200 and (data or {}).get("total") == menu.get("total"),
+                  "带令牌取菜单与匿名一致", f"{status} total={(data or {}).get('total')}")
 
-    status, data, ms = c.data("GET", "/api/customer/orders", {}, token)
-    orders = (data or {}).get("orders") or []
-    rep.check(status == 200 and isinstance(orders, list),
-              "订单列表返回数组", f"{status} {len(orders)} 单 {ms:.0f}ms")
-    if orders:
-        keys = {"id", "order_no", "state", "table_id", "items", "due_at"}
-        rep.check(keys <= set(orders[0]), "订单字段齐全（进度条需要的都在）",
-                  ",".join(sorted(orders[0].keys()))[:80])
-        if orders[0].get("items"):
-            ikeys = {"id", "dish_name", "qty", "state", "urge_count", "eta_state"}
-            rep.check(ikeys <= set(orders[0]["items"][0]), "菜品条目字段齐全", "")
+        status, data, ms = c.data("GET", "/api/customer/orders", {}, token)
+        orders = (data or {}).get("orders") or []
+        rep.check(status == 200 and isinstance(orders, list),
+                  "订单列表返回数组", f"{status} {len(orders)} 单 {ms:.0f}ms")
+        if orders:
+            keys = {"id", "order_no", "state", "table_id", "items", "due_at"}
+            rep.check(keys <= set(orders[0]), "订单字段齐全（进度条需要的都在）",
+                      ",".join(sorted(orders[0].keys()))[:80])
+            if orders[0].get("items"):
+                ikeys = {"id", "dish_name", "qty", "state", "urge_count", "eta_state"}
+                rep.check(ikeys <= set(orders[0]["items"][0]), "菜品条目字段齐全", "")
 
-    status, data, ms = c.data("GET", "/api/customer/notifications", {}, token)
-    rep.check(status == 200 and isinstance(data, dict),
-              "通知接口可用（消息中心 4s 轮询）", f"{status} {ms:.0f}ms")
+        status, data, ms = c.data("GET", "/api/customer/notifications", {}, token)
+        rep.check(status == 200 and isinstance(data, dict),
+                  "通知接口可用（消息中心 4s 轮询）", f"{status} {ms:.0f}ms")
 
-    print("\n[5] A11 扩展：画像 / 工单 / AI 客服")
-    status, data, _ = c.data("GET", "/api/customer/guest/profile",
-                             {"guest_key": guest_key}, token)
-    rep.check(status == 200 and "portrait" in (data or {}),
-              "顾客画像可用", f"{status}")
+    print("\n[5] A11 扩展：画像 / 工单（仅 --write）")
+    if not write or not token:
+        rep.skip("画像 / 工单 / AI 客服", "画像可能触发 LLM 并写 journal；只读模式不调用")
+    else:
+        status, data, _ = c.data("GET", "/api/customer/guest/profile",
+                                 {"guest_key": guest_key}, token)
+        rep.check(status == 200 and "portrait" in (data or {}),
+                  "顾客画像可用", f"{status}")
 
-    status, data, _ = c.data("GET", "/api/customer/guest/complaints",
-                             {"guest_key": guest_key}, token)
-    rep.check(status == 200 and isinstance((data or {}).get("complaints"), list),
-              "我的工单列表可用", f"{status}")
+        status, data, _ = c.data("GET", "/api/customer/guest/complaints",
+                                 {"guest_key": guest_key}, token)
+        rep.check(status == 200 and isinstance((data or {}).get("complaints"), list),
+                  "我的工单列表可用", f"{status}")
 
     print("\n[6] 溯源（免令牌，匿名可查）")
     status, data, ms = c.data("GET", "/api/customer/trace", {"code": DEMO_TRACE_CODE})
@@ -280,10 +296,11 @@ def check_readonly(c: Client, rep: Report, table_id: int,
     rep.check(status == 200 and blob[:8] == b"\x89PNG\r\n\x1a\n",
               "溯源二维码 PNG 可下载", f"{status} {ctype} {len(blob)}B")
 
-    print("\n[7] 轮询抖动（订单页 2s 一次，慢请求会叠罗汉）")
+    print("\n[7] 轮询抖动（只读时轮询匿名菜单，--write 时轮询订单）")
+    poll_path = "/api/customer/orders" if token else "/api/customer/menu"
     lat = []
     for _ in range(5):
-        _, _, ms = c.call("GET", "/api/customer/orders", token=token)
+        _, _, ms = c.call("GET", poll_path, token=token)
         lat.append(ms)
         time.sleep(0.2)
     # R6：外部延迟必须和服务器本机基线一起看，抖动归因先比两端。
@@ -292,7 +309,7 @@ def check_readonly(c: Client, rep: Report, table_id: int,
         self_lat = []
         for _ in range(len(lat)):
             try:
-                _, _, ms = baseline_client.call("GET", "/api/customer/orders", token=token)
+                _, _, ms = baseline_client.call("GET", poll_path, token=token)
                 self_lat.append(ms)
             except RuntimeError as err:
                 print(f"  基线采集失败（{err}），本项退化为无基线口径")
@@ -300,7 +317,7 @@ def check_readonly(c: Client, rep: Report, table_id: int,
                 break
             time.sleep(0.2)
     ok, cause, detail = classify_poll_latency(lat, self_lat)
-    rep.check(ok, f"订单轮询 p100（R6 两端对照，归因={cause}）", detail)
+    rep.check(ok, f"轮询 p100（R6 两端对照，归因={cause}）", detail)
     return token, guest_key, menu
 
 
@@ -350,6 +367,33 @@ def check_write(c: Client, rep: Report, token: str, guest_key: str,
     return order_no
 
 
+def cleanup_sql(order_no: str) -> str:
+    """生成只清理指定订单的原子 SQL（MySQL / SQLite 语法兼容）。
+
+    顺序按外键依赖拓扑：客诉证据/凭证 → 客诉 → 菜品过程事件/占用 →
+    订单事件 → 菜品 → 订单。所有子表删除都经精确 ``order_no`` 子查询限定，
+    不碰其他订单；任一步失败由事务回滚，避免外键半清理。
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", order_no):
+        raise ValueError("order_no 只能包含字母、数字、下划线和连字符")
+    no = order_no.replace("'", "''")
+    order_ids = f"SELECT id FROM orders WHERE order_no='{no}'"
+    item_ids = (f"SELECT oi.id FROM order_items oi JOIN orders o ON o.id=oi.order_id "
+                f"WHERE o.order_no='{no}'")
+    complaint_ids = (f"SELECT gc.id FROM guest_complaints gc JOIN orders o ON o.id=gc.order_id "
+                     f"WHERE o.order_no='{no}'")
+    return f"""BEGIN;
+DELETE FROM guest_evidence WHERE complaint_id IN ({complaint_ids});
+DELETE FROM guest_compensation_vouchers WHERE complaint_id IN ({complaint_ids});
+DELETE FROM guest_complaints WHERE order_id IN ({order_ids});
+DELETE FROM process_events WHERE order_item_id IN ({item_ids});
+DELETE FROM station_occupancy WHERE order_item_id IN ({item_ids});
+DELETE FROM order_events WHERE order_id IN ({order_ids});
+DELETE FROM order_items WHERE order_id IN ({order_ids});
+DELETE FROM orders WHERE order_no='{no}';
+COMMIT;"""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="云端小程序链路验收")
     ap.add_argument("--base", default="", help="服务地址，默认取 miniapp/config.js 的 BASE_URL")
@@ -390,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     rep = Report()
     try:
         token, guest_key, menu = check_readonly(
-            c, rep, args.table, baseline_client, baseline_samples)
+            c, rep, args.table, baseline_client, baseline_samples, write=args.write)
     except RuntimeError as err:
         print(f"\n[FAIL] {err}")
         print("排查顺序：云端服务是否在跑 → 安全组/防火墙是否放行 80 → "
@@ -406,11 +450,10 @@ def main(argv: list[str] | None = None) -> int:
 
     code = rep.summary()
     if order_no:
+        sql = " ".join(cleanup_sql(order_no).split())
         print(f"\n本次写路径生成了真实订单 {order_no}。要还原成出厂演示态，"
               f"在服务器上执行（把 <容器名> 换成 docker ps 里的 mysql 容器）：")
-        print(f"  docker exec -i <容器名> mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" kitchen -e \""
-              f"DELETE oi FROM order_items oi JOIN orders o ON o.id=oi.order_id "
-              f"WHERE o.order_no='{order_no}'; DELETE FROM orders WHERE order_no='{order_no}';\"")
+        print(f"  docker exec -i <容器名> mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" kitchen -e \"{sql}\"")
     return code
 
 

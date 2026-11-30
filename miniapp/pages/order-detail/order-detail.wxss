@@ -27,6 +27,36 @@
 .detail-thumb__ph {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
-  font-size: 22rpx; color: var(--text-3, #988f7f);
+  font-size: 24rpx; color: var(--text-3, #6f6758);
   background: linear-gradient(160deg, #f7f3ea, #ece6da);
 }
+
+/* 菜品阶段轴：与整单时间轴同一视觉语言，节点略小以区分层级。
+   reached/current 由 format.js 的 stages 数组提供，不在 WXML 算下标。 */
+.detail-steps { display: flex; margin-top: 24rpx; }
+.detail-steps__node { flex: 1; min-width: 0; text-align: center; position: relative; }
+.detail-steps__node.has-line::before {
+  content: ''; position: absolute;
+  top: 7rpx; left: -50%; right: 50%;
+  height: 2rpx; background: var(--line, #e6dfd0);
+}
+.detail-steps__node.has-line.is-done::before { background: var(--accent, #1f4d3a); }
+.detail-steps__dot {
+  width: 16rpx; height: 16rpx; margin: 0 auto 6rpx;
+  border-radius: 50%;
+  background: var(--panel, #fffdf8);
+  border: 2rpx solid var(--line, #e6dfd0);
+  position: relative; z-index: 1;
+}
+.detail-steps__node.is-done .detail-steps__dot {
+  background: var(--accent, #1f4d3a);
+  border-color: var(--accent, #1f4d3a);
+}
+.detail-steps__node.is-current .detail-steps__dot {
+  box-shadow: 0 0 0 5rpx rgba(31, 77, 58, .16);
+}
+.detail-steps__label { font-size: 24rpx; color: var(--text-3, #6f6758); }
+.detail-steps__node.is-done .detail-steps__label {
+  color: var(--accent, #1f4d3a); font-weight: 600;
+}
+.detail-steps__pct { text-align: right; margin-top: 10rpx; }

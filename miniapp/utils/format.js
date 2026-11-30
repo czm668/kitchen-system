@@ -15,6 +15,7 @@ var STATE_MAP = {
   queued:     { label: '排队中', stage: 1, tone: 'info' },
   dispatched: { label: '已派单', stage: 2, tone: 'info' },
   cooking:    { label: '制作中', stage: 3, tone: 'warn' },
+  ready:      { label: '已出锅', stage: 4, tone: 'warn' },
   cooked:     { label: '已出锅', stage: 4, tone: 'warn' },
   served:     { label: '已上桌', stage: 5, tone: 'ok' },
   done:       { label: '已完成', stage: 5, tone: 'ok' },
@@ -24,6 +25,52 @@ var STATE_MAP = {
 
 function stateOf(state) {
   return STATE_MAP[state] || { label: state || '处理中', stage: 0, tone: 'plain' };
+}
+
+// 检测结论必须使用受控枚举，不能用“包含合格”：中文“不合格”也包含“合格”。
+// 未识别的脏值按 unknown 处理，绝不生成正向结论。
+function inspectionState(value) {
+  if (Array.isArray(value)) {
+    return inspectionStates(value);
+  }
+  if (value && typeof value === 'object') {
+    var keys = ['qualified', 'passed', 'ok', 'result', 'state', 'label'];
+    var present = keys.filter(function (key) {
+      return Object.prototype.hasOwnProperty.call(value, key) &&
+             value[key] !== undefined && value[key] !== null && value[key] !== '';
+    });
+    return inspectionStates(present.map(function (key) { return value[key]; }));
+  }
+  if (typeof value === 'boolean') {
+    return value ? { state: 'unknown', label: '结论无效', tone: 'plain' }
+                 : { state: 'failed', label: '不合格', tone: 'danger' };
+  }
+  var text = String(value == null ? '' : value).trim();
+  var lower = text.toLowerCase();
+  if (!text) { return { state: 'pending', label: '无记录', tone: 'plain' }; }
+  if (/^(未检测|待检测|未送检|暂无|暂无记录|待检验|pending|unknown)$/i.test(lower)) {
+    return { state: 'pending', label: text, tone: 'warn' };
+  }
+  if (/^(不合格|不通过|未通过|失败|超标|异常|阳性|不符合|不符合要求|failed|fail|rejected)$/i.test(lower)) {
+    return { state: 'failed', label: text, tone: 'danger' };
+  }
+  if (/^(合格|通过|检测合格|检验合格|符合|符合要求|ok|pass|passed)$/i.test(lower)) {
+    return { state: 'qualified', label: text, tone: 'ok' };
+  }
+  return { state: 'unknown', label: text, tone: 'plain' };
+}
+
+function inspectionStates(values) {
+  var states = (values || []).map(inspectionState);
+  var failed = states.filter(function (item) { return item.state === 'failed'; });
+  if (failed.length) {
+    return { state: 'failed', label: failed.length > 1 ? '检测结论冲突' : '不合格', tone: 'danger' };
+  }
+  if (!states.length) { return { state: 'pending', label: '无记录', tone: 'plain' }; }
+  if (states.some(function (item) { return item.state !== 'qualified'; })) {
+    return { state: 'unknown', label: '无法判定', tone: 'warn' };
+  }
+  return { state: 'qualified', label: '合格', tone: 'ok' };
 }
 
 // 单个菜品的状态 → 可绑定字段（不改动原对象，避免 wx 的 setData 引用问题）
@@ -58,6 +105,12 @@ function decorateOrder(order) {
   var total = 0;
   copy.items.forEach(function (item) { total += item.percent; });
   copy.percent = copy.items.length ? Math.round(total / copy.items.length) : 0;
+  // 整单阶段：取各菜品阶段的均值向下取整，与菜品共用同一套 6 阶段口径。
+  // 只存数字（不复制 stages 对象数组），2s 轮询不会放大 setData 体积。
+  copy.stage = copy.items.length
+    ? Math.floor(copy.items.reduce(function (sum, item) { return sum + (item.stage || 0); }, 0) / copy.items.length)
+    : 0;
+  copy.stage_total = STAGES.length;
   // 全部菜品都不再可催（已上桌 / 已退菜）即整单结束；
   // cancelled 的 can_urge 也是 false，别把它排除掉，否则订单会永远挂在「进行中」
   copy.finished = copy.items.length > 0 && copy.items.every(function (item) {
@@ -105,6 +158,8 @@ function kindLabel(kind) {
 module.exports = {
   STAGES: STAGES,
   stateOf: stateOf,
+  inspectionState: inspectionState,
+  inspectionStates: inspectionStates,
   decorateItem: decorateItem,
   decorateOrder: decorateOrder,
   imageOf: imageOf,

@@ -37,7 +37,10 @@
 // 服务地址」里当场覆盖（存 storage，不必重新编译）。
 //
 // ⚠️ 高校/企业网络有时会封非常规端口，云端用的是 80，一般不受影响。
-const BASE_URL = 'http://101.37.82.186';
+// 正式版 / 体验版发布地址（A20）与当前演示云端地址。
+const PROD_BASE_URL = 'http://101.37.82.186';
+// 默认不指向手机自身；本地 --serve --lan 会自动把这一行同步为电脑局域网地址。
+const BASE_URL = PROD_BASE_URL;
 
 // —— 正式版 / 体验版发布地址（A20）——
 // 发布前做三件事，缺一不可：
@@ -60,8 +63,8 @@ const BASE_URL = 'http://101.37.82.186';
 //   python tools/miniapp_cloud_check.py --write  # 再加下单/催菜/客服 8 项
 // 从外网按本文件的口径打真接口（GET 令牌放 query、POST 放 body），地址取的
 // 就是下面这行 BASE_URL。2026-11-18 实测 24/24 通过，订单轮询 p100≈216ms。
-const PROD_BASE_URL = 'http://101.37.82.186';
-
+// 当前演示云端地址（开发模式可访问；正式发布仍需备案域名 + HTTPS）：
+//   http://101.37.82.186
 const VERSION = '2.0.0';
 
 module.exports = {
@@ -118,6 +121,8 @@ module.exports = {
     GUEST_TAGS: 'miniapp_guest_tags',
     CART: 'miniapp_cart',
     TABLE: 'miniapp_table',
+    ORDER_PENDING: 'kitchen_order_pending',
+    COMPLAINT_DRAFT: 'kitchen_complaint_draft',
     READ_SEQ: 'miniapp_notify_read_seq',
     TRACE_HISTORY: 'miniapp_trace_history',
     DETAIL_ORDER: 'miniapp_detail_order'

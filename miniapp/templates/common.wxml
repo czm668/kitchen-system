@@ -22,7 +22,7 @@
     <view class="empty-card__mark">!</view>
     <view class="empty-card__title">加载失败</view>
     <view class="empty-card__hint">{{error}}</view>
-    <view class="btn ghost btn--sm" style="margin: 32rpx auto 0; width: 240rpx;" bindtap="retry">重新加载</view>
+    <view class="btn ghost btn--sm" style="margin: 32rpx auto 0; width: 240rpx;" aria-role="button" bindtap="retry">重新加载</view>
   </view>
 </template>
 
@@ -31,7 +31,7 @@
     <view class="empty-card__mark">{{mark || '·'}}</view>
     <view class="empty-card__title">{{title}}</view>
     <view class="empty-card__hint">{{hint}}</view>
-    <view wx:if="{{actionText}}" class="btn btn--sm" style="margin: 32rpx auto 0; width: 280rpx;"
+    <view wx:if="{{actionText}}" class="btn btn--sm" style="margin: 32rpx auto 0; width: 280rpx;" aria-role="button"
           bindtap="emptyAction">{{actionText}}</view>
   </view>
 </template>

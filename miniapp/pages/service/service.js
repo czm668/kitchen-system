@@ -37,6 +37,20 @@ function relEvidenceUrl(url) {
   return url;
 }
 
+function complaintContext() {
+  return {
+    base_url: api.getBaseUrl ? api.getBaseUrl() : '',
+    customer_token: api.getToken ? api.getToken() : ''
+  };
+}
+
+function pendingBelongsToCurrentSession(pending) {
+  var context = complaintContext();
+  return !!(pending && pending.event_id && pending.base_url && pending.customer_token &&
+    pending.base_url === context.base_url &&
+    pending.customer_token === context.customer_token);
+}
+
 // 转人工分级（后端 guest/handoff.py）：self_service 不显示，其余显示「谁几分钟到场」。
 // 只展示「有人回您」的时限，不展示任何补偿承诺——补偿仍走审批。
 function handoffText(esc) {
@@ -69,6 +83,7 @@ Page({
     evidenceImages: [],
     uploading: false,
     submitting: false,
+    complaintPending: false,
     reply: null,
     complaints: [],
     loading: true,
@@ -81,21 +96,90 @@ Page({
       return { name: t, selected: tags.indexOf(t) >= 0 };
     });
     var comp = COMPENSATIONS.map(function (c) { return c.label; });
+    var draft = store.getComplaintDraft ? store.getComplaintDraft() : null;
+    draft = draft || {};
+    this.draftOrderId = draft.order_id || '';
+    this._draftCleared = false;
     this.setData({
       guestKey: api.getGuestKey(), tagOptions: options, tags: tags,
       compensationLabels: comp,
-      quickPhrases: config.COMPLAINT_QUICK_PHRASES || []
+      quickPhrases: config.COMPLAINT_QUICK_PHRASES || [],
+      text: draft.text || '', evidenceText: draft.evidence_text || '',
+      evidenceImages: Array.isArray(draft.evidence_images) ? draft.evidence_images : [],
+      wantsRefund: !!draft.wants_refund,
+      compensationIndex: Number(draft.compensation_index) || 0,
+      complaintPending: !!draft.event_id
     });
     this.refresh();
   },
 
+  onShow: function () {
+    if (this.pendingRefresh) { this.refresh(); }
+  },
+
   onPullDownRefresh: function () {
     var that = this;
-    this.refresh().then(function () { wx.stopPullDownRefresh(); });
+    var generation = (this.refreshSeq || 0) + 1;
+    this.refresh().then(function () {
+      if (that.isCurrentRefresh(generation)) { wx.stopPullDownRefresh(); }
+    });
+  },
+
+  onHide: function () { this.saveDraft(); this.invalidateRefresh(); },
+  onUnload: function () {
+    this.saveDraft();
+    this.unloaded = true;
+    this.invalidateRefresh();
+  },
+
+  invalidateRefresh: function () {
+    this.refreshSeq = (this.refreshSeq || 0) + 1;
+    this.setData({ loading: false });
+  },
+
+  isCurrentRefresh: function (generation) {
+    return !this.unloaded && this.refreshSeq === generation;
+  },
+
+  draftOf: function () {
+    return {
+      event_id: '', payload_snapshot: '', payload: null,
+      base_url: '', customer_token: '',
+      text: this.data.text || '', evidence_text: this.data.evidenceText || '',
+      evidence_images: (this.data.evidenceImages || []).slice(),
+      wants_refund: !!this.data.wantsRefund,
+      compensation_index: Number(this.data.compensationIndex) || 0,
+      order_id: this.draftOrderId || ''
+    };
+  },
+
+  saveDraft: function () {
+    if (this._draftCleared || !store.setComplaintDraft) { return; }
+    var draft = this.draftOf();
+    var hasContent = draft.text || draft.evidence_text || draft.evidence_images.length ||
+      draft.wants_refund || draft.order_id;
+    if (!hasContent && !this.data.complaintPending) {
+      store.clearComplaintDraft();
+      return;
+    }
+    if (this.data.complaintPending) {
+      var pending = store.getComplaintDraft ? store.getComplaintDraft() : null;
+      if (pending) {
+        draft.event_id = pending.event_id || '';
+        draft.payload_snapshot = pending.payload_snapshot || '';
+        draft.payload = pending.payload || null;
+        draft.base_url = pending.base_url || '';
+        draft.customer_token = pending.customer_token || '';
+      }
+    }
+    store.setComplaintDraft(draft);
   },
 
   refresh: function () {
     var that = this;
+    var generation = (this.refreshSeq || 0) + 1;
+    this.refreshSeq = generation;
+    this.pendingRefresh = true;
     var key = api.getGuestKey();
     this.setData({ loading: true, error: '' });
     return Promise.all([
@@ -103,10 +187,17 @@ Page({
       api.authed('GET', '/api/customer/guest/complaints', { guest_key: key }),
       api.authed('GET', '/api/customer/orders')
     ]).then(function (res) {
+      if (!that.isCurrentRefresh(generation)) { return; }
       var profile = res[0] || {};
       var complaints = (res[1] && res[1].complaints) || [];
       var orders = (res[2] && res[2].orders) || [];
       var facts = (profile.portrait && profile.portrait.facts) || {};
+      var orderIds = orders.map(function (o) { return o.id; });
+      var orderIndex = 0;
+      if (that.draftOrderId) {
+        var restoredIndex = orderIds.indexOf(that.draftOrderId);
+        if (restoredIndex >= 0) { orderIndex = restoredIndex; }
+      }
       that.setData({
         portrait: (profile.portrait && profile.portrait.portrait) || '',
         portraitMode: (profile.portrait && profile.portrait.mode) || '',
@@ -116,14 +207,18 @@ Page({
         orderLabels: orders.map(function (o) {
           return o.order_no + ' · ' + (o.table_id || '-') + ' 号桌';
         }),
-        orderIds: orders.map(function (o) { return o.id; }),
-        loading: false
+        orderIds: orderIds, orderIndex: orderIndex
       });
     }).catch(function (err) {
+      if (!that.isCurrentRefresh(generation)) { return; }
       that.setData({
-        loading: false,
         error: err.status === 0 ? '后厨服务暂不可达，稍后重试' : (err.message || '加载失败')
       });
+    }).finally(function () {
+      if (that.isCurrentRefresh(generation)) {
+        that.pendingRefresh = false;
+        that.setData({ loading: false });
+      }
     });
   },
 
@@ -173,21 +268,36 @@ Page({
     };
   },
 
-  onTextInput: function (e) { this.setData({ text: e.detail.value }); },
+  onTextInput: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
+    this.setData({ text: e.detail.value });
+    this.saveDraft();
+  },
   // 常用语句只填入、不自动提交：顾客还能补上菜名/时间等细节，
   // 后端拿到的信息越具体，阶段与卡点判断越准。
   onQuickPhrase: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
     var phrase = String(e.currentTarget.dataset.phrase || '');
     if (!phrase) { return; }
     var old = (this.data.text || '').trim();
     var next = old ? (old + '\n' + phrase) : phrase;
     this.setData({ text: next.slice(0, 500) });
+    this.saveDraft();
     wx.showToast({ title: '已填入，可补充细节后提交', icon: 'none' });
   },
-  onEvidenceInput: function (e) { this.setData({ evidenceText: e.detail.value }); },
+  onEvidenceInput: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
+    this.setData({ evidenceText: e.detail.value });
+    this.saveDraft();
+  },
 
   // 选择并上传图片证据：wx.chooseMedia → 服务端二进制端点 → 拿到 url 存本地
   chooseImage: function () {
+    if (this.data.uploading || this.data.submitting || this.data.complaintPending) {
+      wx.showToast({ title: this.data.complaintPending
+        ? '请先重试或放弃待确认提交' : '当前上传或提交尚未完成', icon: 'none' });
+      return;
+    }
     var that = this;
     var remain = 5 - this.data.evidenceImages.length;
     if (remain <= 0) {
@@ -205,31 +315,47 @@ Page({
   },
 
   uploadImages: function (files) {
+    if (!files || !files.length || this.data.uploading || this.data.submitting ||
+        this.data.complaintPending) { return; }
     var that = this;
-    if (!files || !files.length) { return; }
     this.setData({ uploading: true });
     var base = api.getBaseUrl();
     var token = wx.getStorageSync(config.KEYS.TOKEN) || '';
     var guestKey = api.getGuestKey();
-    var done = 0, okCount = 0, failCount = 0, lastError = '';
     var urls = this.data.evidenceImages.slice();
-    files.forEach(function (filePath) {
+    var okCount = 0, failCount = 0, lastError = '';
+    var index = 0;
+
+    function uploadNext() {
+      if (index >= files.length) {
+        that.setData({ evidenceImages: urls.slice(0, 5), uploading: false });
+        that.saveDraft();
+        if (failCount === 0) {
+          wx.showToast({ title: '已上传 ' + okCount + ' 张', icon: 'success' });
+        } else if (okCount > 0) {
+          wx.showToast({ title: okCount + ' 张成功，' + failCount + ' 张失败', icon: 'none' });
+        } else {
+          wx.showModal({
+            title: '图片上传失败',
+            content: (lastError || '请稍后重试') + '。请确认已开桌、图片小于 2MB。',
+            showCancel: false
+          });
+        }
+        return;
+      }
       wx.uploadFile({
         url: base + '/api/customer/guest/evidence-upload',
-        filePath: filePath,
-        name: 'image',
+        filePath: files[index], name: 'image',
         header: { 'X-Customer-Token': token, 'X-Guest-Key': guestKey },
         success: function (res) {
           var body = null;
           try { body = JSON.parse(res.data || '{}'); } catch (e) { body = null; }
           if (res.statusCode === 200 && body && body.ok && body.url) {
             okCount += 1;
-            // 存绝对地址供 <image>/previewImage 显示；提交时再还原相对地址
             urls.push(absEvidenceUrl(body.url));
           } else {
             failCount += 1;
-            lastError = (body && (body.detail || body.error)) ||
-                        ('HTTP ' + res.statusCode);
+            lastError = (body && (body.detail || body.error)) || ('HTTP ' + res.statusCode);
           }
         },
         fail: function (e) {
@@ -237,34 +363,25 @@ Page({
           lastError = (e && e.errMsg) || '网络异常';
         },
         complete: function () {
-          done += 1;
-          if (done !== files.length) { return; }
-          that.setData({ evidenceImages: urls.slice(0, 5), uploading: false });
-          // 如实反馈：有几张成功/失败，绝不在全失败时谎报成功
-          if (failCount === 0) {
-            wx.showToast({ title: '已上传 ' + okCount + ' 张', icon: 'success' });
-          } else if (okCount > 0) {
-            wx.showToast({
-              title: okCount + ' 张成功，' + failCount + ' 张失败', icon: 'none'
-            });
-          } else {
-            wx.showModal({
-              title: '图片上传失败',
-              content: (lastError || '请稍后重试') +
-                '。请确认已开桌、图片小于 2MB。',
-              showCancel: false
-            });
-          }
+          index += 1;
+          uploadNext();
         }
       });
-    });
+    }
+    uploadNext();
   },
 
   removeImage: function (e) {
+    if (this.data.uploading || this.data.complaintPending) {
+      wx.showToast({ title: this.data.complaintPending
+        ? '待确认提交不能修改证据' : '上传中暂不能删除图片', icon: 'none' });
+      return;
+    }
     var idx = Number(e.currentTarget.dataset.index);
     var urls = this.data.evidenceImages.slice();
     urls.splice(idx, 1);
     this.setData({ evidenceImages: urls });
+    this.saveDraft();
   },
 
   previewImage: function (e) {
@@ -276,11 +393,23 @@ Page({
     var d = e.currentTarget.dataset;
     wx.previewImage({ current: d.url, urls: d.urls || [d.url] });
   },
-  onOrderChange: function (e) { this.setData({ orderIndex: Number(e.detail.value) || 0 }); },
-  onCompensationChange: function (e) {
-    this.setData({ compensationIndex: Number(e.detail.value) || 0 });
+  onOrderChange: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
+    var index = Number(e.detail.value) || 0;
+    this.draftOrderId = this.data.orderIds[index] || '';
+    this.setData({ orderIndex: index });
+    this.saveDraft();
   },
-  onRefundChange: function (e) { this.setData({ wantsRefund: !!e.detail.value }); },
+  onCompensationChange: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
+    this.setData({ compensationIndex: Number(e.detail.value) || 0 });
+    this.saveDraft();
+  },
+  onRefundChange: function (e) {
+    if (this.data.complaintPending || this.data.submitting) { return; }
+    this.setData({ wantsRefund: !!e.detail.value });
+    this.saveDraft();
+  },
 
   toggleTag: function (e) {
     var name = e.currentTarget.dataset.name;
@@ -295,13 +424,8 @@ Page({
     wx.showToast({ title: '标签已保存，下次开桌生效', icon: 'none' });
   },
 
-  submit: function () {
-    var that = this;
+  buildComplaintPayload: function (eventId) {
     var text = (this.data.text || '').trim();
-    if (text.length < 5) {
-      wx.showToast({ title: '请至少填写 5 个字', icon: 'none' });
-      return;
-    }
     var evidences = [];
     if (this.data.evidenceText.trim()) {
       evidences.push({ kind: 'text', content: this.data.evidenceText.trim() });
@@ -312,13 +436,83 @@ Page({
     });
     var payload = {
       guest_key: api.getGuestKey(),
+      client_event_id: eventId,
       text: text,
       wants_refund: this.data.wantsRefund,
       compensation: COMPENSATIONS[this.data.compensationIndex].key,
       evidences: evidences
     };
-    if (this.data.orderIds.length) {
-      payload.order_id = this.data.orderIds[this.data.orderIndex];
+    var orderId = this.draftOrderId || this.data.orderIds[this.data.orderIndex];
+    if (orderId) { payload.order_id = orderId; }
+    return payload;
+  },
+
+  clearPendingIdentity: function () {
+    var draft = this.draftOf();
+    draft.event_id = '';
+    draft.payload_snapshot = '';
+    draft.payload = null;
+    if (store.setComplaintDraft) { store.setComplaintDraft(draft); }
+    this.setData({ complaintPending: false });
+  },
+
+  discardComplaint: function () {
+    var that = this;
+    if (!this.data.complaintPending || this.data.submitting) { return; }
+    wx.showModal({
+      title: '放弃待确认提交',
+      content: '仅在已核对工单列表、确认没有重复工单后放弃。若原请求已落单，放弃不会撤销它。',
+      confirmText: '确认放弃',
+      success: function (res) {
+        if (!res.confirm) { return; }
+        that._draftCleared = true;
+        store.clearComplaintDraft();
+        that.draftOrderId = '';
+        that.setData({
+          complaintPending: false, text: '', evidenceText: '', evidenceImages: [],
+          wantsRefund: false, compensationIndex: 0, reply: null
+        });
+        wx.showToast({ title: '已放弃本次待确认提交', icon: 'none' });
+      }
+    });
+  },
+
+  submit: function () {
+    var that = this;
+    if (this.data.submitting || this.data.uploading) { return; }
+    var text = (this.data.text || '').trim();
+    if (text.length < 5) {
+      wx.showToast({ title: '请至少填写 5 个字', icon: 'none' });
+      return;
+    }
+    var pending = this.data.complaintPending
+      ? (store.getComplaintDraft ? store.getComplaintDraft() : null) : null;
+    if (this.data.complaintPending && !pendingBelongsToCurrentSession(pending)) {
+      wx.showModal({
+        title: '待确认提交属于旧会话或旧服务',
+        content: '上次提交可能已落单，不能跨顾客令牌或后端地址重试。请切回原会话核对，或确认没有重复工单后放弃。',
+        showCancel: false
+      });
+      return;
+    }
+    var eventId = pending && pending.event_id ? pending.event_id : '';
+    var payload = this.buildComplaintPayload(eventId);
+    if (this.data.complaintPending) {
+      if (!pending || !pending.payload_snapshot ||
+          JSON.stringify(payload) !== pending.payload_snapshot) {
+        wx.showModal({
+          title: '待确认内容已变化',
+          content: '上次提交可能已落单，不能修改内容后复用事件号。请原样重试或先放弃。',
+          showCancel: false
+        });
+        return;
+      }
+      // 重试严格使用首次提交体，避免订单列表刷新或本地显示地址变化影响它。
+      payload = pending.payload || payload;
+    } else {
+      eventId = 'complaint-' + Date.now() + '-' +
+        Math.random().toString(36).slice(2, 10);
+      payload.client_event_id = eventId;
     }
     if (payload.wants_refund && !payload.order_id) {
       wx.showModal({
@@ -328,9 +522,19 @@ Page({
       });
       return;
     }
-    this.setData({ submitting: true, reply: null });
-    api.authed('POST', '/api/customer/guest/complaints', payload)
+    var draft = this.draftOf();
+    var context = complaintContext();
+    draft.event_id = eventId;
+    draft.payload_snapshot = JSON.stringify(payload);
+    draft.payload = payload;
+    draft.base_url = context.base_url;
+    draft.customer_token = context.customer_token;
+    store.setComplaintDraft(draft);
+    this.setData({ submitting: true, reply: null, complaintPending: true });
+    return api.authed('POST', '/api/customer/guest/complaints', payload)
       .then(function (data) {
+        that._draftCleared = true;
+        store.clearComplaintDraft();
         data.action_text = (data.actions || []).map(function (a) {
           return a.detail || a.type;
         }).join('；');
@@ -338,7 +542,7 @@ Page({
         data.handoff_text = handoffText(data.handoff);
         data.handoff_level = (data.handoff || {}).level || '';
         that.setData({
-          submitting: false, reply: data, text: '', evidenceText: '',
+          submitting: false, complaintPending: false, reply: data, text: '', evidenceText: '',
           evidenceImages: [], wantsRefund: false
         });
         wx.showToast({
@@ -348,9 +552,15 @@ Page({
         });
         that.refresh();
       }).catch(function (err) {
+        // 网络错误与 5xx 可能已在服务端落单，保留事件号与快照供原样重试。
+        if (err.status && err.status < 500 && err.status !== 408 && err.status !== 429) {
+          that.clearPendingIdentity();
+        }
         that.setData({ submitting: false });
         wx.showModal({
-          title: '提交失败', content: err.detail || err.message || '请稍后重试',
+          title: '提交失败',
+          content: (err.detail || err.message || '请稍后重试') +
+            (that.data.complaintPending ? '\n结果尚未确认，请原样重试或放弃。' : ''),
           showCancel: false
         });
       });
@@ -395,6 +605,12 @@ Page({
 
   retry: function () { this.refresh(); },
   goChat: function () { wx.navigateTo({ url: '/pages/chat/chat' }); },
+  scrollComplaint: function () {
+    wx.createSelectorQuery().select('#complaint-form').boundingClientRect(function (rect) {
+      if (!rect) { wx.showToast({ title: '客诉表单加载中，请稍候', icon: 'none' }); return; }
+      wx.pageScrollTo({ scrollTop: Math.max(0, rect.top - 80), duration: 250 });
+    }).exec();
+  },
   goOrders: function () { wx.switchTab({ url: '/pages/orders/orders' }); },
   goMenu: function () { wx.switchTab({ url: '/pages/menu/menu' }); }
 });

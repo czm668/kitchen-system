@@ -10,29 +10,50 @@
   · 桌面宽屏由 menu.wxss 的 @media 把列表变两列，这里结构保持单列流。
 -->
 <view class="page page--bar menu-page">
+  <!-- 顶部用餐信息条：常驻回答「我在哪桌点、门店连没连上」。
+       品牌点餐小程序的通用做法——把桌台/门店状态放在首屏最上方，
+       顾客不必翻到「我的」页才知道自己是哪一桌。 -->
+  <view class="info-bar">
+    <view class="info-bar__dot"></view>
+    <view class="info-bar__main">
+      {{tableLabel}} · 堂食点餐
+      <view class="info-bar__sub">扫码下单 · 后厨实时接单</view>
+    </view>
+    <view class="info-bar__tag">云后厨</view>
+  </view>
+
   <!-- 首屏横幅：门店口吻 + 主推菜品拼贴，图由 tools/menu_assets.py 生成 -->
   <view class="hero">
     <image class="hero__img" src="{{banner}}" mode="aspectFill" />
   </view>
 
-  <!-- 搜索 -->
-  <view class="search-wrap">
+  <!-- 优惠信息条：借鉴品牌小程序的「满减飘窗」信息层级。
+       如实口径：后端无优惠券字段，这里只提示到店活动，不参与金额计算，
+       避免做出「显示优惠但结算没减」的假功能。 -->
+  <view class="promo-strip">
+    <view class="promo-strip__tag">到店</view>
+    <view class="promo-strip__text">门店活动以店内公示为准；本演示版金额按菜单价计算</view>
+  </view>
+
+  <!-- 找菜工具区：搜索 + 分类同处一张卡，视觉与操作都成「一个筛选器」，
+       而不是两条散装控件。选中分类后下方标题会呼应，反馈闭环。 -->
+  <view class="finder">
     <view class="search">
       <input class="input" value="{{keyword}}" bindinput="onSearch"
              placeholder="搜菜名 / 分类 / 编码" confirm-type="search" />
       <view wx:if="{{keyword}}" class="search__clear" bindtap="clearSearch">清除</view>
     </view>
+    <!-- 分类 tab：等分铺满，全部一眼可见，不用来回拖；选中态文字变色 + 下划线 -->
+    <view class="chips">
+      <view wx:for="{{categories}}" wx:key="*this"
+            class="chip {{activeCategory === item ? 'active' : ''}}"
+            data-cat="{{item}}" bindtap="selectCategory">{{item}}</view>
+    </view>
   </view>
 
-  <!-- 分类横滑 -->
-  <scroll-view scroll-x class="chips" enable-flex>
-    <view wx:for="{{categories}}" wx:key="*this"
-          class="chip {{activeCategory === item ? 'active' : ''}}"
-          data-cat="{{item}}" bindtap="selectCategory">{{item}}</view>
-  </scroll-view>
-
   <view class="section section--menu">
-    <view class="section-title">今日菜单</view>
+    <!-- 选中分类时标题跟着变，让人一眼确认「我正在看哪一类」 -->
+    <view class="section-title">{{activeCategory === '全部' ? '今日菜单' : activeCategory}}</view>
     <view class="section-hint" bindtap="toggleSoldOut">
       {{hideSoldOut ? '显示全部' : '隐藏沽清'}} ·
       共 {{visible.length}} 道
@@ -80,7 +101,7 @@
           <view wx:else class="stepper">
             <view wx:if="{{item.qty > 0}}" class="stepper__btn" catchtap="minus" data-code="{{item.code}}">－</view>
             <view wx:if="{{item.qty > 0}}" class="stepper__num">{{item.qty}}</view>
-            <view class="stepper__btn stepper__btn--primary" catchtap="add" data-code="{{item.code}}">＋</view>
+            <view class="stepper__btn stepper__btn--primary" catchtap="add" data-code="{{item.code}}" hover-class="hover-feedback">＋</view>
           </view>
         </view>
       </view>
@@ -88,13 +109,18 @@
   </view>
 </view>
 
-<!-- 底部结算栏：金额信息在左，结算动作在右，一眼看清「点了什么、多少钱、去哪结」 -->
+<!-- 底部结算栏：购物车图标+份数角标在左（品牌点餐页的标志性元素），
+     金额居中，结算动作在右，一眼看清「点了什么、多少钱、去哪结」 -->
 <view wx:if="{{cartQty > 0}}" class="checkout-bar">
+  <view class="cart-ico cart-ico--cta pressable" bindtap="goCart" hover-class="hover-feedback">
+    <text>▣</text>
+    <text class="badge-dot">{{cartQty}}</text>
+  </view>
   <view class="checkout-bar__info">
     <view class="checkout-bar__qty">已选 <text class="num">{{cartQty}}</text> 份</view>
     <view class="checkout-bar__money">合计 <text class="price">￥{{cartMoney}}</text></view>
   </view>
-  <view class="btn checkout-bar__cta" bindtap="goCart">
+  <view class="btn checkout-bar__cta pressable" bindtap="goCart" hover-class="hover-feedback">
     去结算
     <text class="checkout-bar__arrow">›</text>
   </view>

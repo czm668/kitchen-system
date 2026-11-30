@@ -22,7 +22,8 @@ Page({
     error: '',
     urgeCd: {},       // item_id → 剩余冷却秒
     unread: 0,
-    empty: false
+    empty: false,
+    stages: fmt.STAGES  // 6 阶段刻度，静态数据只 setData 一次，不随 2s 轮询重建
   },
 
   onLoad: function () {
@@ -93,6 +94,10 @@ Page({
       return true;
     }).catch(function (err) {
       that._busy.orders = false;
+      if (err.status === 401) {
+        that.showAuthExpired();
+        return false;
+      }
       if (err.status === 0) {
         that._netFail.orders = Math.min(that._netFail.orders + 1, 4);
         that._skip.orders = Math.min(1 << that._netFail.orders, 16);
@@ -104,6 +109,19 @@ Page({
           : (err.message || '订单加载失败')
       });
       return false;
+    });
+  },
+
+  // 会话失效后旧订单属于上一个顾客身份，不能继续展示或操作。
+  showAuthExpired: function () {
+    this._urgeIndex = {};
+    this.setData({
+      activeOrders: [],
+      doneOrders: [],
+      urgeCd: {},
+      empty: false,
+      loading: false,
+      error: '登录状态已失效，请重新开桌后重试'
     });
   },
 
@@ -147,10 +165,15 @@ Page({
     api.authed('GET', '/api/customer/notifications', { since: store.getReadSeq() })
       .then(function (data) {
         that._busy.notify = false;
+        if (data.cursor_reset) { store.setReadSeq(0); }
         that._netFail.notify = 0; that._skip.notify = 0;
         that.setData({ unread: (data.notifications || []).length });
       }).catch(function (err) {
         that._busy.notify = false;
+        if (err.status === 401) {
+          that.showAuthExpired();
+          return;
+        }
         if (err.status === 0) {
           that._netFail.notify = Math.min(that._netFail.notify + 1, 4);
           that._skip.notify = Math.min(1 << that._netFail.notify, 16);
@@ -162,7 +185,7 @@ Page({
   urge: function (e) {
     var that = this;
     var itemId = e.currentTarget.dataset.id;
-    if (this.data.urgeCd[itemId]) { return; }
+    if (this.data.error || this.data.urgeCd[itemId]) { return; }
     api.authed('POST', '/api/customer/orders/items/' + itemId + '/urge')
       .then(function (data) {
         var cd = that.data.urgeCd;
@@ -172,6 +195,10 @@ Page({
         that.reload();   // reload 会用新 cd 重建订单文本与索引
       })
       .catch(function (err) {
+        if (err.status === 401) {
+          that.showAuthExpired();
+          return;
+        }
         // 429 才是真闸门（前端倒计时只是体验优化）
         wx.showToast({
           title: err.status === 429 ? (err.detail || '催菜太频繁') : (err.message || '催菜失败'),

@@ -26,8 +26,24 @@
 }
 .hero__img { width: 100%; height: 100%; display: block; }
 
-/* ---------------------------------------------------------------- 搜索 */
-.search-wrap { padding: 20rpx 24rpx 8rpx; }
+/* ---------------------------------------------------------------- 找菜工具区
+   搜索与分类同处一张卡：从「两条散装控件」变成「一个筛选器」。
+   分类标签在本页覆盖全局 app.wxss 的散装胶囊——上一轮重构漏了这一块，
+   它是整页唯一还停留在旧视觉语言的地方，也是「分类做得差」的根因。 */
+.finder {
+  margin: 20rpx 24rpx 0;
+  padding: 16rpx 20rpx 18rpx;
+  background: var(--panel, #fffdf8);
+  border-radius: var(--radius, 18rpx);
+  box-shadow: var(--shadow, 0 8rpx 24rpx rgba(0,0,0,.05));
+}
+.finder .search {
+  background: var(--panel-2, #f1ebdd);
+  height: 72rpx;
+  padding: 0 20rpx;
+  border-radius: 12rpx;
+}
+.finder .input { font-size: 26rpx; }
 .search__clear {
   color: var(--text-2, #6b6355);
   font-size: 24rpx;
@@ -35,7 +51,50 @@
   flex-shrink: 0;
 }
 
-.section--menu { margin-top: 12rpx; }
+/* 分类 tab：单行横滑，分类增加后仍保留固定点击宽度。 */
+.finder .chips {
+  display: flex;
+  flex-direction: row;
+  padding: 12rpx 0 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.finder .chips::-webkit-scrollbar { display: none; }
+.finder .chip {
+  flex: 0 0 auto;
+  min-width: 108rpx;
+  position: relative;
+  padding: 8rpx 18rpx 18rpx;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: var(--text-2, #6b6355);
+  font-size: 25rpx;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  transition: color .15s ease;
+}
+.finder .chip.active {
+  background: transparent;
+  color: var(--accent, #1f4d3a);
+  font-weight: 700;
+}
+/* 选中短下划线：36rpx 墨绿圆角条，比实心胶囊更精致，远处也看得出选中项 */
+.finder .chip.active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2rpx;
+  transform: translateX(-50%);
+  width: 36rpx;
+  height: 5rpx;
+  border-radius: 999rpx;
+  background: var(--accent, #1f4d3a);
+}
+
+.section--menu { margin-top: 24rpx; }
 
 /* ---------------------------------------------------------------- 菜品列表 */
 .menu-list { padding-bottom: 8rpx; }
@@ -53,7 +112,7 @@
   transition: transform .16s ease, box-shadow .16s ease, opacity .16s ease;
 }
 .dish--off { opacity: .6; }
-.dish:active { opacity: .78; }
+.dish:active { opacity: .8; }
 
 /* 缩略位固定 200×150rpx：一行信息对得齐，图片不致于把卡片撑得一高一低 */
 .dish__thumb {
@@ -70,13 +129,13 @@
 .dish__ph {
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
-  color: var(--text-3, #988f7f); font-size: 24rpx;
+  color: var(--text-3, #6f6758); font-size: 24rpx;
   background: linear-gradient(160deg, #f7f3ea, #ece6da);
 }
 .dish__mask {
   position: absolute; left: 0; right: 0; bottom: 0;
   background: rgba(36,31,24,.58);
-  color: #fff; font-size: 20rpx; line-height: 1.6;
+  color: #fff; font-size: 24rpx; line-height: 1.6;
   text-align: center;
 }
 /* 主推：由亮橙底改为墨绿浅底 + 墨绿字，和「选中/主操作」同一色系，
@@ -84,7 +143,7 @@
 .dish__flag {
   position: absolute; left: 8rpx; top: 8rpx;
   background: rgba(31,77,58,.9);
-  color: #fff; font-size: 20rpx; font-weight: 600;
+  color: #fff; font-size: 24rpx; font-weight: 600;
   padding: 2rpx 10rpx; border-radius: 6rpx;
 }
 
@@ -117,13 +176,13 @@
 }
 
 /* 次行：品类 · 时长 */
-.dish__meta { color: var(--text-2, #6b6355); font-size: 22rpx; margin-top: 6rpx; }
+.dish__meta { color: var(--text-2, #6b6355); font-size: 24rpx; margin-top: 6rpx; }
 
 /* 卖点脚注：可核实的一句话。降为中性色 + 左侧细线，
    不再用橙底橙字与主推橙标叠成「两道橙」。 */
 .dish__selling {
   margin-top: 8rpx;
-  font-size: 22rpx;
+  font-size: 24rpx;
   color: var(--text-2, #6b6355);
   padding-left: 12rpx;
   border-left: 3rpx solid var(--line, #e6dfd0);
@@ -154,12 +213,12 @@
   background: rgba(255,253,248,.97);
   box-shadow: 0 -1rpx 0 rgba(0,0,0,.06), 0 -12rpx 32rpx rgba(60,45,20,.07);
 }
-.checkout-bar__info { display: flex; flex-direction: column; line-height: 1.35; }
+.checkout-bar__info { display: flex; flex-direction: column; line-height: 1.35; flex: 1; min-width: 0; margin-left: 4rpx; }
 .checkout-bar__qty { font-size: 24rpx; color: var(--text-2, #6b6355); font-weight: 600; }
 .checkout-bar__money { font-size: 24rpx; color: var(--text-2, #6b6355); margin-top: 2rpx; }
 .checkout-bar__cta {
   flex-shrink: 0;
-  min-width: 220rpx;
+  min-width: 200rpx;
   height: 84rpx;
   line-height: 84rpx;
   border-radius: 16rpx;
@@ -204,6 +263,13 @@
    真机窄屏不触发这些规则，行为与改造前一致。 */
 @media (min-width: 720px) {
   .hero { height: 300rpx; }
+  /* 找菜工具区与下方两列列表同宽居中，宽屏下不会一边限宽一边拉满 */
+  .finder {
+    width: 1180px;
+    max-width: calc(100% - 48rpx);
+    margin-left: auto;
+    margin-right: auto;
+  }
   .menu-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

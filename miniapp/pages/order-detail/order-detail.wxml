@@ -1,22 +1,29 @@
 <import src="../../templates/common.wxml"/>
 
 <view class="page">
-  <template wx:if="{{!order && error}}" is="state-error" data="{{error: error}}"/>
+  <template wx:if="{{error && !order}}" is="state-error" data="{{error: error}}"/>
 
   <block wx:if="{{order}}">
+    <view wx:if="{{error}}" class="card card--flat">
+      <view class="caption">{{error}}；当前显示上次成功数据。</view>
+    </view>
     <view class="card">
       <view class="row between">
         <view class="h2" bindtap="copyOrderNo">{{order.order_no}}</view>
         <view class="badge {{order.finished ? 'ok' : 'info'}}">{{order.finished ? '已完成' : '进行中'}}</view>
       </view>
-      <view class="caption" style="margin-top: 8rpx;">点订单号可复制</view>
+      <view class="caption mt-8">点订单号可复制</view>
 
-      <view class="progress" style="margin-top: 28rpx;">
-        <view class="progress__fill {{order.finished ? 'progress__fill--ok' : ''}}"
-              style="width: {{order.percent}}%;"></view>
+      <!-- 整单 6 阶段时间轴：与订单列表同口径，当前阶段带光晕 -->
+      <view class="stage-track">
+        <view wx:for="{{stages}}" wx:for-item="stageName" wx:key="*this"
+              class="stage-track__node {{index > 0 ? 'has-line' : ''}} {{index <= order.stage ? 'is-done' : ''}} {{index === order.stage ? 'is-current' : ''}}">
+          <view class="stage-track__dot"></view>
+          <view class="stage-track__label">{{stageName}}</view>
+        </view>
       </view>
-      <view class="row between" style="margin-top: 12rpx;">
-        <view class="caption">整单进度 {{order.percent}}%</view>
+      <view class="row between mt-12">
+        <view class="caption">当前：{{stages[order.stage]}}</view>
         <view class="caption">共 {{order.item_count}} 份</view>
       </view>
 
@@ -29,7 +36,7 @@
     </view>
 
     <view class="section"><view class="section-title">菜品进度</view>
-      <view class="section-hint">下拉可刷新</view></view>
+      <view class="section-hint">{{refreshing ? '同步中…' : (updatedAt ? '更新于 ' + updatedAt : '下拉可刷新')}}</view></view>
 
     <view wx:for="{{order.items}}" wx:key="id" class="card">
       <view class="row between item-head">
@@ -44,22 +51,20 @@
         <view class="badge {{item.state_tone}} badge--sm">{{item.state_label}}</view>
       </view>
 
-      <view class="steps" style="margin-top: 24rpx;">
+      <!-- 菜品阶段轴：reached 实心、current 光晕，沿用餐流程推进 -->
+      <view class="detail-steps">
         <view wx:for="{{item.stages}}" wx:for-item="stage" wx:key="name"
-              class="steps__item {{stage.current ? 'steps__item--on' : ''}}">
-          {{stage.name}}
+              class="detail-steps__node {{index > 0 ? 'has-line' : ''}} {{stage.reached ? 'is-done' : ''}} {{stage.current ? 'is-current' : ''}}">
+          <view class="detail-steps__dot"></view>
+          <view class="detail-steps__label">{{stage.name}}</view>
         </view>
       </view>
-      <view class="progress" style="margin-top: 12rpx;">
-        <view class="progress__fill {{item.percent === 100 ? 'progress__fill--ok' : ''}}"
-              style="width: {{item.percent}}%;"></view>
-      </view>
 
-      <view class="row between" style="margin-top: 20rpx;">
+      <view class="row between mt-20">
         <view class="caption">
           {{item.eta_text}}<text wx:if="{{item.urge_count > 0}}"> · 已催 {{item.urge_count}} 次</text>
         </view>
-        <view wx:if="{{item.can_urge}}"
+        <view wx:if="{{item.can_urge && !error}}"
               class="btn ghost btn--sm {{item.urge_disabled ? 'disabled' : ''}}"
               bindtap="urge" data-id="{{item.id}}">{{item.urge_text}}</view>
       </view>
@@ -71,7 +76,7 @@
         每道菜催菜间隔 30 秒，由服务端限频。
       </view>
     </view>
-    <view class="card card--tap list-link" bindtap="goTrace">
+    <view class="card card--tap list-link" bindtap="goTrace" hover-class="hover-feedback">
       <view class="row gap-12"><view class="badge info">溯源</view><view>扫餐盘标签查这批菜的批次与供应商</view></view>
       <text class="arrow">›</text>
     </view>

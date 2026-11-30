@@ -12,3 +12,21 @@
   background: var(--line, #e6dfd0); margin: 14rpx 18rpx 0 0; flex-shrink: 0;
 }
 .notify-dot.dot--info { background: var(--info, #3f6577); }
+
+/* 未读消息：左侧色条 + 极淡底色，扫视时先看到未读，层级别只靠圆点 */
+.notify-row { position: relative; }
+.notify-row.is-unread {
+  background: rgba(31, 77, 58, .035);
+  border-radius: 10rpx;
+  padding-left: 16rpx;
+  margin: 0 -16rpx;
+}
+.notify-row.is-unread::before {
+  content: ''; position: absolute;
+  left: 0; top: 16rpx; bottom: 16rpx;
+  width: 5rpx; border-radius: 3rpx;
+  background: var(--accent, #1f4d3a);
+}
+.notify-row.is-unread .notify-dot.dot--info {
+  box-shadow: 0 0 0 5rpx rgba(63, 101, 119, .14);
+}

@@ -29,14 +29,31 @@ Page({
     error: '',
     detail: null,        // 菜品详情弹层
     banner: visual.banner,
-    soldOutMask: visual.soldOutMask
+    soldOutMask: visual.soldOutMask,
+    tableLabel: '3 号桌'   // 顶部用餐信息条用；onLoad/onShow 用本地值覆盖
   },
 
-  onLoad: function () { this.reload(); },
+  onLoad: function () {
+    // 桌台是本地展示信息（「我的」页可改），读storage即可，不额外发请求
+    this.setData({ tableLabel: store.getTable() + ' 号桌' });
+    this.reload();
+  },
 
   onShow: function () {
-    // 从确认页/别的 tab 回来时，购物车可能已经变了
-    if (this.data.dishes.length) { this.syncCart(); }
+    // 从确认页/别的 tab 回来时，购物车和桌台都可能已经变了
+    this.setData({ tableLabel: store.getTable() + ' 号桌' });
+    if (this.menuPending) { this.reload(); }
+    else if (this.data.dishes.length) { this.syncCart(); }
+  },
+
+  onHide: function () {
+    this.reloadSeq = (this.reloadSeq || 0) + 1;
+    this.setData({ loading: false });
+  },
+
+  onUnload: function () {
+    this.unloaded = true;
+    this.onHide();
   },
 
   onPullDownRefresh: function () {
@@ -57,8 +74,12 @@ Page({
 
   reload: function () {
     var that = this;
+    var generation = (this.reloadSeq || 0) + 1;
+    this.reloadSeq = generation;
+    this.menuPending = true;
     this.setData({ loading: true, error: '' });
     return api.request('GET', '/api/customer/menu').then(function (data) {
+      if (that.unloaded || that.reloadSeq !== generation) { return; }
       var dishes = (data.dishes || []).map(function (d) {
         return {
           id: d.id, code: d.code, name: d.name,
@@ -94,7 +115,10 @@ Page({
         loading: false,
         error: ''
       });
+      that.menuPending = false;
     }).catch(function (err) {
+      if (that.unloaded || that.reloadSeq !== generation) { return; }
+      that.menuPending = false;
       that.setData({ loading: false, error: err.message || '菜单加载失败' });
     });
   },

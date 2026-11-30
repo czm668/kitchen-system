@@ -10,7 +10,10 @@ def test_公共错误与空态动作有按钮语义():
     assert all('aria-role="button"' in action for action in actions)
 
 
-def test_会话失效时隐藏旧订单及催菜操作():
+def test_会话失效时保留旧订单详情但隐藏催菜操作():
     template = (Path(__file__).parents[1] / "miniapp/pages/order-detail/order-detail.wxml").read_text(encoding="utf-8")
-    assert 'wx:if="{{error}}" is="state-error"' in template
-    assert '<block wx:if="{{order && !error}}">' in template
+    assert 'is="state-error"' in template
+    assert 'wx:if="{{error && !order}}"' in template
+    assert 'wx:if="{{error}}" class="card card--flat"' in template
+    assert '当前显示上次成功数据' in template
+    assert 'wx:if="{{item.can_urge && !error}}"' in template

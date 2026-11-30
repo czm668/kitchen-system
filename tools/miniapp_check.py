@@ -17,15 +17,24 @@
    这条检查把「拼错」提前到提交前。
 3. **契约（反向）**：顾客通道调用的接口**必须全部在 /api/customer/ 前缀下**。
    小程序里出现员工接口（/api/orders、/api/staff…）说明有人绕过了顾客通道。
-4. **全链路冒烟**：起一个真 AppState + Router，跑「开桌→菜单→下单→
-   催菜→限频 429→通知→溯源→PNG 标签字节」，任何一环失败即退出码非 0。
+4. **全链路冒烟**：起一个真 AppState + Router，跑「开桌→菜单→改桌→下单→
+   催菜→限频 429→客服→客诉图片→补偿工单→通知→溯源→PNG→失效令牌恢复」，
+   文件端点另走真 HTTP，任何一环失败即退出码非 0。
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
 from pathlib import Path
+
+# Windows 控制台常用 GBK：检查项里的 emoji / 中文替换字符不能把真实退出码
+# 掩盖成 UnicodeEncodeError。UTF-8 终端保持原样，非 UTF-8 终端只转义不可编码字符。
+for _stream in (sys.stdout, sys.stderr):
+    if (_stream is not None and getattr(_stream, "encoding", None)
+            and hasattr(_stream, "reconfigure")):
+        _stream.reconfigure(errors="backslashreplace")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -321,73 +330,151 @@ def check_visual(report: Report) -> None:
 
 # --------------------------------------------------------------------- 5 冒烟
 def check_smoke(report: Report) -> bool:
-    print("\n[5] 顾客全链路冒烟（Router 直调 + 真 HTTP PNG）")
+    print("\n[5] 顾客全链路冒烟（页面流程 → Router + 真 HTTP 文件）")
+    import json
     import tempfile
     import urllib.request
 
-    workdir = ROOT / ".local/tmp/miniapp-check"
-    workdir.mkdir(parents=True, exist_ok=True)
     from api_support import make_state
     from kitchen.api import create_server
 
-    state = make_state(workdir / "var")
-    server = create_server(state, port=0, secret="check")
+    guest_key = "g-miniapp-smoke"
+    png = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+           b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\x00"
+           b"\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82")
+    with tempfile.TemporaryDirectory(prefix="miniapp-check-") as tmp:
+        state = make_state(Path(tmp))
+        server = create_server(state, port=0, secret="check")
 
-    def call(method, path, session=None, **data):
-        return server.router.call(method, path, data=data, session=session)
+        def call(method, path, session=None, **data):
+            return server.router.call(method, path, data=data, session=session)
 
-    token = call("POST", "/api/customer/session")[1]["data"]["customer_token"]
-    report.check(bool(token), "① 开桌发令牌", token[:8] + "…")
+        st, p = call("POST", "/api/customer/session", table_id=3,
+                     guest_key=guest_key, tags=[])
+        token = p.get("data", {}).get("customer_token", "")
+        report.check(st == 200 and bool(token), "① 开桌发令牌", token[:8] + "…")
 
-    st, p = call("GET", "/api/customer/menu")
-    ok = st == 200 and p["data"]["total"] > 0
-    report.check(ok, "② 菜单可看", f"{p.get('data', {}).get('total')} 道菜")
+        st, p = call("GET", "/api/customer/menu")
+        ok = st == 200 and p["data"]["total"] > 0
+        report.check(ok, "② 菜单可看", f"{p.get('data', {}).get('total')} 道菜")
 
-    st, p = call("POST", "/api/customer/orders", customer_token=token,
-                 table_id=3, items=[{"code": "D-QJRS", "qty": 1}])
-    report.check(st == 200, "③ 下单成功", p["data"]["order_no"])
+        st, p = call("POST", "/api/customer/table", customer_token=token,
+                     table_id=5)
+        ok = st == 200 and p.get("data", {}).get("table_id") == 5
+        report.check(ok, "③ 购物车改桌以服务端确认为准", "3 → 5 号桌")
 
-    st, p = call("GET", "/api/customer/orders", customer_token=token)
-    item = p["data"]["orders"][0]["items"][0]
-    report.check(st == 200 and "remain_minutes" in item, "④ 进度含 ETA",
-                 f"剩 {item['remain_minutes']} 分钟")
+        st, p = call("POST", "/api/customer/orders", customer_token=token,
+                     table_id=5, items=[{"code": "D-QJRS", "qty": 1}])
+        order = p.get("data", {})
+        report.check(st == 200, "④ 按确认后的桌号下单", order.get("order_no", ""))
 
-    st, p = call("POST", f"/api/customer/orders/items/{item['id']}/urge",
-                 customer_token=token)
-    report.check(st == 200 and p["data"]["urge_count"] == 1, "⑤ 催菜计数")
+        st, p = call("GET", "/api/customer/orders", customer_token=token)
+        item = p["data"]["orders"][0]["items"][0]
+        report.check(st == 200 and item and "remain_minutes" in item,
+                     "⑤ 进度含 ETA", f"剩 {item['remain_minutes']} 分钟")
 
-    st, p = call("POST", f"/api/customer/orders/items/{item['id']}/urge",
-                 customer_token=token)
-    report.check(st == 429, "⑥ 二次催菜被限频 429", p.get("detail", "")[:30])
+        st, p = call("POST", f"/api/customer/orders/items/{item['id']}/urge",
+                     customer_token=token)
+        report.check(st == 200 and p["data"]["urge_count"] == 1, "⑥ 催菜计数")
 
-    st, p = call("GET", "/api/customer/notifications", customer_token=token)
-    report.check(st == 200 and p["data"]["total"] >= 1, "⑦ 通知拉取",
-                 f"{p['data']['total']} 条")
+        st, p = call("POST", f"/api/customer/orders/items/{item['id']}/urge",
+                     customer_token=token)
+        report.check(st == 429, "⑦ 二次催菜被限频 429", p.get("detail", "")[:30])
 
-    st, p = call("GET", "/api/customer/trace", code="TC-DEMO-0001")
-    ok = st == 200 and p["data"]["supplier"] == "鲜丰肉联厂"
-    report.check(ok, "⑧ 溯源查询", p["data"].get("dish", ""))
+        st, p = call("POST", "/api/customer/guest/chat", customer_token=token,
+                     guest_key=guest_key, text="菜单有什么招牌推荐",
+                     order_id=order.get("order_id"))
+        ok = (st == 200 and p.get("data", {}).get("intent") == "menu_query"
+              and bool(p["data"].get("reply")))
+        report.check(ok, "⑧ 智能客服问答不误建客诉",
+                     str(p.get("data", {}).get("intent", "")))
 
-    # PNG：真 HTTP（server 层的专门分支只有走 HTTP 才覆盖得到）
-    server.start()
-    try:
-        url = f"{server.url}/api/customer/trace/label.png?code=TC-DEMO-0001"
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            raw = resp.read()
-            ctype = resp.headers["Content-Type"]
-    finally:
-        server.stop()
-    report.check(raw[:4] == b"\x89PNG" and ctype == "image/png",
-                 "⑨ PNG 标签字节流", f"{len(raw)} bytes")
+        # 二进制分支必须走 HTTP；multipart 与 wx.uploadFile 的实际格式一致。
+        server.start()
+        try:
+            boundary = "----KitchenMiniappSmoke"
+            body = (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="image"; filename="evidence.png"\r\n'
+                "Content-Type: image/png\r\n\r\n"
+            ).encode() + png + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request(
+                f"{server.url}/api/customer/guest/evidence-upload",
+                data=body, method="POST",
+                headers={"X-Customer-Token": token, "X-Guest-Key": guest_key,
+                         "Content-Type": f"multipart/form-data; boundary={boundary}"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                uploaded = json.loads(resp.read())
+            evidence_url = uploaded.get("url", "")
+            with urllib.request.urlopen(server.url + evidence_url, timeout=5) as resp:
+                evidence_raw = resp.read()
+                evidence_type = resp.headers["Content-Type"]
+            ok = (evidence_url.startswith("/api/customer/guest/evidence-image")
+                  and evidence_raw == png and evidence_type == "image/png")
+            report.check(ok, "⑨ 客诉图片 multipart 上传并读回",
+                         f"{len(evidence_raw)} bytes")
 
-    # 汇报口径：顾客单对员工可见（三端同一状态机）
-    from api_support import login as staff_login
+            with urllib.request.urlopen(
+                    f"{server.url}/api/customer/trace/label.png?code=TC-DEMO-0001",
+                    timeout=5) as resp:
+                raw = resp.read()
+                ctype = resp.headers["Content-Type"]
+        finally:
+            server.stop()
+        report.check(raw[:4] == b"\x89PNG" and ctype == "image/png",
+                     "⑩ PNG 标签字节流", f"{len(raw)} bytes")
 
-    chef = staff_login(server, "chef01")
-    st, p = call("GET", "/api/orders", session=chef)
-    ok = st == 200 and any(row["source"] == "miniapp"
-                           for row in p["data"]["orders"])
-    report.check(ok, "⑩ 顾客单对员工可见（同一状态机）")
+        st, p = call("POST", "/api/customer/guest/complaints",
+                     customer_token=token, guest_key=guest_key,
+                     text="菜里有异物，附现场照片，申请核实",
+                     order_id=order.get("order_id"), wants_refund=True,
+                     compensation="waive",
+                     evidences=[{"kind": "photo", "content": "", "url": evidence_url},
+                                {"kind": "text", "content": "现场发现异物"}])
+        complaint_no = p.get("data", {}).get("complaint_no", "")
+        report.check(st == 200 and bool(complaint_no), "⑪ 客诉关联订单与补偿申请",
+                     complaint_no)
+
+        st, p = call("GET", "/api/customer/guest/complaints",
+                     customer_token=token, guest_key=guest_key)
+        rows = p.get("data", {}).get("complaints", [])
+        row = next((x for x in rows if x.get("complaint_no") == complaint_no), {})
+        photos = [x for x in row.get("evidences", []) if x.get("kind") == "photo"]
+        texts = [x for x in row.get("evidences", []) if x.get("kind") == "text"]
+        ok = (st == 200 and row.get("order_id") == order.get("order_id")
+              and row.get("wants_refund") is True
+              and any(x.get("url") == evidence_url for x in photos)
+              and any(x.get("content") == "现场发现异物" for x in texts))
+        report.check(ok, "⑫ 图片与文字证据随工单保留")
+
+        st, p = call("GET", "/api/customer/notifications", customer_token=token)
+        report.check(st == 200 and p["data"]["total"] >= 1, "⑬ 通知拉取",
+                     f"{p['data']['total']} 条")
+
+        st, p = call("GET", "/api/customer/trace", code="TC-DEMO-0001")
+        ok = st == 200 and p["data"]["supplier"] == "鲜丰肉联厂"
+        report.check(ok, "⑭ 溯源查询", p["data"].get("dish", ""))
+
+        st, p = call("GET", "/api/customer/orders",
+                     customer_token="0" * 32)
+        rejected = st == 401
+        st, p = call("POST", "/api/customer/session", table_id=5,
+                     guest_key=guest_key, tags=[])
+        new_token = p.get("data", {}).get("customer_token", "")
+        if new_token:
+            st, p = call("GET", "/api/customer/orders", customer_token=new_token)
+        ok = (rejected and new_token != token and st == 200
+              and p.get("data", {}).get("orders") == [])
+        report.check(ok, "⑮ 失效令牌拒绝后重新开桌恢复", "401 → session → 200")
+
+        # 汇报口径：顾客单对员工可见（三端同一状态机）
+        from api_support import login as staff_login
+
+        chef = staff_login(server, "chef01")
+        st, p = call("GET", "/api/orders", session=chef)
+        ok = st == 200 and any(row["source"] == "miniapp"
+                               for row in p["data"]["orders"])
+        report.check(ok, "⑯ 顾客单对员工可见（同一状态机）")
     return True
 
 
@@ -410,6 +497,37 @@ def _lan_ip() -> str:
         sock.close()
 
 
+_BASE_URL_ASSIGN_RE = re.compile(
+    r"(?m)^[ \t]*(?:const|let|var)[ \t]+(?P<name>BASE_URL|PROD_BASE_URL)"
+    r"[ \t]*=[ \t]*(?P<rhs>'[^'\r\n]*'|\"[^\"\r\n]*\"|[A-Za-z_$][\w$]*)[ \t]*;?")
+
+
+def resolve_base_url(text: str) -> str:
+    """解析 config.js 的 BASE_URL，支持单/双引号字面量与 PROD_BASE_URL 别名。"""
+    values: dict[str, str] = {}
+    for match in _BASE_URL_ASSIGN_RE.finditer(text):
+        rhs = match.group("rhs")
+        values[match.group("name")] = rhs[1:-1] if rhs[:1] in ("'", '"') else rhs
+
+    def resolve(name: str, seen: set[str]) -> str:
+        value = values.get(name, "")
+        if value in values and value not in seen:
+            return resolve(value, seen | {value})
+        return value
+
+    return resolve("BASE_URL", {"BASE_URL"}).rstrip("/")
+
+
+def config_base_url(path: Path | None = None) -> str:
+    """读取并解析 config.js；三个小程序工具共用同一口径。"""
+    config = path or (ROOT / "miniapp" / "config.js")
+    try:
+        text = config.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return resolve_base_url(text)
+
+
 def _sync_base_url(base_url: str) -> str:
     """把本次服务实际监听地址写回 ``miniapp/config.js`` 的 BASE_URL。
 
@@ -425,21 +543,31 @@ def _sync_base_url(base_url: str) -> str:
     if not path.is_file():
         return "config.js 不存在，跳过"
     text = path.read_text(encoding="utf-8")
-    pattern = re.compile(r"(const\s+BASE_URL\s*=\s*)['\"][^'\"]+['\"](\s*;)")
+    pattern = re.compile(
+        r"(?m)^(?P<prefix>[ \t]*(?:const|let|var)[ \t]+BASE_URL[ \t]*=[ \t]*)"
+        r"(?P<rhs>[^;\r\n]+?)(?P<suffix>[ \t]*(?:;|$))")
     match = pattern.search(text)
     if not match:
         return "未找到 BASE_URL 声明，跳过"
-    current = re.search(r"['\"]([^'\"]+)['\"]", match.group(0)).group(1)
+    current = resolve_base_url(text)
     if current == base_url:
         return f"已是 {base_url}，无需改动"
-    replacement = match.group(1) + "'" + base_url + "'" + match.group(2)
+    quote = '"' if match.group("rhs").lstrip().startswith('"') else "'"
+    replacement = match.group("prefix") + quote + base_url + quote + match.group("suffix")
     path.write_text(pattern.sub(lambda _: replacement, text, count=1),
                     encoding="utf-8")
     return (f"{current} → {base_url}（已写回 config.js，"
             "请在微信开发者工具重新编译）")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="A9 顾客端小程序验收自检")
+    parser.add_argument("--serve", action="store_true", help="通过自检后启动 API 服务")
+    parser.add_argument("--lan", action="store_true", help="绑定 0.0.0.0，供手机真机预览")
+    parser.add_argument("--db", action="store_true", help="启用 SQLite 运行时库落库")
+    parser.add_argument("--schedule", action="store_true", help="启用定时任务托管")
+    args = parser.parse_args(argv)
+
     report = Report()
     print("A9 顾客端小程序验收自检")
     check_files(report)
@@ -449,16 +577,17 @@ def main() -> int:
     check_smoke(report)
     code = report.summary()
 
-    if "--serve" in sys.argv and code == 0:
+    if args.serve and code == 0:
         # 默认只绑回环：本机模拟器够用，也不会把演示服务暴露到局域网。
         # --lan 才绑 0.0.0.0——手机真机预览必须走这个，否则手机连不上。
-        lan = "--lan" in sys.argv
+        lan = args.lan
         # A1：--db 开启运行时库落库（遥测/告警写 SQLite，重启后历史可查，
         # /api/admin/db/stats 查看落库情况）。默认关闭=纯内存，行为不变。
-        use_db = "--db" in sys.argv
+        use_db = args.db
         # A3：--schedule 开启定时任务托管（留样到期扫描 + 证件每日扫描）。
         # 演示口径扫描间隔压到 10s，答辩时事件流里能看到任务触发记录。
-        use_sched = "--schedule" in sys.argv
+        use_sched = args.schedule
+        workdir = ROOT / ".local/tmp/miniapp-serve"
         host = "0.0.0.0" if lan else "127.0.0.1"
         ip = _lan_ip() if lan else "127.0.0.1"
         base_url = f"http://{ip}:8848"
@@ -493,7 +622,6 @@ def main() -> int:
                 print(f"  🔄 BASE_URL 自动同步：{_sync_base_url(base_url)}")
                 return 1
 
-        workdir = ROOT / ".local/tmp/miniapp-serve"
         workdir.mkdir(parents=True, exist_ok=True)
         state = make_state(
             workdir / "var",

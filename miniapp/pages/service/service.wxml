@@ -2,16 +2,14 @@
 
 <view class="page">
   <view class="card card--flat">
-    <view class="section-title">智能客服 · 即时受理</view>
-    <view class="caption" style="margin-top: 12rpx;">
-      想像聊天一样咨询？打开「对话式客服」，可以直接催菜、查订单、问菜单，
-      遇到问题我会当场处理，真需要投诉才为你建工单。
+    <view class="section-title">帮助与客诉</view>
+    <view class="caption mt-12">先在线咨询；需要正式处理时，再提交客诉并跟踪进度。</view>
+    <view class="service-actions mt-16">
+      <view class="submit-btn" bindtap="goChat" hover-class="hover-feedback">在线咨询</view>
+      <view class="submit-btn ghost" bindtap="scrollComplaint" hover-class="hover-feedback">正式投诉</view>
     </view>
-    <view class="submit-btn ghost" style="margin-top: 16rpx;" bindtap="goChat">
-      打开对话式客服 ›
-    </view>
-    <view class="caption" style="margin-top: 12rpx;">
-      下方是正式客诉通道：涉及退款、异物或身体不适的，转「核实证据 → 终审」。
+    <view class="caption mt-12">
+      涉及退款、异物或身体不适的客诉，将进入「核实证据 → 终审」流程。
       演示环境无支付链路：审批通过只生成补偿凭证，不发生实际退款。
     </view>
   </view>
@@ -23,14 +21,14 @@
     <view class="section"><view class="section-title">我的用餐画像</view></view>
     <view class="card">
       <view class="h3">{{portrait || '暂无画像数据'}}</view>
-      <view class="caption" style="margin-top: 12rpx;">
+      <view class="caption mt-12">
         生成方式 {{portraitMode === 'live' ? '在线模型' : '离线规则引擎'}} ·
         累计 {{facts.order_count || 0}} 单 · 客诉 {{facts.complaint_count || 0}} 次
       </view>
-      <view class="caption" style="margin-top: 8rpx;">
+      <view class="caption mt-8">
         仅聚合订单统计，不含姓名、手机号或微信账号；样本不足时不会推测偏好。
       </view>
-      <view wx:if="{{topDishText}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{topDishText}}" class="caption mt-8">
         常点：{{topDishText}}
       </view>
     </view>
@@ -45,18 +43,27 @@
       </view>
     </view>
 
-    <view class="section"><view class="section-title">发起客诉</view></view>
+    <view wx:if="{{complaintPending}}" class="card card--flat">
+      <view class="title">上次客诉提交待确认</view>
+      <view class="caption mt-8">网络结果不明，内容已锁定。请原样重试；若已核对工单列表，也可放弃本次重试。</view>
+      <view class="submit-btn" bindtap="submit">重试待确认提交</view>
+      <view class="submit-btn ghost" bindtap="discardComplaint">已核对，放弃重试</view>
+    </view>
+
+    <view id="complaint-form" class="section"><view class="section-title">发起客诉</view></view>
     <view class="card">
       <view class="kv__k">问题描述</view>
       <textarea class="textarea" placeholder="例如：等了很久还没上菜 / 菜里有异物，希望核实"
-                maxlength="500" value="{{text}}" bindinput="onTextInput"/>
-      <view class="kv__k" style="margin-top: 12rpx;">常用语句（点一下填入，可再修改）</view>
+                maxlength="500" value="{{text}}" bindinput="onTextInput"
+                disabled="{{complaintPending || submitting}}"/>
+      <view class="kv__k mt-12">常用语句（点一下填入，可再修改）</view>
       <view class="tag-row">
         <view wx:for="{{quickPhrases}}" wx:key="*this"
               class="tag-pill" bindtap="onQuickPhrase"
               data-phrase="{{item}}">{{item}}</view>
       </view>
-      <picker mode="selector" range="{{orderLabels}}" value="{{orderIndex}}" bindchange="onOrderChange">
+      <picker mode="selector" range="{{orderLabels}}" value="{{orderIndex}}" bindchange="onOrderChange"
+              disabled="{{complaintPending || submitting}}">
         <view class="list-link">
           <view class="kv__k">关联订单</view>
           <view class="row gap-8">
@@ -67,10 +74,12 @@
       </picker>
       <view class="list-link">
         <view class="kv__k">申请补偿</view>
-        <switch checked="{{wantsRefund}}" bindchange="onRefundChange" color="#0071e3"/>
+        <switch checked="{{wantsRefund}}" bindchange="onRefundChange" color="#1f4d3a"
+                disabled="{{complaintPending || submitting}}"/>
       </view>
       <picker wx:if="{{wantsRefund}}" mode="selector" range="{{compensationLabels}}"
-              value="{{compensationIndex}}" bindchange="onCompensationChange">
+              value="{{compensationIndex}}" bindchange="onCompensationChange"
+              disabled="{{complaintPending || submitting}}">
         <view class="list-link">
           <view class="kv__k">补偿方式</view>
           <view class="row gap-8">
@@ -79,23 +88,24 @@
           </view>
         </view>
       </picker>
-      <view class="kv__k" style="margin-top: 16rpx;">证据说明（选填）</view>
+      <view class="kv__k mt-16">证据说明（选填）</view>
       <input class="input" placeholder="例如：已拍照交服务员 / 出餐时间记录"
-             maxlength="300" value="{{evidenceText}}" bindinput="onEvidenceInput"/>
-      <view class="kv__k" style="margin-top: 16rpx;">现场照片（选填，最多 5 张）</view>
+             maxlength="300" value="{{evidenceText}}" bindinput="onEvidenceInput"
+             disabled="{{complaintPending || submitting}}"/>
+      <view class="kv__k mt-16">现场照片（选填，最多 5 张）</view>
       <view class="img-row">
         <view wx:for="{{evidenceImages}}" wx:key="*this" class="img-thumb">
           <image src="{{item}}" mode="aspectFill" bindtap="previewImage" data-url="{{item}}"/>
-          <view class="img-remove" bindtap="removeImage" data-index="{{index}}">×</view>
+          <view wx:if="{{!complaintPending}}" class="img-remove" bindtap="removeImage" data-index="{{index}}">×</view>
         </view>
-        <view wx:if="{{evidenceImages.length < 5}}" class="img-add" bindtap="chooseImage">
+        <view wx:if="{{!complaintPending && evidenceImages.length < 5}}" class="img-add" bindtap="chooseImage">
           {{uploading ? '上传中…' : '＋ 加照片'}}
         </view>
       </view>
       <view class="submit-btn {{submitting ? 'disabled' : ''}}" bindtap="submit">
-        {{submitting ? '正在受理…' : '提交给智能客服'}}
+        {{submitting ? '正在受理…' : (complaintPending ? '重试待确认提交' : '提交给智能客服')}}
       </view>
-      <view class="caption" style="margin-top: 12rpx;">
+      <view class="caption mt-12">
         补偿金额按订单下单时的价格快照核算，不由顾客填写。
       </view>
     </view>
@@ -110,22 +120,22 @@
       <view wx:if="{{reply.handoff_text}}" class="handoff-line {{reply.handoff_level}}">
         {{reply.handoff_text}}
       </view>
-      <view class="caption" style="margin-top: 12rpx;">AI 分类：{{reply.category}} · {{reply.ai_mode === 'live' ? '在线模型' : '离线规则引擎'}}</view>
-      <view wx:if="{{reply.stage_label}}" class="caption" style="margin-top: 8rpx;">
+      <view class="caption mt-12">AI 分类：{{reply.category}} · {{reply.ai_mode === 'live' ? '在线模型' : '离线规则引擎'}}</view>
+      <view wx:if="{{reply.stage_label}}" class="caption mt-8">
         当前环节：{{reply.stage_label}}
-        <text wx:if="{{reply.overdue}}" class="badge danger badge--sm" style="margin-left: 8rpx;">已超时</text>
+        <text wx:if="{{reply.overdue}}" class="badge danger badge--sm ml-8">已超时</text>
       </view>
-      <view wx:if="{{reply.blocker}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{reply.blocker}}" class="caption mt-8">
         卡点：{{reply.blocker}} · SLA 剩余 {{reply.sla_remain_min}} 分钟
       </view>
-      <view wx:if="{{reply.action_text}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{reply.action_text}}" class="caption mt-8">
         已执行：{{reply.action_text}}
       </view>
-      <view wx:if="{{reply.urgent_text}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{reply.urgent_text}}" class="caption mt-8">
         待跟进：{{reply.urgent_text}}
       </view>
-      <view class="h3" style="margin-top: 16rpx;">{{reply.ai_reply}}</view>
-      <view class="caption" style="margin-top: 12rpx;">{{reply.note}}</view>
+      <view class="h3 mt-16">{{reply.ai_reply}}</view>
+      <view class="caption mt-12">{{reply.note}}</view>
     </view>
 
     <view class="section">
@@ -142,44 +152,44 @@
         <view class="title">{{item.complaint_no}}</view>
         <view class="badge {{item.state_tone}} badge--sm">{{item.state_label}}</view>
       </view>
-      <view class="muted" style="margin-top: 10rpx;">{{item.category}} · {{item.text}}</view>
+      <view class="muted mt-10">{{item.category}} · {{item.text}}</view>
       <view wx:if="{{item.handoff_text}}" class="handoff-line {{item.handoff_level}}">
         {{item.handoff_text}}
       </view>
-      <view wx:if="{{item.blocker}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.blocker}}" class="caption mt-8">
         环节：{{item.stage_label}} · 卡点：{{item.blocker}}
-        <text wx:if="{{item.overdue}}" class="badge danger badge--sm" style="margin-left: 8rpx;">已超时</text>
+        <text wx:if="{{item.overdue}}" class="badge danger badge--sm ml-8">已超时</text>
       </view>
-      <view wx:if="{{item.actions_text}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.actions_text}}" class="caption mt-8">
         已处理：{{item.actions_text}}
       </view>
-      <view wx:if="{{item.photo_urls.length}}" class="img-row" style="margin-top: 8rpx;">
+      <view wx:if="{{item.photo_urls.length}}" class="img-row mt-8">
         <image wx:for="{{item.photo_urls}}" wx:for-item="purl" wx:key="*this"
                class="img-thumb" src="{{purl}}" mode="aspectFill" bindtap="previewTicketImage"
                data-urls="{{item.photo_urls}}" data-url="{{purl}}"/>
       </view>
-      <view wx:if="{{item.ai_reply}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.ai_reply}}" class="caption mt-8">
         AI 回复：{{item.ai_reply}}
       </view>
-      <view wx:if="{{item.ai_summary}}" class="caption" style="margin-top: 12rpx;">
+      <view wx:if="{{item.ai_summary}}" class="caption mt-12">
         AI 建议（{{item.ai_mode_label}}）：{{item.ai_summary}}
       </view>
-      <view wx:if="{{item.degraded}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.degraded}}" class="caption mt-8">
         在线模型不可用，已自动降级：{{item.degraded}}
       </view>
-      <view wx:if="{{item.wants_refund}}" class="caption" style="margin-top: 12rpx;">
+      <view wx:if="{{item.wants_refund}}" class="caption mt-12">
         补偿基数 ¥{{item.amount}} · {{item.compensation_note}}
       </view>
-      <view wx:if="{{item.reviewer}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.reviewer}}" class="caption mt-8">
         核实：{{item.reviewer}} · 终审：{{item.approver || '待处理'}}
       </view>
-      <view wx:if="{{item.voucher_no}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.voucher_no}}" class="caption mt-8">
         补偿凭证 {{item.voucher_no}}
       </view>
-      <view wx:if="{{item.reject_reason}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:if="{{item.reject_reason}}" class="caption mt-8">
         驳回说明：{{item.reject_reason}}
       </view>
-      <view wx:if="{{item.reject_hint}}" class="caption" style="margin-top: 4rpx;">
+      <view wx:if="{{item.reject_hint}}" class="caption mt-4">
         下一步：{{item.reject_hint}}
       </view>
       <view wx:if="{{item.need_feedback}}" class="rate-row">
@@ -190,11 +200,11 @@
                 bindtap="rate">{{s <= item.feedback_score ? '★' : '☆'}}</text>
         </view>
       </view>
-      <view wx:elif="{{item.feedback_score}}" class="caption" style="margin-top: 8rpx;">
+      <view wx:elif="{{item.feedback_score}}" class="caption mt-8">
         您给了 {{item.feedback_score}} 星，感谢反馈
       </view>
       <view wx:if="{{item.can_supplement}}" class="submit-btn ghost"
-            bindtap="supplement" data-id="{{item.id}}" data-version="{{item.version}}">
+            bindtap="supplement" data-id="{{item.id}}" data-version="{{item.version}}" hover-class="hover-feedback">
         补充证据并重新提交
       </view>
     </view>

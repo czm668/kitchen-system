@@ -10,7 +10,7 @@ page {
   --panel-2: #f1ebdd;
   --text: #241f18;        /* 文字：暖黑，纯黑太硬 */
   --text-2: #6b6355;
-  --text-3: #988f7f;
+  --text-3: #6f6758;
   --line: #e6dfd0;
   --accent: #1f4d3a;      /* 主色：墨绿（海报同款），按钮/选中/进度 */
   --price: #b4471f;       /* 价格：赤陶，与主色分开，避免「满屏绿」 */
@@ -33,10 +33,11 @@ page {
 /* ---------------------------------------------------------------- 排版 */
 .h1 { font-size: 44rpx; font-weight: 700; letter-spacing: -0.5rpx; }
 .h2 { font-size: 34rpx; font-weight: 650; }
+.h3 { font-size: 30rpx; font-weight: 600; }
 .title { font-size: 30rpx; font-weight: 600; }
 .subtitle { font-size: 26rpx; color: var(--text-2, #6b6355); }
 .muted { color: var(--text-2, #6b6355); font-size: 24rpx; }
-.caption { color: var(--text-3, #988f7f); font-size: 22rpx; }
+.caption { color: var(--text-3, #6f6758); font-size: 24rpx; }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .price { color: var(--price, #b4471f); font-weight: 650; font-variant-numeric: tabular-nums; }
 .price--muted { color: var(--text-2, #6b6355); font-weight: 500; }
@@ -47,7 +48,7 @@ page {
 .page--bar { padding-bottom: 180rpx; }
 .section { margin: 32rpx 24rpx 16rpx; display: flex; align-items: baseline; justify-content: space-between; }
 .section-title { font-size: 30rpx; font-weight: 650; }
-.section-hint { font-size: 22rpx; color: var(--text-3, #988f7f); }
+.section-hint { font-size: 24rpx; color: var(--text-3, #6f6758); }
 .row { display: flex; flex-direction: row; align-items: center; }
 .space-between { justify-content: space-between; }
 .between { justify-content: space-between; }
@@ -59,6 +60,25 @@ page {
 .wrap { flex-wrap: wrap; }
 .center { justify-content: center; align-items: center; }
 
+/* 间距工具类：替代 WXML 里的静态 margin 内联，改设计系统时统一生效。
+   动态间距（width:{{percent}}%）仍保留内联——那是数据驱动的，不是布局常量。 */
+.mt-4 { margin-top: 4rpx; }
+.mt-6 { margin-top: 6rpx; }
+.mt-8 { margin-top: 8rpx; }
+.mt-10 { margin-top: 10rpx; }
+.mt-12 { margin-top: 12rpx; }
+.mt-16 { margin-top: 16rpx; }
+.mt-20 { margin-top: 20rpx; }
+.mt-24 { margin-top: 24rpx; }
+.mt-28 { margin-top: 28rpx; }
+.mb-8 { margin-bottom: 8rpx; }
+.mb-12 { margin-bottom: 12rpx; }
+.mb-16 { margin-bottom: 16rpx; }
+.mb-20 { margin-bottom: 20rpx; }
+.mb-24 { margin-bottom: 24rpx; }
+.ml-8 { margin-left: 8rpx; }
+.ml-24 { margin-left: 24rpx; }
+
 /* ---------------------------------------------------------------- 卡片 */
 .card {
   background: var(--panel, #fffdf8);
@@ -69,7 +89,7 @@ page {
   border: 1rpx solid transparent;
 }
 .card--flat { box-shadow: none; background: var(--panel-2, #f1ebdd); }
-.card--tap:active { opacity: .72; }
+.card--tap:active { opacity: .8; }
 .card + .card { margin-top: 24rpx; }
 .divider { height: 1rpx; background: var(--line, #e6dfd0); margin: 20rpx 0; }
 
@@ -79,17 +99,20 @@ page {
   background: var(--panel-2, #f1ebdd);
   color: var(--text-2, #6b6355);
   border-radius: 999rpx;
-  font-size: 22rpx;
+  font-size: 24rpx;
   padding: 6rpx 16rpx;
   line-height: 1.4;
 }
-.badge.ok { background: rgba(47,125,91,.10); color: var(--green, #2f7d5b); }
-.badge.warn { background: rgba(178,104,10,.10); color: var(--orange, #b2680a); }
+/* 徽标字色比全局 --green/--orange 深一档：底色是自身 10% 混合，
+   浅字色在混合底上只有 4.31/3.74，不达 WCAG AA 4.5；深字色达 5.08/5.16。
+   全局令牌不动，避免影响进度条/圆点等其他消费方。 */
+.badge.ok { background: rgba(47,125,91,.10); color: #2b7052; }
+.badge.warn { background: rgba(178,104,10,.10); color: #8f5508; }
 .badge.danger { background: rgba(178,58,46,.10); color: var(--red, #b23a2e); }
 .badge.info { background: rgba(63,101,119,.10); color: var(--info, #3f6577); }
 .badge.plain { background: var(--panel-2, #f1ebdd); color: var(--text-2, #6b6355); }
 /* 旧页面曾用 .badge.warn 表示沽清、.badge.ok 表示可点，语义不变 */
-.badge--sm { font-size: 20rpx; padding: 4rpx 12rpx; }
+.badge--sm { font-size: 22rpx; padding: 4rpx 12rpx; }
 
 /* ---------------------------------------------------------------- 按钮 */
 .btn {
@@ -106,7 +129,7 @@ page {
 .btn.ghost { background: var(--panel, #fffdf8); color: var(--accent, #1f4d3a); border: 1rpx solid rgba(31,77,58,.35); }
 .btn.subtle { background: var(--panel-2, #f1ebdd); color: var(--text, #241f18); border: 1rpx solid transparent; }
 .btn.danger { background: rgba(178,58,46,.08); color: var(--red, #b23a2e); }
-.btn.disabled { background: var(--panel-2, #f1ebdd); color: var(--text-3, #988f7f); border-color: transparent; }
+.btn.disabled { background: var(--panel-2, #f1ebdd); color: var(--text-3, #6f6758); border-color: transparent; }
 .btn--sm { padding: 12rpx 24rpx; font-size: 24rpx; border-radius: 12rpx; }
 .btn--block { width: 100%; }
 .btn--round { border-radius: 999rpx; }
@@ -134,9 +157,17 @@ page {
 .chips { display: flex; flex-direction: row; gap: 14rpx; padding: 4rpx 24rpx 8rpx; white-space: nowrap; }
 .stepper { display: flex; align-items: center; gap: 18rpx; }
 .stepper__btn {
+  position: relative;
   width: 52rpx; height: 52rpx; line-height: 48rpx; text-align: center;
   border-radius: 50%; background: var(--panel-2, #f1ebdd);
   color: var(--accent, #1f4d3a); font-size: 32rpx; font-weight: 600;
+}
+/* 触控热区扩到 72rpx（视觉尺寸不变）：伪元素透明、绝对定位居中，
+   点击伪元素仍命中父按钮的 catchtap。44rpx 视觉按钮 ≈22px，误触加错菜代价高。 */
+.stepper__btn::after {
+  content: ''; position: absolute;
+  left: 50%; top: 50%; width: 72rpx; height: 72rpx;
+  transform: translate(-50%, -50%); border-radius: 50%;
 }
 .stepper__btn--primary { background: var(--accent, #1f4d3a); color: #fff; }
 .stepper__num { min-width: 40rpx; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -146,7 +177,7 @@ page {
 .progress__fill { height: 100%; border-radius: 999rpx; background: var(--accent, #1f4d3a); transition: width .35s ease; }
 .progress__fill--ok { background: var(--green, #2f7d5b); }
 .steps { display: flex; flex-direction: row; justify-content: space-between; margin-top: 12rpx; }
-.steps__item { font-size: 20rpx; color: var(--text-3, #988f7f); }
+.steps__item { font-size: 22rpx; color: var(--text-3, #6f6758); }
 .steps__item--on { color: var(--accent, #1f4d3a); font-weight: 600; }
 .dot { width: 12rpx; height: 12rpx; border-radius: 50%; background: var(--line, #e6dfd0); }
 .dot--ok { background: var(--green, #2f7d5b); }
@@ -159,7 +190,7 @@ page {
 .kv__v { color: var(--text, #241f18); font-weight: 500; }
 .list-link { display: flex; align-items: center; justify-content: space-between; padding: 26rpx 0; }
 .list-link + .list-link { border-top: 1rpx solid var(--line, #e6dfd0); }
-.arrow { color: var(--text-3, #988f7f); font-size: 26rpx; }
+.arrow { color: var(--text-3, #6f6758); font-size: 26rpx; }
 
 /* ---------------------------------------------------------------- 底部栏 / 空态 */
 .bottom-bar {
@@ -168,18 +199,13 @@ page {
   padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
   box-shadow: 0 -1rpx 0 rgba(0,0,0,.05), 0 -12rpx 32rpx rgba(0,0,0,.05);
 }
-.cartbar { /* 兼容旧页面类名 */
-  position: fixed; left: 0; right: 0; bottom: 0;
-  background: #fff; padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
-  box-shadow: 0 -4rpx 16rpx rgba(0,0,0,.08);
-}
 .empty-card { text-align: center; padding: 80rpx 24rpx; }
 .empty-card__title { font-size: 30rpx; font-weight: 600; margin-top: 20rpx; }
 .empty-card__hint { font-size: 24rpx; color: var(--text-2, #6b6355); margin-top: 12rpx; }
 .empty-card__mark {
   width: 96rpx; height: 96rpx; margin: 0 auto; border-radius: 50%;
   background: var(--panel-2, #f1ebdd); display: flex; align-items: center; justify-content: center;
-  color: var(--text-3, #988f7f); font-size: 40rpx;
+  color: var(--text-3, #6f6758); font-size: 40rpx;
 }
 
 /* 骨架屏：只做透明度呼吸，不用 translate（避免原生组件层错位） */
@@ -189,3 +215,149 @@ page {
 @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .fade-in { animation: fade-in .28s ease both; }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .fade-in { animation: none; }
+  .pressable, .progress__fill { transition: none; }
+}
+
+/* ============================================================================
+   成熟度增强组件（2026-11-21，借鉴品牌点餐小程序的通用范式）
+   全部沿用暖色令牌，不引入第二套色板；只加类、不改旧类，老页面零影响。
+   ========================================================================== */
+
+/* 通用按压反馈：点按即馈、150ms 内完成（品牌小程序的微交互基线） */
+.pressable { transition: transform .14s ease, opacity .14s ease; }
+.pressable:active { transform: scale(.96); opacity: .8; }
+/* hover-class：PC 微信下鼠标悬停的等价反馈（触屏设备不触发，零影响） */
+.hover-feedback { opacity: .8; }
+
+/* 顶部用餐信息条：桌台 + 门店状态常驻，回答「我在哪点、连没连上」 */
+.info-bar {
+  display: flex; align-items: center; gap: 12rpx;
+  margin: 16rpx 24rpx 0; padding: 16rpx 20rpx;
+  background: var(--accent, #1f4d3a);
+  border-radius: var(--radius, 18rpx);
+  color: #fff;
+}
+.info-bar__dot {
+  width: 14rpx; height: 14rpx; border-radius: 50%;
+  /* 中性装饰点，不暗示在线状态（菜单页无探活；真实连接状态见「我的」页） */
+  background: rgba(255,255,255,.55); flex-shrink: 0;
+}
+.info-bar__dot--ok { background: #8fe0b4; }
+.info-bar__dot--off { background: #f0b08a; }
+.info-bar__main { flex: 1; min-width: 0; font-size: 27rpx; font-weight: 600; }
+.info-bar__sub { font-size: 24rpx; opacity: .82; }
+.info-bar__tag {
+  font-size: 22rpx; padding: 6rpx 14rpx; border-radius: 999rpx;
+  background: rgba(255,255,255,.16); flex-shrink: 0;
+}
+
+/* 优惠/活动条：KFC 式满减飘窗的信息层级，但只做如实信息展示，
+   不参与金额计算（后端无优惠字段，口径见各页脚注） */
+.promo-strip {
+  display: flex; align-items: center; gap: 12rpx;
+  margin: 16rpx 24rpx 0; padding: 14rpx 18rpx;
+  background: rgba(180,71,31,.07);
+  border: 1rpx solid rgba(180,71,31,.16);
+  border-radius: 14rpx;
+}
+.promo-strip__tag {
+  background: var(--price, #b4471f); color: #fff;
+  font-size: 22rpx; font-weight: 600; padding: 4rpx 12rpx;
+  border-radius: 6rpx; flex-shrink: 0;
+}
+.promo-strip__text { flex: 1; font-size: 24rpx; color: var(--text-2, #6b6355); line-height: 1.4; }
+.promo-strip__more { font-size: 24rpx; color: var(--price, #b4471f); flex-shrink: 0; }
+
+/* 角标数字（购物车气泡）：品牌点餐页的标志性元素 */
+.badge-dot {
+  position: absolute; top: -10rpx; right: -10rpx;
+  min-width: 32rpx; height: 32rpx; padding: 0 6rpx;
+  border-radius: 999rpx; background: var(--price, #b4471f); color: #fff;
+  font-size: 22rpx; line-height: 32rpx; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.cart-ico {
+  position: relative; width: 72rpx; height: 72rpx; flex-shrink: 0;
+  border-radius: 50%; background: rgba(31,77,58,.10);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 36rpx;
+}
+
+/* 会员卡视觉：KFC 卡包的卡片质感，纯展示层，不诱导登录/收集信息 */
+.member-card {
+  position: relative; overflow: hidden;
+  margin: 16rpx 24rpx; padding: 28rpx;
+  border-radius: 22rpx;
+  background: var(--accent, #1f4d3a);
+  color: #fff;
+  box-shadow: 0 12rpx 32rpx rgba(31,77,58,.18);
+}
+.member-card__eyebrow { font-size: 24rpx; opacity: .78; letter-spacing: 2rpx; }
+.member-card__title { font-size: 36rpx; font-weight: 650; margin-top: 8rpx; }
+.member-card__no { font-size: 24rpx; opacity: .85; margin-top: 16rpx; font-variant-numeric: tabular-nums; }
+.member-card__chip {
+  position: absolute; right: -40rpx; top: -50rpx;
+  width: 220rpx; height: 220rpx; border-radius: 50%;
+  background: rgba(255,255,255,.07);
+}
+.member-card__chip::after {
+  content: ''; position: absolute; left: 60rpx; top: 90rpx;
+  width: 140rpx; height: 140rpx; border-radius: 50%;
+  border: 2rpx solid rgba(255,255,255,.08);
+}
+
+/* 权益宫格：会员模块的通用「四宫格」呈现，点击态只做视觉反馈 */
+.benefit-grid { display: flex; flex-direction: row; }
+.benefit-item {
+  flex: 1; min-width: 0; text-align: center;
+  padding: 20rpx 4rpx;
+}
+.benefit-item + .benefit-item { border-left: 1rpx solid var(--line, #e6dfd0); }
+.benefit-item__glyph {
+  width: 64rpx; height: 64rpx; margin: 0 auto 10rpx;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: rgba(31,77,58,.09); color: var(--accent, #1f4d3a); font-size: 30rpx;
+}
+.benefit-item__label { font-size: 24rpx; color: var(--text, #241f18); }
+.benefit-item__hint { font-size: 22rpx; color: var(--text-3, #6f6758); margin-top: 4rpx; }
+
+/* 结算栏购物车圆钮（点菜页复用） */
+.cart-ico--cta { background: var(--accent, #1f4d3a); color: #fff; }
+
+/* 减号按钮的禁用/强调态，让步进器更像成熟点餐控件 */
+.stepper__btn--muted { background: var(--panel-2, #f1ebdd); color: var(--text-2, #6b6355); }
+
+/* 分割线上的小节标签（结算页分区用） */
+.mini-label { font-size: 22rpx; color: var(--text-3, #6f6758); letter-spacing: 1rpx; }
+
+/* ---------------------------------------------------------------- 阶段时间轴
+   订单列表 / 订单详情共用：6 个刻度（受理→上桌），已到达实心、当前带光晕。
+   阶段名由页面 data.stages 静态注入，进度数字由 format.js 统一计算。 */
+.stage-track { display: flex; margin-top: 26rpx; }
+.stage-track__node { flex: 1; min-width: 0; text-align: center; position: relative; }
+.stage-track__node.has-line::before {
+  content: ''; position: absolute;
+  top: 9rpx; left: -50%; right: 50%;
+  height: 2rpx; background: var(--line, #e6dfd0);
+}
+.stage-track__node.has-line.is-done::before { background: var(--accent, #1f4d3a); }
+.stage-track__dot {
+  width: 20rpx; height: 20rpx; margin: 0 auto 8rpx;
+  border-radius: 50%;
+  background: var(--panel, #fffdf8);
+  border: 2rpx solid var(--line, #e6dfd0);
+  position: relative; z-index: 1;
+}
+.stage-track__node.is-done .stage-track__dot {
+  background: var(--accent, #1f4d3a);
+  border-color: var(--accent, #1f4d3a);
+}
+.stage-track__node.is-current .stage-track__dot {
+  box-shadow: 0 0 0 6rpx rgba(31, 77, 58, .16);
+}
+.stage-track__label { font-size: 24rpx; color: var(--text-3, #6f6758); }
+.stage-track__node.is-done .stage-track__label {
+  color: var(--accent, #1f4d3a); font-weight: 600;
+}
