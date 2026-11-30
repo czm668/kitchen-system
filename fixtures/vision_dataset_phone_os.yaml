@@ -1,5 +1,5 @@
 # 由 tools/vision_phone_oversample.py 生成，勿手改。
-# phone 过采样数据集：train 含 phone 图放大 10 倍，val/test 与原集逐文件一致。
+# phone 过采样数据集：train 含 phone 图放大 10 倍，val/test 与清分源逐文件一致。
 path: datasets/vpo
 train: images/train
 val: images/val

@@ -1,5 +1,5 @@
 {
-  "_readme": "视觉模型质量的单一数据源。数值来自 var/train.log 中 best.pt 的最终验证（L460-464、L650-656），由 tools/vision_model_report.py 读取并生成人读报告。改数字必须同步改 train.log 对应的真实训练结果，禁止手抄一个更好看的数。审查报告 §5.1 缺陷#15（uniform/phone 验证缺口）以本文件为唯一口径出口。",
+  "_readme": "视觉模型质量的单一数据源。provenance/overall/per_class 锁定 v1 历史基线（weights/kitchen.pt，数值来自 var/train.log 中 best.pt 的最终验证），由 tools/vision_model_report.py 读取并生成人读报告。2026-11-27 独立复审发现旧 datasets/vision 有 4621 组跨 split 同字节图片，旧 v4 的 0.78792/0.33078 指标及 PASS 裁决已失效；clean 整改结果以 boundary.empirical_checks.v4_clean_finetune_eval 和 src/kitchen/ai/active_vision_model.json 为准。改数字必须同步改真实日志/裁决，禁止手抄更好看的数。",
   "provenance": {
     "log": "var/train.log",
     "anchor_overall": "3484       9893      0.904      0.877      0.927      0.643",
@@ -141,12 +141,14 @@
       "uniform",
       "phone"
     ],
-    "reason": "val 集这两类真值框为 0（nt_per_class[3]=0、nt_per_class[5]=0），ap_class_index 只含 4 类，无法计算 AP。根因：uniform 无可用的公开标注集、phone 只吃了 COCO 预训练底子但自有 val 集未采标注——与 tools/paper_figures.py 的诚实标注一致；未列入的类别不补 0（补 0 会假装'测过且很差'，比'没测'更不诚实）。属数据集拼装缺口，不是代码缺陷。",
-    "presentation_rule": "答辩/论文主动说明 4 类有验证集、uniform 与 phone 无独立验证样本；不得声称 6 类全部通过验证，也不得靠加类别掩盖。",
+    "reason": "【v1 历史基线口径】val 集这两类在 v1 训练时真值框为 0（nt_per_class[3]=0、nt_per_class[5]=0），ap_class_index 只含 4 类，无法计算 AP。属数据集拼装缺口，不是代码缺陷。2026-11-27 整改：旧 v4 使用受跨 split 同字节污染的数据，其六类 PASS 已撤销；clean val 重新保留 test > val > train 后的独立划分，当前活性模型和指标只认 active_vision_model.json。",
+    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。",
     "improvement_path": [
       "（已完成 2026-11-19）补 phone：train 59 框 + val 21 框，COCO 教师伪标注 + 人工逐框目检裁决",
-      "（未通过发布门禁 2026-11-19）kitchen-v2-phone：从 weights/kitchen.pt 微调（lr0=0.002，imgsz=416 不变），早停于第 6 轮、最佳第 1 轮；v2 口径 val（3484 图/21 phone 框）结果：原 4 类 mAP50=0.884/0.951/0.897/0.960（均值 0.923≥0.62 ✓）但 phone AP50=0.0<0.30 ✗——判据不通过，v1 保留为生产权重，v2 留档 runs/vision/kitchen-v2-phone 不发布。根因：59 个 train phone 框摊在 21164 张图里类信号太弱，微调学不动一个几乎缺席的类；出路是更多 phone 标注或更高分辨率，不是再训几轮",
-      "uniform：现数据集无工服实例，需厨房场景图像或'反光背心↦uniform'语义决策后再标",
+      "（未通过发布门禁 2026-11-19）kitchen-v2-phone：从 weights/kitchen.pt 微调（lr0=0.002，imgsz=416 不变），早停于第 6 轮、最佳第 1 轮；v2 口径 val（3484 图/21 phone 框）结果：原 4 类 mAP50=0.884/0.951/0.897/0.960（均值 0.923≥0.62 ✓）但 phone AP50=0.0<0.30 ✗——判据不通过，v1 保留为当时发布基线（现为历史基线），v2 留档 runs/vision/kitchen-v2-phone 不发布。根因：59 个 train phone 框摊在 21164 张图里类信号太弱，微调学不动一个几乎缺席的类；出路是更多 phone 标注或更高分辨率，不是再训几轮",
+      "（未通过发布门禁 2026-11-19）kitchen-v3-uniform：并入厨房补集后 6 类口径，uniform AP50=0.696 ✓、原 4 类均值 0.927 ✓，但 phone AP50=0.0105<0.30 ✗，v3 留档不发布",
+      "（**已撤销 2026-11-27**）kitchen-v4-phone：旧训练/val 存在 4621 组跨 split 同字节污染，phone AP50=0.33078、mAP50=0.78792 和 PASS 均不可信；保留 runs/vision/kitchen-v4-phone 作为问题证据，不得发布或引用为有效模型。整改改为 datasets/vcln 清分后从零重建 datasets/vpo，结果见 v4_clean_finetune_eval。",
+      "（待真机）OV3660 数据侧重标定：实拍建集 → zero-shot 基线 → ROI 重画 → 曝光锁定；v4 的 phone/uniform 真机表现以该步验证为准",
       "重跑 tools/vision_train.py 生成的命令更新 var/train.log 与本文件"
     ],
     "empirical_checks": {
@@ -180,7 +182,7 @@
         "all_mAP50": 0.738,
         "all_mAP50_95": 0.499,
         "early_stopping": "第 6 轮停（patience=5），最佳第 1 轮",
-        "verdict": "phone AP50=0.0 未达 0.30，判据不通过；v1 权重保留为生产权重（weights/kitchen.pt），v2 best.pt 留档不发布",
+        "verdict": "phone AP50=0.0 未达 0.30，判据不通过；v1 权重保留为当时发布基线（现为历史基线）（weights/kitchen.pt），v2 best.pt 留档不发布",
         "diagnosis": "59 个 train phone 框 / 21164 图（0.28%）类信号过弱，微调无法学会一个几乎缺席的类；phone 输出在本 val 上无任何 TP（P=R=AP=0），说明模型基本不再输出 phone 预测，而非定位偏移",
         "next": "出路在数据侧：补更多 phone 标注（含厨房场景实拍），或用更大教师/更高分辨率专项训练 phone 检测头；当前 kitchen 补集管线 tools/vision_kitchen_merge.py 已就绪"
       },
@@ -200,17 +202,70 @@
         "all_mAP50": 0.7359,
         "all_mAP50_95": 0.49265,
         "orig4_mean_AP50": 0.92722,
-        "verdict": "phone AP50=0.0105 未达 0.30，三条判据未全过；v1 权重保留为生产权重，v3 best.pt 留档不发布",
+        "verdict": "phone AP50=0.0105 未达 0.30，三条判据未全过；v1 权重保留为当时发布基线（现为历史基线），v3 best.pt 留档不发布",
         "diagnosis": "uniform 路线①（补厨房场景图像）被证明有效：226 个 train 框让 uniform 从零到 AP50=0.696，且原 4 类无回退（均值 0.927）；phone 60 个 train 框（v2 的 59 + 厨房 1）在 v2/v3 两次独立实验中均学不动（AP 0.0 / 0.01），证据一致：约 0.3% 出现率的类对微调不可学",
         "note": "v1 与 v3 的 phone 能力实际都≈0（v1 训练时 phone 类零标注），发布 v3 不损失 phone 能力；但发布判据为训练前预声明，事后放宽即事后挑数——严格执行协议，v3 留档。若要发布 uniform 能力，正路是补足 phone 数据后做 v4（判据重声明），或与答辩语境讨论 phone 的定位",
         "evidence": "var/kitchen_merge/v3_eval.json（评测脚本 /d/.local/tmp/labelscan/eval_v3.py 可复现）"
       },
-      "full_retrain_cost": "单轮约 6.5 分钟(imgsz416/batch16/21164 图)，80 轮 8+ 小时；更大预训练权重 GitHub/HF 均被代理拦截，无法下载。",
-      "root_cause": "提升天花板在数据：uniform/phone 零标注、cigarette 仅 679 张。换模型/调参变不出缺失类别的 AP。"
+      "v4_clean_finetune_eval": {
+        "date": "2026-11-28",
+        "run": "runs/vision/kitchen-v4-clean",
+        "protocol": "clean val 3254 图，六类独立评估；C1/C2/C3 阈值保持冻结",
+        "release_criteria": "原四类 mAP50>=0.90 且 uniform AP50>=0.60 且 phone AP50>=0.30",
+        "per_class_AP50": {
+          "person": 0.8798073205721516,
+          "hat": 0.9410327083714182,
+          "mask": 0.900317060904361,
+          "uniform": 0.8121656368989727,
+          "cigarette": 0.9644156894046525,
+          "phone": 0.10359366706221573
+        },
+        "orig4_mean_AP50": 0.92139,
+        "all_mAP50": 0.7668886805356285,
+        "all_mAP50_95": 0.5153352564683812,
+        "criteria_results": {
+          "c1_orig4_ge_0.90": {"pass": true, "value": 0.92139},
+          "c2_uniform_ge_0.60": {"pass": true, "value": 0.8121656368989727},
+          "c3_phone_ge_0.30": {"pass": false, "value": 0.10359366706221573}
+        },
+        "verdict": "FAIL：phone AP50 低于 0.30；clean run 留档，按失败协议回退 kitchen-v1，不得发布 clean v4",
+        "evidence": "runs/vision/kitchen-v4-clean/verdict.json；活性回退见 src/kitchen/ai/active_vision_model.json"
+      },
+      "v4_finetune_eval": {
+        "date": "2026-11-21",
+        "run": "runs/vision/kitchen-v4-phone",
+        "method": "phone 过采样 10×：58 张含 phone 的 train 图各复制 9 份（522 副本，文件名 pos{n}_ 前缀），train 21316→21838 图、phone 图占比 0.28%→2.66%；val/test 逐文件硬链接冻结（sha256 一致、无副本泄漏）。工具 tools/vision_phone_oversample.py（HOLD 门禁 + audit.json + rollback），数据集 datasets/vpo + fixtures/vision_dataset_phone_os.yaml",
+        "protocol": "6 类 val 口径（3528 图 / 10067 实例：uniform 54 框、phone 21 框），与 v3 一致",
+        "release_criteria": "原 4 类 mAP50 均值>=0.90 且 uniform AP50>=0.60 且 phone AP50>=0.30（训练前预声明，冻结在 tools/vision_phone_finetune.py 的 CRITERIA 常量，防事后挑数）",
+        "training": "从 weights/kitchen.pt 微调，imgsz=416、batch=16、patience=8、workers=0（Windows 中文路径 spawn 坑）、epochs=15 未早停，耗时 1.127 小时；optimizer=auto 由 ultralytics 自行推定（脚本传入的 lr0=0.002 被忽略，与 v2/v3 超参口径不完全一致，如实标注）",
+        "per_class_AP50": {
+          "person": 0.87506,
+          "hat": 0.95690,
+          "mask": 0.89992,
+          "uniform": 0.70691,
+          "cigarette": 0.95793,
+          "phone": 0.33078
+        },
+        "orig4_mean_AP50": 0.92245,
+        "all_mAP50": 0.788,
+        "all_mAP50_95": 0.529,
+        "criteria_results": {
+          "c1_orig4_ge_0.90": {"pass": true, "value": 0.92245},
+          "c2_uniform_ge_0.60": {"pass": true, "value": 0.70691},
+          "c3_phone_ge_0.30": {"pass": true, "value": 0.33078}
+        },
+        "verdict": "INVALIDATED（2026-11-27）：旧数据存在跨 split 同字节污染，三项 PASS 撤销；best.pt 仅留档，禁止作为活性模型",
+        "diagnosis": "旧结论无效：val/test 与 train 存在同字节图片，phone AP50 0.33078 可能来自泄漏而非泛化。不得再用该实验证明过采样有效；clean 实验按固定 test > val > train 清分后重新训练、独立裁决。",
+        "caveat": "旧 clean 声明不成立：datasets/vision 有 4621 个跨 split 同字节组（train-val 2115、train-test 2232、val-test 274），datasets/vpo 同样 4621 组。原指标仅作为被撤销的历史记录。",
+        "evidence": "runs/vision/kitchen-v4-phone/verdict.json（judge 纯函数 + 18 条单测覆盖判据逻辑）",
+        "reproduce": "旧 v4 不得复现为有效发布；原 runs/vision/kitchen-v4-phone 仅留档。clean 整改请运行 tools/vision_phone_finetune.py train --epochs 30，并以 runs/vision/kitchen-v4-clean/verdict.json 为准。"
+      },
+      "full_retrain_cost": "单轮约 6.5 分钟(imgsz416/batch16/21164 图)，80 轮 8+ 小时；更大预训练权重 GitHub/HF 均被代理拦截，无法下载。v4 实测：15 轮微调 1.127 小时（workers=0 串行加载，含 Windows 卡坑排查）。",
+      "root_cause": "旧 v4 的核心问题是数据划分污染，不是模型容量：4621 组同字节图片跨 split 使旧 mAP50/phone AP50 不可信。整改先用字节 SHA-256 固定 test > val > train 清分，再重建过采样训练集；只有 clean val 上按冻结 C1/C2/C3 通过的结果才能发布。"
     },
     "reproduce": "用训练环境 python 运行 tools/vision_repro.py baseline（非系统默认 python，后默认为 torch CPU 版）；tta 为对照。详见脚本 docstring。",
     "label_gap": {
-      "note": "2026-11-19 phone 验证/训练集已补齐（COCO cell-phone 教师 + 人工逐框目检裁决，工具 tools/vision_label_patch.py 三步可复现：scan → sheet → commit）。uniform 已随厨房补集（tools/vision_kitchen_merge.py，Mixkit Free 后厨实拍）从 0 补到 train 226 + val 54 框；phone 全项目仅 60 train 框，v2/v3 两次微调实验证明学不动（AP 0.0/0.01），标签缺口收敛为 phone 一项。",
+      "note": "2026-11-19 phone 验证/训练集已补齐（COCO cell-phone 教师 + 人工逐框目检裁决，工具 tools/vision_label_patch.py 三步可复现：scan → sheet → commit）。uniform 已随厨房补集（tools/vision_kitchen_merge.py，Mixkit Free 后厨实拍）从 0 补到 train 226 + val 54 框。2026-11-27 清分后 clean val 为 uniform 54 框、phone 20 框；旧 v4 的独立验证声明因跨 split 同字节污染撤销。clean v4 结果只认 active manifest 和 v4_clean_finetune_eval，真机域泛化（OV3660 重标定）仍未验证。",
       "phone_census": {
         "method": "yolov8n.pt(COCO 80 类) imgsz=640 conf>=0.30 普查 + 人工对照图逐框裁决",
         "train": {

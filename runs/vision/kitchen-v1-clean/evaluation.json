@@ -1,0 +1,97 @@
+{
+  "schema": "active-vision-evaluation-v1",
+  "model": "kitchen-v1",
+  "weights": "weights/kitchen.pt",
+  "weights_sha256": "c7feb50598853642192bdabc602a29e431280601669c95ee5c9e88c8acda18b8",
+  "dataset_yaml": "fixtures/vision_dataset_clean.yaml",
+  "dataset_sha256": "6bc66566847f29201ecc643ca24c8f1936636d612c4d957d6641f1a371bcd95c",
+  "val_yaml": "fixtures/vision_dataset_clean.yaml",
+  "val_sha256": "6bc66566847f29201ecc643ca24c8f1936636d612c4d957d6641f1a371bcd95c",
+  "val_split": "val",
+  "metrics": {
+    "mAP50": 0.6116780605157773,
+    "mAP50-95": 0.42469819136484166,
+    "precision": 0.6047445223190953,
+    "recall": 0.5765624885247033,
+    "fitness": 0.42469819136484166,
+    "per_class_AP50": [
+      0.8483298251407131,
+      0.9566981687577389,
+      0.9078281519024156,
+      0.0,
+      0.9572122172937961,
+      0.0
+    ],
+    "per_class": {
+      "person": {
+        "precision": 0.8071697971744257,
+        "recall": 0.8054953000723066,
+        "AP50": 0.8483298251407131,
+        "AP50-95": 0.5638810489556408
+      },
+      "hat": {
+        "precision": 0.9429510347861807,
+        "recall": 0.9095968614805169,
+        "AP50": 0.9566981687577389,
+        "AP50-95": 0.5985193094108562
+      },
+      "mask": {
+        "precision": 0.9578044928986278,
+        "recall": 0.8229344549886541,
+        "AP50": 0.9078281519024156,
+        "AP50-95": 0.6102320959674348
+      },
+      "uniform": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "AP50": 0.0,
+        "AP50-95": 0.0
+      },
+      "cigarette": {
+        "precision": 0.9205418090553372,
+        "recall": 0.9213483146067416,
+        "AP50": 0.9572122172937961,
+        "AP50-95": 0.7755566938551182
+      },
+      "phone": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "AP50": 0.0,
+        "AP50-95": 0.0
+      }
+    },
+    "ap_class_index": [
+      0.0,
+      1.0,
+      2.0,
+      3.0,
+      4.0,
+      5.0
+    ],
+    "speed_ms": {
+      "preprocess": 0.13519428396245398,
+      "inference": 1.5527680085946336,
+      "loss": 0.0003109711169080034,
+      "postprocess": 0.8262419483825854
+    }
+  },
+  "counts": {
+    "val_images": 3254,
+    "instances": {
+      "person": 1383,
+      "hat": 7414,
+      "mask": 331,
+      "uniform": 54,
+      "cigarette": 89,
+      "phone": 20
+    },
+    "images": {
+      "person": 546,
+      "hat": 2703,
+      "mask": 75,
+      "uniform": 42,
+      "cigarette": 64,
+      "phone": 19
+    }
+  }
+}

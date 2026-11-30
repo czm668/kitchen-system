@@ -49,7 +49,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from kitchen.vision.models import CLASSES                            # noqa: E402
 
-SRC = ROOT / "datasets" / "vision"
+SRC = ROOT / "datasets" / "vcln"
+#: 清分源为 datasets/vcln（test > val > train，同 split 重复保留）。
 #: 目标目录刻意用短名：源单文件名已达 177 字符（绝对路径 251），
 #: 目录名再长就会顶破 Windows MAX_PATH(260)。长路径前缀在 _lp() 统一处理。
 DST = ROOT / "datasets" / "vpo"
@@ -61,8 +62,10 @@ PHONE_ID = CLASSES.index("phone")            # 5，不再手写魔数
 
 __all__ = [
     "find_phone_images", "plan_oversample", "parse_label_lines",
-    "build", "rollback", "status",
+    "scan_image_duplicates", "build", "rollback", "status",
 ]
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
 # ------------------------------------------------------------------ 纯函数
@@ -121,6 +124,70 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def scan_image_duplicates(dataset_root: Path) -> dict:
+    """按图片字节 SHA-256 找重复；train 内部重复允许，跨 split 重复不允许。"""
+    by_hash: dict[str, list[dict]] = {}
+    for split in ("train", "val", "test"):
+        images_dir = dataset_root / "images" / split
+        if not images_dir.is_dir():
+            continue
+        for path in sorted(images_dir.iterdir()):
+            if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
+                continue
+            digest = _sha256(path)
+            by_hash.setdefault(digest, []).append({
+                "split": split,
+                "name": path.name,
+                "path": path.relative_to(dataset_root).as_posix(),
+            })
+    groups: list[dict] = []
+    for digest, files in sorted(by_hash.items()):
+        if len(files) < 2:
+            continue
+        splits = sorted({row["split"] for row in files})
+        groups.append({
+            "sha256": digest,
+            "splits": splits,
+            "cross_split": len(splits) > 1,
+            "files": files,
+        })
+    return {
+        "split_counts": {
+            split: sum(row["split"] == split for rows in by_hash.values() for row in rows)
+            for split in ("train", "val", "test")
+        },
+        "duplicate_groups": groups,
+        "cross_split_duplicates": [g for g in groups if g["cross_split"]],
+        "within_train_duplicates": [
+            g for g in groups
+            if not g["cross_split"] and g["splits"] == ["train"]
+        ],
+    }
+
+
+def _duplicate_error(groups: list[dict]) -> str:
+    details = []
+    for group in groups:
+        files = ", ".join(f"{row['split']}/{row['name']}" for row in group["files"])
+        details.append(f"{group['sha256'][:12]}: {files}")
+    return "检测到跨 split 重复图片内容，拒绝构建：" + "；".join(details)
+
+
+def _write_duplicate_failure_audit(*, source: Path, duplicates: dict, error: str,
+                                   target_duplicates: dict | None = None) -> None:
+    AUDIT.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": str(source.relative_to(ROOT)) if source.is_relative_to(ROOT) else str(source),
+        "ok": False,
+        "error": error,
+        **duplicates,
+    }
+    if target_duplicates is not None:
+        payload["target_duplicate_check"] = target_duplicates
+    AUDIT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _find_image(stem: str, images_dir: Path) -> Path | None:
     for suffix in (".jpg", ".jpeg", ".png"):
         candidate = images_dir / f"{stem}{suffix}"
@@ -131,7 +198,7 @@ def _find_image(stem: str, images_dir: Path) -> Path | None:
 
 def _lp(path: Path) -> str:
     """Windows 长路径前缀：让 260 字符以上的文件名也能 link/copy。"""
-    s = str(path)
+    s = str(path.absolute())
     if os.name == "nt":
         if not s.startswith("\\\\"):
             s = "\\\\?\\" + s
@@ -152,8 +219,8 @@ def _link_or_copy(src: Path, dst: Path) -> str:
 def _link_split(split: str) -> dict:
     """把一个 split 全量硬链接到新数据集。
 
-    硬链接共享 inode，字节天然一致，无需逐个 sha256（2 万+ 文件逐个读会
-    慢到超时）；只有跨卷降级为复制时才抽检校验。
+    源图字节已在 build 前按 SHA-256 全量扫描并拒绝跨 split 重复；这里只在
+    跨卷降级为复制时抽检标签，避免 2 万+ 文件重复读盘。
     """
     src_img = SRC / "images" / split
     src_lbl = SRC / "labels" / split
@@ -171,8 +238,10 @@ def _link_split(split: str) -> dict:
         if label.is_file():
             _link_or_copy(label, dst_lbl / label.name)
             n_lbl += 1
-            if how == "copy" and _sha256(label) != _sha256(dst_lbl / label.name):
+            if _sha256(label) != _sha256(dst_lbl / label.name):
                 mismatches.append(label.name)
+    if mismatches:
+        raise RuntimeError(f"{split} 标签复制后 SHA-256 不一致：{mismatches[:3]}")
     return {"images": n_img, "labels": n_lbl,
             "copied_instead_of_linked": n_copied, "sha256_mismatch": mismatches}
 
@@ -184,6 +253,21 @@ def build(*, times: int = 10, force: bool = False) -> dict:
         raise RuntimeError(f"HOLD 门禁存在，拒绝 build：{HOLD}（确认后删除或加 --force）")
     if not SRC.is_dir():
         raise RuntimeError(f"源数据集不存在：{SRC}")
+    duplicates = scan_image_duplicates(SRC)
+    if duplicates["cross_split_duplicates"]:
+        error = _duplicate_error(duplicates["cross_split_duplicates"])
+        _write_duplicate_failure_audit(source=SRC, duplicates=duplicates, error=error)
+        raise RuntimeError(error)
+    # --force 只能重建干净目标，绝不能绕过目标污染检查。
+    if DST.is_dir():
+        target_duplicates = scan_image_duplicates(DST)
+        if target_duplicates["cross_split_duplicates"]:
+            error = _duplicate_error(target_duplicates["cross_split_duplicates"])
+            _write_duplicate_failure_audit(
+                source=SRC, duplicates=duplicates, error=error,
+                target_duplicates=target_duplicates,
+            )
+            raise RuntimeError("目标数据集已被污染，拒绝覆盖或重建：" + error)
     phone = find_phone_images(SRC / "labels" / "train")
     if not (30 <= len(phone) <= 200):
         raise RuntimeError(f"源 train phone 图数量异常（{len(phone)}），拒绝 build，人工核对")
@@ -216,17 +300,28 @@ def build(*, times: int = 10, force: bool = False) -> dict:
     # train split 的 _link_split 已经把原图全量链接进来，副本在上面单独写入
     train_total = splits["train"]["images"] + len(copies)
 
+    # 构建后再扫实际目标，防止复制/链接过程中的污染或门禁被绕过。
+    target_duplicates = scan_image_duplicates(DST)
+    if target_duplicates["cross_split_duplicates"]:
+        error = _duplicate_error(target_duplicates["cross_split_duplicates"])
+        _write_duplicate_failure_audit(
+            source=SRC, duplicates=duplicates, error=error,
+            target_duplicates=target_duplicates,
+        )
+        raise RuntimeError("构建后目标校验失败：" + error)
+
     # 生成新 yaml：names 顺序必须与 CLASSES 一致（复用 vision_train.py 的校验口径）
     names_block = "\n".join(f"  {i}: {name}" for i, name in enumerate(CLASSES))
     NEW_YAML.write_text(
         "# 由 tools/vision_phone_oversample.py 生成，勿手改。\n"
-        "# phone 过采样数据集：train 含 phone 图放大 %d 倍，val/test 与原集逐文件一致。\n"
+        "# phone 过采样数据集：train 含 phone 图放大 %d 倍，val/test 与清分源逐文件一致。\n"
         "path: datasets/vpo\n"
         "train: images/train\n"
         "val: images/val\n"
         "test: images/test\n\n"
         "names:\n%s\n" % (times, names_block),
         encoding="utf-8",
+        newline="\n",
     )
 
     audit = {
@@ -240,6 +335,15 @@ def build(*, times: int = 10, force: bool = False) -> dict:
         "source_phone_boxes": sum(phone.values()),
         "copies": copies,
         "splits": splits,
+        "duplicate_check": {
+            "ok": True,
+            "algorithm": "sha256",
+            "source_cross_split_duplicates": duplicates["cross_split_duplicates"],
+            "target_cross_split_duplicates": target_duplicates["cross_split_duplicates"],
+            "cross_split_duplicates": [],
+        },
+        "target_duplicate_groups": target_duplicates["duplicate_groups"],
+        "duplicate_groups": duplicates["duplicate_groups"],
         "train_images_total": train_total,
         "train_phone_images_total": len(phone) * times,
         "train_phone_ratio": round(len(phone) * times / train_total, 5),

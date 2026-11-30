@@ -1,0 +1,14 @@
+# 由 tools/vision_deduplicate.py 生成，勿手改。
+# 图片字节 SHA-256 清分：test > val > train；同 split 重复保留。
+path: datasets/vcln
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: person
+  1: hat
+  2: mask
+  3: uniform
+  4: cigarette
+  5: phone

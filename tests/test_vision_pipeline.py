@@ -145,6 +145,18 @@ class TestTick:
         pipe.tick()
         assert len(seen) == 1
 
+    def test_on_tick回调异常不丢检测结果(self):
+        pipe = make_pipeline([full_kit(P1)])
+
+        def fail(_result):
+            raise RuntimeError("observer unavailable")
+
+        pipe.on_tick = fail
+        result = pipe.tick()
+        assert result is not None
+        assert result.vision.headcount == 1
+        assert pipe.snapshot()["frames"] == 1
+
     def test_snapshot结构(self):
         pipe = make_pipeline([full_kit(P1)])
         pipe.tick()

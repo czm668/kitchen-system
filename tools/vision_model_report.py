@@ -167,10 +167,28 @@ def report(data: dict[str, Any]) -> str:
         "",
         "## 四、已知边界（答辩必须主动说明）",
         "",
-        f"- **{', '.join(b['unvalidated_classes'])} 两类无独立验证样本**：{b['reason']}",
+        f"- **v1 历史基线：{', '.join(b['unvalidated_classes'])} 两类无独立验证样本**：{b['reason']}",
         f"- 口径：{b['presentation_rule']}",
-        "- 真机/半实物证据仍为 0 条；本报告只证明'训练阶段在验证集上的指标'，不等于厨房现场实测。",
+        "- 当前活性模型为 kitchen-v1 回退：旧 v4 已撤销，clean v4 phone AP50 未达冻结阈值，OV3660 真机未验证。",
+        "- 真机/半实物边界：T13–T20 有局部真实器件低压功能证据，完整半实物验收与整机真机仍为 0；本报告不等于厨房现场实测。",
         "",
+    ]
+    remediation = data.get("data_remediation")
+    if remediation:
+        lines += [
+            "### 2026-11-27 跨 split 同字节污染整改",
+            "",
+            f"- 原集 {remediation['source_counts']}；清分后 {remediation['clean_counts']}；"
+            f"删除 {remediation['removed_counts']}。",
+            f"- 跨 split 重复组 {remediation['cross_split_groups']}，分组为 "
+            f"{remediation['cross_split_combinations']}；规则固定 test > val > train。",
+            f"- clean val 六类实例：{remediation['clean_val_instances']}；"
+            f"当前活性模型 {remediation['active_model']}，clean v4 裁决 "
+            f"{remediation['clean_v4_verdict']}。",
+            f"- 审计：{remediation['audit']}；旧 v4 指标一律作为失效历史，不得引用。",
+            "",
+        ]
+    lines += [
         "## 五、改进路径（数据缺口，不是代码缺陷）",
         "",
     ]

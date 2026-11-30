@@ -1,0 +1,139 @@
+{
+  "per_class_AP50": {
+    "person": 0.8798073205721516,
+    "hat": 0.9410327083714182,
+    "mask": 0.900317060904361,
+    "uniform": 0.8121656368989727,
+    "cigarette": 0.9644156894046525,
+    "phone": 0.10359366706221573
+  },
+  "raw_per_class_AP50_placeholders": {
+    "person": 0.8798073205721516,
+    "hat": 0.9410327083714182,
+    "mask": 0.900317060904361,
+    "uniform": 0.8121656368989727,
+    "cigarette": 0.9644156894046525,
+    "phone": 0.10359366706221573
+  },
+  "uninterpretable_classes": [],
+  "orig4_mean_AP50": 0.92139,
+  "criteria": {
+    "c1_orig4_ge_0.90": {
+      "pass": true,
+      "value": 0.92139,
+      "threshold": 0.9,
+      "interpretable": true
+    },
+    "c2_uniform_ge_0.60": {
+      "pass": true,
+      "value": 0.8121656368989727,
+      "threshold": 0.6,
+      "interpretable": true
+    },
+    "c3_phone_ge_0.30": {
+      "pass": false,
+      "value": 0.10359366706221573,
+      "threshold": 0.3,
+      "interpretable": true
+    }
+  },
+  "verdict": "FAIL",
+  "action": "留档 clean run、回退 kitchen-v1、退回数据补充方案",
+  "v3_baseline": {
+    "orig4_mean_AP50": 0.92722,
+    "uniform_AP50": 0.69597,
+    "phone_AP50": 0.01053
+  },
+  "evaluation_dataset": {
+    "val_yaml": "fixtures/vision_dataset_clean.yaml",
+    "root": "datasets/vcln",
+    "val_images": 3254,
+    "class_instances": {
+      "val_images": 3254,
+      "instances": {
+        "person": 1383,
+        "hat": 7414,
+        "mask": 331,
+        "uniform": 54,
+        "cigarette": 89,
+        "phone": 20
+      },
+      "images": {
+        "person": 546,
+        "hat": 2703,
+        "mask": 75,
+        "uniform": 42,
+        "cigarette": 64,
+        "phone": 19
+      }
+    }
+  },
+  "overall": {
+    "mAP50": 0.7668886805356285,
+    "mAP50-95": 0.5153352564683812,
+    "precision": 0.7338902470890418,
+    "recall": 0.7767332111126463,
+    "fitness": 0.5153352564683812
+  },
+  "per_class_metrics": {
+    "person": {
+      "precision": 0.7562046834908844,
+      "recall": 0.8944323933477947,
+      "AP50": 0.8798073205721516,
+      "AP50-95": 0.5878091971567481
+    },
+    "hat": {
+      "precision": 0.9053042495544038,
+      "recall": 0.9161046668465066,
+      "AP50": 0.9410327083714182,
+      "AP50-95": 0.5715737960867071
+    },
+    "mask": {
+      "precision": 0.9228257175770468,
+      "recall": 0.851963746223565,
+      "AP50": 0.900317060904361,
+      "AP50-95": 0.6038371697324949
+    },
+    "uniform": {
+      "precision": 0.6615990815392101,
+      "recall": 0.8703703703703703,
+      "AP50": 0.8121656368989727,
+      "AP50-95": 0.5017146316730197
+    },
+    "cigarette": {
+      "precision": 0.8274757345034046,
+      "recall": 0.9775280898876404,
+      "AP50": 0.9644156894046525,
+      "AP50-95": 0.7696797332088179
+    },
+    "phone": {
+      "precision": 0.32993201586930215,
+      "recall": 0.15,
+      "AP50": 0.10359366706221573,
+      "AP50-95": 0.05739701095249935
+    }
+  },
+  "ap_class_index": [
+    0.0,
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "speed_ms": {
+    "preprocess": 0.14548494161083428,
+    "inference": 1.5395035648369892,
+    "loss": 0.0003910878824600154,
+    "postprocess": 0.7460862323386783
+  },
+  "weights_sha256": "87f6fd8f28d2dbf340237887d40143a11b1a94e853c268f5f16c75918d6e1aa6",
+  "test_class_instances": {
+    "person": 1474,
+    "hat": 8350,
+    "mask": 326,
+    "uniform": 0,
+    "cigarette": 83,
+    "phone": 0
+  }
+}

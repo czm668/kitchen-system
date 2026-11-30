@@ -1,0 +1,103 @@
+{
+  "schema": "vision-run-manifest-v1",
+  "created_at": "2026-11-28T10:48:46.050892+00:00",
+  "command": [
+    "tools/vision_phone_finetune.py",
+    "eval",
+    "--current-clean-binding"
+  ],
+  "seed": 2026,
+  "deterministic": true,
+  "imgsz": 416,
+  "epochs": 30,
+  "package_versions": {
+    "python": "3.11.9",
+    "ultralytics": "8.4.203",
+    "torch": "2.6.0+cu124",
+    "numpy": "2.2.6"
+  },
+  "inputs": [
+    {
+      "path": "weights/kitchen.pt",
+      "sha256": "c7feb50598853642192bdabc602a29e431280601669c95ee5c9e88c8acda18b8"
+    },
+    {
+      "path": "fixtures/vision_dataset_phone_os.yaml",
+      "sha256": "254799a99ab3c0aad542f620e412bd7ddff3b76b3cf60c745ea86a9eca909380"
+    },
+    {
+      "path": "fixtures/vision_dataset_clean.yaml",
+      "sha256": "6bc66566847f29201ecc643ca24c8f1936636d612c4d957d6641f1a371bcd95c"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "runs/vision/kitchen-v4-clean/weights/best.pt",
+      "sha256": "87f6fd8f28d2dbf340237887d40143a11b1a94e853c268f5f16c75918d6e1aa6"
+    },
+    {
+      "path": "runs/vision/kitchen-v4-clean/weights/last.pt",
+      "sha256": "7d0e4e60039187035f6cb3e9bdcd0a944e33d47a6e0e59d2603414f76b76d615"
+    },
+    {
+      "path": "runs/vision/kitchen-v4-clean/results.csv",
+      "sha256": "429f931ec6b68fef6738ac42ac22143822fd62bb48efa6104a0c0fab45f8b004"
+    },
+    {
+      "path": "runs/vision/kitchen-v4-clean/verdict.json",
+      "sha256": "95083379b4bad62ea3375d3bee9c3dd0e05b769f8e8ea2c2f062aaafba96fe25"
+    }
+  ],
+  "validation": {
+    "root": "datasets/vcln",
+    "file_count": 6508,
+    "tree_sha256": "1857f7cd6d239ace40579d2e3557b6bed3fd525aef221c332103349a790d948c"
+  },
+  "data_gate": {
+    "schema": "vision-clean-train-gate-v1",
+    "ok": true,
+    "errors": [],
+    "data_yaml": "fixtures/vision_dataset_phone_os.yaml",
+    "val_yaml": "fixtures/vision_dataset_clean.yaml",
+    "source_clean": "datasets/vcln",
+    "target_vpo": "datasets/vpo",
+    "scans": {
+      "source_clean": {
+        "counts": {
+          "train": 16969,
+          "val": 3254,
+          "test": 3566
+        },
+        "cross_split_duplicates": []
+      },
+      "target_vpo": {
+        "counts": {
+          "train": 17392,
+          "val": 3254,
+          "test": 3566
+        },
+        "cross_split_duplicates": []
+      }
+    },
+    "clean_val_test_cross_split_duplicates": [],
+    "clean_val_class_instances": {
+      "val_images": 3254,
+      "instances": {
+        "person": 1383,
+        "hat": 7414,
+        "mask": 331,
+        "uniform": 54,
+        "cigarette": 89,
+        "phone": 20
+      },
+      "images": {
+        "person": 546,
+        "hat": 2703,
+        "mask": 75,
+        "uniform": 42,
+        "cigarette": 64,
+        "phone": 19
+      }
+    }
+  }
+}

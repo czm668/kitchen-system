@@ -5,7 +5,7 @@
 1. 类别顺序与 models.CLASSES 一致（改顺序 = 帽子认成手机）；
 2. train/val/test 三集图片与标注齐全；
 3. train 的 phone 实例数达到过采样目标（占比显著提升）；
-4. val/test 与原数据集逐文件名一致（冻结，未泄漏副本）。
+4. val/test 与清分源 datasets/vcln 逐文件名/字节一致（冻结，未泄漏副本）。
 
 需要训练环境 Python（见 tools/vision_repro.py）：
     D:/liulan1/毕设/.local/python311/python.exe tools/vision_phone_oversample_verify.py
@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from kitchen.vision.models import CLASSES                            # noqa: E402
 from vision_phone_oversample import (                                 # noqa: E402
     DST, SRC, NEW_YAML, AUDIT, find_phone_images, parse_label_lines,
+    scan_image_duplicates, _sha256,
 )
 
 
@@ -75,16 +76,47 @@ def static_checks() -> dict:
               audit["train_phone_ratio"] >= 0.02,
               f"占比 {audit['train_phone_ratio']:.2%}")
 
-    # 4. val/test 文件名与原集一致（冻结）
-    for split in ("val", "test"):
-        src_stems = {p.stem for p in (SRC / "images" / split).iterdir()
-                     if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
-        dst_stems = {p.stem for p in (DST / "images" / split).iterdir()
-                     if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
-        check(f"{split} 与原集文件集合一致（冻结）", src_stems == dst_stems,
-              f"src={len(src_stems)}, dst={len(dst_stems)}, 差集={len(src_stems ^ dst_stems)}")
+    # 4. 源/目标图片字节都不能跨 split 重复（ train 内部重复允许 ）
+    src_dups = scan_image_duplicates(SRC)
+    dst_dups = scan_image_duplicates(DST)
+    check("源数据集无跨 split 重复图片内容",
+          not src_dups["cross_split_duplicates"],
+          f"重复组 {len(src_dups['cross_split_duplicates'])}")
+    check("目标数据集无跨 split 重复图片内容",
+          not dst_dups["cross_split_duplicates"],
+          f"重复组 {len(dst_dups['cross_split_duplicates'])}")
 
-    # 5. test 无 phone 副本泄漏（文件名不应有 pos 前缀）
+    # 5. val/test 文件名与字节都与原集一致（冻结，不允许同内容换名注入）
+    for split in ("val", "test"):
+        src_hashes = {
+            p.stem: _sha256(p) for p in (SRC / "images" / split).iterdir()
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png")
+        }
+        dst_hashes = {
+            p.stem: _sha256(p) for p in (DST / "images" / split).iterdir()
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png")
+        }
+        check(f"{split} 与原集文件集合一致（冻结）", src_hashes.keys() == dst_hashes.keys(),
+              f"src={len(src_hashes)}, dst={len(dst_hashes)}, "
+              f"差集={len(src_hashes.keys() ^ dst_hashes.keys())}")
+        mismatch = sorted(
+            stem for stem in src_hashes.keys() & dst_hashes.keys()
+            if src_hashes[stem] != dst_hashes[stem]
+        )
+        check(f"{split} 与原集图片字节 SHA-256 一致", not mismatch,
+              f"不一致 {len(mismatch)} 个：{mismatch[:3]}")
+        src_labels = {
+            p.stem: _sha256(p) for p in (SRC / "labels" / split).glob("*.txt")
+        }
+        dst_labels = {
+            p.stem: _sha256(p) for p in (DST / "labels" / split).glob("*.txt")
+        }
+        check(f"{split} 与清分源标注字节 SHA-256 一致",
+              src_labels.keys() == dst_labels.keys() and
+              all(src_labels[stem] == dst_labels[stem] for stem in src_labels),
+              f"src={len(src_labels)}, dst={len(dst_labels)}")
+
+    # 6. test 无 phone 副本泄漏（文件名不应有 pos 前缀）
     leaked = [p.name for p in (DST / "images" / "test").iterdir() if p.name.startswith("pos")]
     check("test 无过采样副本泄漏", not leaked, f"泄漏 {len(leaked)} 个")
 
@@ -118,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     rep = static_checks()
     print("== 静态校验 ==")
     for c in rep["checks"]:
-        print(f"  {'✓' if c['pass'] else '✗'} {c['name']}" + (f"  [{c['detail']}]" if c["detail"] else ""))
+        print(f"  {'PASS' if c['pass'] else 'FAIL'} {c['name']}" + (f"  [{c['detail']}]" if c["detail"] else ""))
     print(f"结论：{'PASS' if rep['ok'] else 'FAIL'}")
 
     ultr = ultralytics_checks()

@@ -8,9 +8,11 @@ YoloDetector 的惰性加载与 detect 输出契约。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from vision_support import frame
@@ -112,6 +114,54 @@ class TestScriptedDetector:
 
 
 class TestYoloDetector:
+    def test_active_manifest_factory_uses_verified_model_provenance(self, monkeypatch):
+        from kitchen.ai.vision_manifest import load_active_manifest
+
+        manifest = load_active_manifest()
+        detector = YoloDetector.from_active_manifest(conf=0.3, device="cpu")
+        assert detector.weights == str(manifest["weights_path"])
+        assert detector.imgsz == manifest["imgsz"]
+        assert detector.names == tuple(manifest["class_names"])
+        assert detector.version == f"{manifest['model']}:{manifest['weights_sha256'][:12]}"
+        assert detector._model is None
+
+        loaded = []
+
+        class FakeYOLO:
+            def __init__(self, path):
+                loaded.append(Path(path).read_bytes())
+
+        fake = types.ModuleType("ultralytics")
+        fake.YOLO = FakeYOLO
+        monkeypatch.setitem(sys.modules, "ultralytics", fake)
+        detector._load()
+        assert loaded == [Path(detector.weights).read_bytes()]
+        assert detector.version == f"{manifest['model']}:{manifest['weights_sha256'][:12]}"
+
+    def test_active_manifest_rejects_weight_replaced_before_lazy_load(self, monkeypatch, tmp_path):
+        from kitchen.ai import vision_manifest
+
+        weights = tmp_path / "kitchen.pt"
+        weights.write_bytes(b"verified")
+        manifest = {
+            "weights_path": weights,
+            "weights_sha256": hashlib.sha256(b"verified").hexdigest(),
+            "imgsz": 416,
+            "class_names": ["person"],
+            "model": "kitchen-v1",
+        }
+        monkeypatch.setattr(vision_manifest, "load_active_manifest", lambda: manifest)
+        detector = YoloDetector.from_active_manifest()
+        weights.write_bytes(b"tampered")
+        called = []
+        fake = types.ModuleType("ultralytics")
+        fake.YOLO = lambda path: called.append(path)
+        monkeypatch.setitem(sys.modules, "ultralytics", fake)
+
+        with pytest.raises(VisionError, match="哈希已漂移"):
+            detector._load()
+        assert called == []
+
     def test_构造不触发import(self):
         # 真机环境没装 ultralytics，构造也必须成功（惰性）
         det = YoloDetector("weights/kitchen.pt")

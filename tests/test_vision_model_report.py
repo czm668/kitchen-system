@@ -118,6 +118,10 @@ class TestReport:
         assert "不等于厨房现场实测" in md
         assert "0.643" in md
 
-    def test_报告不声称六类全过(self, metrics):
+    def test_报告不声称旧v4有效或v1六类全过(self, metrics):
         md = report(metrics)
-        assert "不得声称 6 类全部通过验证" in md
+        assert "当前活性模型为 kitchen-v1 回退" in md
+        assert "旧 v4 已撤销" in md
+        assert "clean v4 phone AP50 未达冻结阈值" in md
+        assert "旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销" in md
+        assert "active_vision_model.json" in md
