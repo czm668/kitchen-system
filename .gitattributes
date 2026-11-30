@@ -8,6 +8,7 @@ Dockerfile text eol=lf
 .env.example text eol=lf
 *.py text eol=lf
 *.toml text eol=lf
+migrations/*.sql text eol=lf
 
 # 受控视觉资产的 SHA-256 按字节计算；历史 evidence JSON 保留原始换行字节。
 fixtures/vision_dataset*.yaml text eol=lf
