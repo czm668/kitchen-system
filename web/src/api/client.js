@@ -63,56 +63,55 @@ export function setToken(token) {
  */
 export async function request(method, path, body) {
   const controller = new AbortController()
-  // 超时必须自己实现：`fetch` 没有内置超时，网络半死时请求会挂到浏览器放弃为止，
-  // 页面表现就是「一直在转圈」
+  // 超时必须覆盖 headers 和 body 的完整读取；只在 fetch 返回时清理会让
+  // 「响应头到了、body 永久停滞」的请求一直占用页面的 busy 状态。
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   const headers = { Accept: 'application/json' }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
-  let response
   try {
-    response = await fetch(path, {
+    const response = await fetch(path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     })
+    let payload = null
+    const text = await response.text()
+    if (text) {
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        // 非 JSON 响应（比如代理返回的 HTML 错误页）：保留原文前 200 字，
+        // 否则排查时只知道「解析失败」，不知道服务端到底说了什么
+        throw new ApiError(response.status, `服务端返回了非 JSON 内容：${text.slice(0, 200)}`)
+      }
+    }
+
+    if (response.status === 401) {
+      setToken('')
+      listeners.forEach((fn) => fn())
+      throw new ApiError(401, payload?.detail || '登录已过期，请重新登录', payload?.error)
+    }
+    if (!response.ok || payload?.ok === false) {
+      throw new ApiError(
+        response.status,
+        payload?.detail || `请求失败（${response.status}）`,
+        payload?.error,
+      )
+    }
+    return payload ? payload.data : null
   } catch (err) {
-    clearTimeout(timer)
+    if (err instanceof ApiError) throw err
     if (err.name === 'AbortError') {
       throw new ApiError(0, `请求超时（${TIMEOUT_MS / 1000} 秒），设备可能不在线`)
     }
     throw new ApiError(0, '无法连接到服务端，请检查网络或后端是否启动')
+  } finally {
+    clearTimeout(timer)
   }
-  clearTimeout(timer)
-
-  let payload = null
-  const text = await response.text()
-  if (text) {
-    try {
-      payload = JSON.parse(text)
-    } catch {
-      // 非 JSON 响应（比如代理返回的 HTML 错误页）：保留原文前 200 字，
-      // 否则排查时只知道「解析失败」，不知道服务端到底说了什么
-      throw new ApiError(response.status, `服务端返回了非 JSON 内容：${text.slice(0, 200)}`)
-    }
-  }
-
-  if (response.status === 401) {
-    setToken('')
-    listeners.forEach((fn) => fn())
-    throw new ApiError(401, payload?.detail || '登录已过期，请重新登录', payload?.error)
-  }
-  if (!response.ok || payload?.ok === false) {
-    throw new ApiError(
-      response.status,
-      payload?.detail || `请求失败（${response.status}）`,
-      payload?.error,
-    )
-  }
-  return payload ? payload.data : null
 }
 
 export const api = {

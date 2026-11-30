@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""A7 管理端 Web 验收自检：**八个页面各自的数据链路是否真的通**。
+"""A7 管理端 Web 验收自检：**十二个页面各自的数据链路是否真的通**。
 
 答辩前跑一遍比「打开浏览器逐个点」更可靠，因为页面打开时是空表格还是
 「接口 500」，肉眼看起来都只是「没数据」。
@@ -7,7 +7,7 @@
 它做四件事：
 
 1. 构建产物（`web/dist`）在不在，`index.html` 引用的每个资源是否真的存在；
-2. 八个页面用到的每个只读接口，逐个直调并检查必需字段；
+2. 十二个页面用到的每个只读接口，逐个直调并检查必需字段；
 3. 每个写接口确认已被登记（不实际执行，避免改坏演示数据）；
 4. 打印一张「页面 → 接口 → 状态」的表，出问题的地方退出码非 0。
 
@@ -24,7 +24,10 @@ import argparse
 import json
 import re
 import sys
+import tempfile
 import time
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +58,21 @@ PAGES: tuple[tuple[str, str, tuple[str, tuple[str, ...]]], ...] = (
     ("远程控制与参数", "control", ("/api/params", ("rules", "demo_map")),
                        ("/api/meta", ("actions", "metrics")),
                        ("/api/audit", ("entries",))),
+    ("资质与凭证", "credential", ("/api/compliance/checklist", ("overall", "items")),
+                             ("/api/compliance/runs", ("runs", "snapshots")),
+                             ("/api/batches", ("batches",))),
+    ("经营账本", "finance", ("/api/finance/overview", ("revenue", "trend", "cost_coverage")),
+                        ("/api/finance/entries", ("entries",)),
+                        ("/api/finance/dishes", ("dishes",)),
+                        ("/api/finance/overhead", ("date", "total")),
+                        ("/api/finance/ai-runs", ("runs",))),
+    ("客诉与补偿", "guest", ("/api/guest/overview", ("by_state", "ai")),
+                        ("/api/guest/complaints", ("complaints",)),
+                        ("/api/guest/llm-runs", ("runs",)),
+                        ("/api/guest/quality", ("csat", "feedback_count"))),
+    ("AI 中枢", "ai", ("/api/ai/overview", ("provider", "scenarios", "totals")),
+                    ("/api/ai/runs", ("runs",)),
+                    ("/api/ai/burden", ("base", "metrics", "red_line"))),
 )
 
 #: 写接口清单：只检查「路由在不在」，不真的执行（会把演示数据改坏）。
@@ -116,6 +134,16 @@ def check_dist(check: Checker) -> None:
     check.add("dist", "资源引用", bool(assets), f"{len(assets)} 个")
     missing = [path for path in assets if not (DIST / path.lstrip("/")).is_file()]
     check.add("dist", "资源文件齐全", not missing, str(missing) if missing else "")
+    # 生产 bundle 不得携带演示凭证/账号清单。只查登录页主 chunk，避免业务测试夹具误伤。
+    entry_scripts = re.findall(r'<script[^>]+src="(/assets/[^"]+\.js)"', html)
+    bundle = "\n".join(
+        (DIST / path.lstrip("/")).read_text(encoding="utf-8")
+        for path in entry_scripts if (DIST / path.lstrip("/")).is_file()
+    )
+    leaked = [word for word in ("kitchen2026", "lead01", "点一行填入", "autologin")
+              if word in bundle]
+    check.add("dist", "生产产物无演示凭证", not leaked,
+              "" if not leaked else f"发现：{leaked}；演示请构建 dist-demo")
     # 源码改了没重建，产物仍「齐全」，旧检查会假绿。这里按 mtime 兜一层：
     # dist 只是检查用产物（不入库），所以开发机/CI 都必须先 build。
     src_dir = WEB / "src"
@@ -135,12 +163,14 @@ def check_views(check: Checker) -> None:
     print("\n② 页面文件")
     app = (WEB / "src" / "App.vue").read_text(encoding="utf-8")
     routes = re.findall(r"\{ key: '(\w+)', path: '#/(\w+)'", app)
-    check.add("views", "路由条数", len(routes) >= 8, f"{len(routes)} 条")
-    imported = re.findall(r"from '\./views/(\w+)\.vue'", app)
+    check.add("views", "路由条数", len(routes) >= 12, f"{len(routes)} 条")
+    imported = sorted(set(re.findall(
+        r"(?:from\s+'\./views/|import\('\./views/)(\w+)\.vue'", app)))
     missing = [name for name in imported
                if not (WEB / "src" / "views" / f"{name}.vue").is_file()]
-    check.add("views", "视图文件齐全", not missing,
-              f"{len(imported)} 个" if not missing else str(missing))
+    check.add("views", "视图文件齐全", len(imported) >= 12 and not missing,
+              f"{len(imported)} 个" if len(imported) >= 12 and not missing
+              else f"视图 {len(imported)} 个，缺失 {missing}")
 
 
 def check_apis(check: Checker, server) -> None:
@@ -188,21 +218,11 @@ def check_health(check: Checker, server) -> None:
     check.add("runtime", "降级报告", "degrade" in overview)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="A7 管理端 Web 验收自检")
-    parser.add_argument("--serve", action="store_true", help="检查完起本地服务（默认 8848）")
-    parser.add_argument("--port", type=int, default=8848)
-    parser.add_argument("--json", action="store_true", help="只输出 JSON")
-    parser.add_argument("--quiet", action="store_true")
-    args = parser.parse_args()
-
+def _run_checks(state, args, check: Checker) -> int:
     verbose = not args.quiet and not args.json
-    check = Checker(verbose=verbose)
-
-    state = AppState(config=AppStateConfig(var_dir=ROOT / ".local" / "web-check"))
     # 先造演示订单：**空表也能通过「字段齐全」的检查**，但「订单页是空的」
-    # 和「订单页打不开」在答辩现场看起来一样糟。所以这里和 `server.py` 的
-    # 启动路径保持一致，看到的是有数据的样子。
+    # 和「订单页打不开」在答辩现场看起来一样糟。所以这里和 `server.py`
+    # 的启动路径保持一致，看到的是有数据的样子。
     try:
         state.demo.seed_orders()
     except Exception as exc:  # noqa: BLE001 - 种子失败不该让自检整体失败
@@ -215,11 +235,13 @@ def main() -> int:
         print("A7 管理端 Web 验收自检")
         print("=" * 62)
 
-    check_dist(check)
-    check_views(check)
-    check_apis(check, server)
-    check_write_routes(check, server)
-    check_health(check, server)
+    output = nullcontext() if verbose else redirect_stdout(StringIO())
+    with output:
+        check_dist(check)
+        check_views(check)
+        check_apis(check, server)
+        check_write_routes(check, server)
+        check_health(check, server)
 
     if args.json:
         print(json.dumps({"ok": check.ok, "failed": check.bad, "rows": check.rows},
@@ -237,18 +259,39 @@ def main() -> int:
     if args.serve and not check.bad:
         api = ApiServer(state, port=args.port, secret="web-check",
                         static_dir=DIST if DIST.is_dir() else None)
-        api.start()
-        print(f"\n服务已启动：http://127.0.0.1:{api.port}/  （Ctrl+C 退出）")
-        print("演示账号：admin / kitchen2026（组长 lead01、厨师 chef01、只读 guest）")
         try:
+            api.start()
+            if verbose:
+                print(f"\n服务已启动：http://127.0.0.1:{api.port}/  （Ctrl+C 退出）")
+                print("演示账号：admin / kitchen2026（组长 lead01、厨师 chef01、只读 guest）")
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
-            api.stop()
+            pass
         finally:
-            state.stop()
+            api.stop()
 
     return 0 if check.bad == 0 else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="A7 管理端 Web 验收自检")
+    parser.add_argument("--serve", action="store_true", help="检查完起本地服务（默认 8848）")
+    parser.add_argument("--port", type=int, default=8848)
+    parser.add_argument("--json", action="store_true", help="只输出 JSON")
+    parser.add_argument("--quiet", action="store_true")
+    args = parser.parse_args()
+    if args.serve and args.json:
+        parser.error("--json 不能与 --serve 同时使用")
+
+    check = Checker(verbose=not args.quiet and not args.json)
+    # 自检不应复用上次运行的 WAL；临时目录同时保证失败路径也释放文件句柄。
+    with tempfile.TemporaryDirectory(prefix="kitchen-web-check-") as temp_dir:
+        state = AppState(config=AppStateConfig(var_dir=Path(temp_dir)))
+        try:
+            return _run_checks(state, args, check)
+        finally:
+            state.stop()
 
 
 if __name__ == "__main__":

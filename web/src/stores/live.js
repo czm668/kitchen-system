@@ -36,6 +36,45 @@ export const live = reactive({
 let stream = null
 let refreshTimer = null
 let inflight = false
+let refreshQueued = false
+let refreshGeneration = 0
+const eventListeners = new Set()
+const stateListeners = new Set()
+
+/** 页面订阅业务事件；返回退订函数。隐藏页面由 hook 决定是否处理。 */
+export function subscribeEvents(fn) {
+  if (typeof fn !== 'function') return () => {}
+  eventListeners.add(fn)
+  return () => eventListeners.delete(fn)
+}
+
+/** 连接状态变化（live / reconnecting / polling / offline）用于断线补齐。 */
+export function subscribeConnection(fn) {
+  if (typeof fn !== 'function') return () => {}
+  stateListeners.add(fn)
+  return () => stateListeners.delete(fn)
+}
+
+function eventKey(event) {
+  if (event.seq != null) return `seq:${event.seq}`
+  return [event.ts, event.kind, event.event, event.rule_id, event.channel,
+    event.id, event.order_no, event.message].map((value) => value ?? '').join('|')
+}
+
+function mergeEvents(rows) {
+  const merged = new Map()
+  for (const event of rows) {
+    const key = eventKey(event)
+    if (!merged.has(key)) merged.set(key, event)
+  }
+  for (const event of live.events) {
+    const key = eventKey(event)
+    if (!merged.has(key)) merged.set(key, event)
+  }
+  live.events.splice(0, live.events.length, ...[...merged.values()]
+    .sort((a, b) => (b.seq || 0) - (a.seq || 0))
+    .slice(0, MAX_EVENTS))
+}
 
 /** 合并多次刷新请求：一个 400ms 窗口内只发一次。 */
 function scheduleRefresh() {
@@ -47,28 +86,46 @@ function scheduleRefresh() {
 }
 
 export async function refresh({ silent = false } = {}) {
-  if (inflight) return
+  if (inflight) {
+    // 单飞期间的事件/轮询不能丢：当前快照落地后再补一次最新聚合。
+    refreshQueued = true
+    return
+  }
+  const token = refreshGeneration
   inflight = true
+  refreshQueued = false
   try {
     const data = await api.get('/api/overview')
+    if (token !== refreshGeneration) return
     live.overview = data
+    // 首屏与断线重连都补历史；按事件身份去重，避免 SSE 与快照重复渲染。
+    mergeEvents(data.recent_events || [])
     live.lastUpdate = Date.now()
     live.refreshCount += 1
     live.error = ''
   } catch (err) {
+    if (token !== refreshGeneration) return
     // 静默刷新失败不打断用户正在看的页面，只把错误挂到状态栏
     live.error = err.message || '刷新失败'
     if (!silent) throw err
   } finally {
-    inflight = false
+    if (token === refreshGeneration) {
+      inflight = false
+      if (refreshQueued) {
+        refreshQueued = false
+        refresh({ silent: true }).catch(() => {})
+      }
+    }
   }
 }
 
 function pushEvent(event) {
-  live.events.unshift(event)
-  if (live.events.length > MAX_EVENTS) live.events.length = MAX_EVENTS
+  mergeEvents([event])
   // 任何事件都可能改变聚合快照（新订单、通道变化、降级），统一合并刷新
   scheduleRefresh()
+  eventListeners.forEach((fn) => {
+    try { fn(event) } catch { /* 单个页面订阅失败不影响实时流 */ }
+  })
 }
 
 export function startLive() {
@@ -78,6 +135,9 @@ export function startLive() {
     onState: (state, note) => {
       live.connection = state
       live.connectionNote = note
+      stateListeners.forEach((fn) => {
+        try { fn(state, note) } catch { /* 单个页面订阅失败不影响实时流 */ }
+      })
     },
     onPoll: async () => {
       await refresh({ silent: true })
@@ -88,6 +148,10 @@ export function startLive() {
 }
 
 export function stopLive() {
+  // 作废在途快照；旧请求的 finally 不得影响之后重新启动的新会话。
+  refreshGeneration += 1
+  refreshQueued = false
+  inflight = false
   if (stream) {
     stream.stop()
     stream = null
@@ -144,6 +208,10 @@ export const channels = computed(() => {
     state: body.state || 'normal',
     sources: body.sources || {},
     reviewers: body.reset_reviewers || [],
+    lastSources: body.last_sources || body.trigger_history || [],
+    changedAt: body.changed_at || null,
+    lastEvent: body.last_event || null,
+    restoreAction: body.restore_action || '',
   }))
 })
 

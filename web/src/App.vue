@@ -15,7 +15,7 @@
  * 的时间和设备判事的时间不一致时，「明明过了半小时为什么还没超时」就成了
  * 无法解释的问题。所以顶栏显示的是 `overview.server_time`，与设备同源。
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
 import DegradeBanner from './components/DegradeBanner.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -28,6 +28,7 @@ import KpiView from './views/KpiView.vue'
 import { auth, bootstrap, can, login, logout, whoami } from './stores/auth'
 import { live, startLive, stopLive, connectionText, trippedGuards, injecting, lastInject } from './stores/live'
 import { fmtInt } from './utils/format'
+import { confirmDirtyLeave, hasDirtyDraft } from './utils/dirtyDraft'
 
 /**
  * 路由表。`group` 只影响侧栏归组，不参与路由匹配。
@@ -81,7 +82,7 @@ const NAV_GROUPS = ROUTES.reduce((acc, item) => {
 }, [])
 
 const DEFAULT_ROUTE = ROUTES[0]
-const activePath = ref(normalizeHash())
+const activePath = ref(window.location.hash || DEFAULT_ROUTE.path)
 const booting = ref(true)
 const theme = ref(localStorage.getItem('kitchen.theme') === 'dark' ? 'dark' : 'light')
 const nowTick = ref(Date.now())
@@ -118,7 +119,14 @@ function asyncView(item) {
   return asyncViews.get(item.key)
 }
 
-const activeView = computed(() => asyncView(active.value))
+const notFound = computed(() => !ROUTES.some((item) => item.path === activePath.value))
+const activeView = computed(() => notFound.value ? {
+  render: () => h('section', { class: 'panel not-found', role: 'alert' }, [
+    h('h1', '页面未找到'),
+    h('p', '当前地址不在系统路由表中。'),
+    h('button', { class: 'btn primary', type: 'button', onClick: () => go(DEFAULT_ROUTE.path) }, '返回总览'),
+  ]),
+} : asyncView(active.value))
 
 /** 悬停/聚焦即预取：鼠标移到菜单上就开始下载，点下去时通常已经到货 */
 function prefetch(item) {
@@ -151,8 +159,10 @@ const signedIn = computed(() => !!auth.session)
  * 退出登录后要把标题改回「登录」：否则页面上已经是登录框，标签页还写着
  * 「经营账本」，演示时最容易被评委指出来。
  */
-watch([active, signedIn], ([item, signed]) => {
-  document.title = signed
+watch([active, signedIn, notFound], ([item, signed, missing]) => {
+  document.title = missing
+    ? '页面未找到 · 后厨智能调度与食安合规管理系统'
+    : signed
     ? `${item.label} · 后厨智能调度与食安合规管理系统`
     : '登录 · 后厨智能调度与食安合规管理系统'
 }, { immediate: true })
@@ -180,14 +190,8 @@ const guardText = computed(() => {
   return list.map((key) => names[key] || key).join(' / ')
 })
 
-function normalizeHash() {
-  const raw = window.location.hash || ''
-  const found = ROUTES.find((item) => item.path === raw)
-  return found ? found.path : DEFAULT_ROUTE.path
-}
-
 function go(path) {
-  if (window.location.hash === path) return
+  if (window.location.hash === path || !confirmDirtyLeave()) return
   window.location.hash = path
 }
 
@@ -201,7 +205,19 @@ function onHashChange() {
    * 所以凡是不以 `#/` 开头的 hash 一律忽略，保持当前页不动。
    */
   if (raw && !raw.startsWith('#/')) return
-  activePath.value = normalizeHash()
+  if (!confirmDirtyLeave()) {
+    // 浏览器后退已经改了 URL；取消时恢复当前路由，但不触发二次 hashchange。
+    window.history.replaceState(null, '', activePath.value || DEFAULT_ROUTE.path)
+    return
+  }
+  activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
+}
+
+function onBeforeUnload(event) {
+  if (hasDirtyDraft()) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
 }
 
 function applyTheme(value) {
@@ -218,6 +234,7 @@ function toggleTheme() {
 }
 
 async function onLogout() {
+  if (!confirmDirtyLeave()) return
   stopLive()
   await logout()
 }
@@ -227,9 +244,9 @@ let clockTimer = null
 onMounted(async () => {
   applyTheme(theme.value)
   window.addEventListener('hashchange', onHashChange)
+  window.addEventListener('beforeunload', onBeforeUnload)
   clockTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
-  // 开发/演示口子（仅限本机访问）：?autologin=1 自动登录演示账号，
-  // ?theme=dark|light 覆盖主题——供无头浏览器截图、演示快进、自动化点检用。
+  // 开发/演示口子：主题覆盖仍仅限本机；自动登录必须由构建开关显式开启。
   const params = new URLSearchParams(window.location.search)
   if (['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
     const themeParam = params.get('theme')
@@ -237,8 +254,10 @@ onMounted(async () => {
       localStorage.setItem('kitchen.theme', themeParam)
       applyTheme(themeParam)
     }
-    if (params.has('autologin')) {
-      try { await login('admin', 'kitchen2026') } catch { /* 失败就走正常登录页 */ }
+    if (import.meta.env.VITE_DEMO_MODE === '1' && params.has('autologin')) {
+      try {
+        await login('admin', import.meta.env.VITE_DEMO_PASSWORD || 'kitchen2026')
+      } catch { /* 失败就走正常登录页 */ }
     }
   }
   // bootstrap 失败也必须落骨架屏，否则启动页永远挂着（网络异常/令牌换失败都会走到这）
@@ -257,6 +276,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onHashChange)
+  window.removeEventListener('beforeunload', onBeforeUnload)
   if (clockTimer) clearInterval(clockTimer)
   stopLive()
 })
@@ -381,7 +401,7 @@ watch(signedIn, (signed) => {
       <DegradeBanner />
 
       <main id="main" class="content scroll" tabindex="-1">
-        <component :is="activeView" :key="active.key" />
+        <component :is="activeView" :key="notFound ? 'not-found' : active.key" @home="go(DEFAULT_ROUTE.path)" />
       </main>
     </div>
 
@@ -603,10 +623,14 @@ watch(signedIn, (signed) => {
   overscroll-behavior: contain;
 }
 
-/* 跳转链接的落点：整块内容区会拿到焦点。这里不给它画焦点环——环会框住整个
-   主区域，而用户的目光此时已经在内容上了；真正的替代反馈是"页面滚到了顶部"。 */
-.content:focus,
-.content:focus-visible { outline: none; box-shadow: none; }
+/* 跳转链接的落点：整块内容区会拿到焦点。用内侧细线标记当前区域，既不框住
+   整屏，也保证键盘用户能看见焦点，而不是只依赖“页面滚到了顶部”。 */
+.content:focus { outline: none; box-shadow: none; }
+.content:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
 
 /* 切页入场：3px 上移 + 淡入，只动 opacity/transform（合成层，不触发重排）。
    刻意压到 180ms——超过 250ms 就会从"顺滑"变成"卡"。reduced-motion 下

@@ -13,7 +13,8 @@ load 事件一触发就拍，异步登录还没完成。CDP 可以「先登录�
     python tools/ui_shot.py --base http://127.0.0.1:18856 \
         --routes overview,tickets,finance --out var/ui-shots
 
-服务需已启动；登录用演示账号 admin/kitchen2026。
+服务需已启动；登录用演示账号 admin/kitchen2026。自动截图须使用
+`npm run build:demo` 生成的 dist-demo；生产 dist 不支持 autologin。
 """
 from __future__ import annotations
 
@@ -31,16 +32,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-
-
-def _recv_exact(sock: socket.socket, count: int) -> bytes:
-    data = b""
-    while len(data) < count:
-        chunk = sock.recv(count - len(data))
-        if not chunk:
-            raise ConnectionError("CDP 连接被关闭")
-        data += chunk
-    return data
 
 
 class CDP:
@@ -63,38 +54,51 @@ class CDP:
             response += self.sock.recv(4096)
         if b" 101 " not in response.split(b"\r\n", 1)[0]:
             raise ConnectionError(response[:200].decode("latin-1", "replace"))
+        _, _, remainder = response.partition(b"\r\n\r\n")
+        self._buffer = remainder
         self._id = 0
 
-    def _send(self, text: str) -> None:
+    def _read_exact(self, count: int) -> bytes:
+        while len(self._buffer) < count:
+            chunk = self.sock.recv(count - len(self._buffer))
+            if not chunk:
+                raise ConnectionError("CDP 连接被关闭")
+            self._buffer += chunk
+        data, self._buffer = self._buffer[:count], self._buffer[count:]
+        return data
+
+    def _send(self, text: str, opcode: int = 0x1) -> None:
         data = text.encode("utf-8")
         mask = os.urandom(4)
         n = len(data)
+        first = 0x80 | opcode  # FIN + 文本帧或 pong 控制帧
         if n < 126:
-            header = bytes([0x81, 0x80 | n])
+            header = bytes([first, 0x80 | n])
         elif n < 65536:
-            header = bytes([0x81, 0x80 | 126]) + struct.pack(">H", n)
+            header = bytes([first, 0x80 | 126]) + struct.pack(">H", n)
         else:
-            header = bytes([0x81, 0x80 | 127]) + struct.pack(">Q", n)
+            header = bytes([first, 0x80 | 127]) + struct.pack(">Q", n)
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
         self.sock.sendall(header + mask + masked)
 
     def _recv(self) -> str:
         chunks: list[bytes] = []
         while True:
-            head = _recv_exact(self.sock, 2)
+            head = self._read_exact(2)
             fin = bool(head[0] & 0x80)
             opcode = head[0] & 0x0F
             masked = bool(head[1] & 0x80)
             length = head[1] & 0x7F
             if length == 126:
-                length = struct.unpack(">H", _recv_exact(self.sock, 2))[0]
+                length = struct.unpack(">H", self._read_exact(2))[0]
             elif length == 127:
-                length = struct.unpack(">Q", _recv_exact(self.sock, 8))[0]
-            mask = _recv_exact(self.sock, 4) if masked else b""
-            data = _recv_exact(self.sock, length) if length else b""
+                length = struct.unpack(">Q", self._read_exact(8))[0]
+            mask = self._read_exact(4) if masked else b""
+            data = self._read_exact(length) if length else b""
             if mask:
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-            if opcode == 0x9:  # ping → pong
+            if opcode == 0x9:  # 浏览器会等 pong 再继续，不回复会让 Page.enable 超时
+                self._send(data.decode("latin-1"), opcode=0xA)
                 continue
             if opcode in (0x0, 0x1, 0x2):
                 chunks.append(data)

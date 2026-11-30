@@ -4,6 +4,9 @@
 > 对应任务：`05_系统记录/20261112_全项目流程任务清单.md` 的 **A7-01 ~ A7-09**
 > 上游依赖：`01_系统总体架构.md`（五域分层）、`04_功能规格与联动阈值.md`（17 条功能判据）
 > 代码落点：`src/kitchen/api/`（10 模块）+ `web/`（Vue3 工程）
+>
+> **规模口径**：本章 A7 的 8 页 / 43 条 JSON 接口范围是**阶段历史快照，非当前规模**。
+> 当前管理端为 12 个业务页（另登录页），全系统共 118 个 HTTP 接口（主 67 + 扩展 51）。
 
 ---
 
@@ -42,7 +45,7 @@ A7 的验收原文是「**8 个页面全部可用，数据来自真实链路或�
    │  GET /api/stream     ← SSE，snapshot + 增量事件
    ▼
 ApiServer  (ThreadingHTTPServer，标准库)
-   ├── Router        路由表 + 权限校验（27 条 JSON 接口）
+   ├── Router        路由表 + 权限校验（A7 时点 27 条；当前全系统 118 个 HTTP 接口）
    ├── 静态托管       web/dist + SPA fallback + 防路径穿越
    ├── SSE 分支       不走 Router，长连接写流
    └── 限流/登录锁定   同 IP 失败 5 次锁 5 分钟
@@ -98,8 +101,8 @@ AppState（线程安全的门面）
 
 ## 四、数据通道：一个聚合快照 + 一路事件流
 
-九个页面如果各拉三四个接口，切一次页面就是十几次往返；现场 wifi 2~5Mbps、延迟抖动大，
-页面会明显「一顿一顿」。所以：
+当前十二个业务页如果各拉三四个接口，切一次页面就是十几次往返；现场 wifi 2~5Mbps、
+延迟抖动大，页面会明显「一顿一顿」。所以：
 
 | 通道 | 内容 | 频率 |
 |---|---|---|
@@ -131,13 +134,13 @@ AppState（线程安全的门面）
 
 ---
 
-## 六、接口契约（43 条 JSON + 1 条 SSE）
+## 六、接口契约（A7 阶段历史快照：43 条 JSON + 1 条 SSE；当前全系统 118 个 HTTP 接口）
 
 **只读**
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/overview` | 登录 | 九页共用聚合快照 |
+| GET | `/api/overview` | 登录 | 当前十二个业务页共用聚合快照 |
 | GET | `/api/health` | 匿名 | 探活（供反代/演示脚本） |
 | GET | `/api/meta` | 登录 | 遥测口径、状态枚举、动作清单、角色 |
 | GET | `/api/degrade` | 登录 | 降级报告（三端文案） |
@@ -206,7 +209,7 @@ AppState（线程安全的门面）
 3. **字段**：直调接口，断言页面渲染依赖的字段全在（`params.demo_map.rows` 的 5 个键、
    `meta.actions` 的 5 个键、`overview` 的 11 个分块……）；
 4. **图标**：把 `<Icon name="x">` 与 `PATHS` 的键做集合比对；
-5. **壳层**：8 条路由、视图文件、`index.html` 挂载点。
+5. **壳层**：A7 时点为 8 条业务路由；当前为 12 个业务页（另登录页）、视图文件与 `index.html` 挂载点。
 
 这套测试写完当场抓到 **3 个真实缺口**：工位页没有「上灶/释放」入口（甘特的空态文案却在说
 「点『上灶』」）、资质页没有刷卡准入入口、`ControlView` 的审计字段写成 `entry.at`（后端给的是
@@ -261,7 +264,8 @@ python -m kitchen.api.server --port 8848 --static web/dist
 | 项 | dev | prod |
 |---|---|---|
 | CORS | `--allow-origin http://127.0.0.1:5173` | **不开**（同源托管 dist） |
-| 账号口令 | 默认 `kitchen2026` | 必须设 `KITCHEN_ADMIN_PASSWORD` 或 `KITCHEN_ACCOUNTS` |
+| 账号口令 | 内置演示账号（见 web/.env.demo） | 必须设 `KITCHEN_ENV=production` + 完整 `KITCHEN_ACCOUNTS`；缺失或非法拒绝启动 |
+| 前端构建 | `npm run build:demo` → `dist-demo`（演示水印/账号） | `npm run build` → `dist`（不含演示凭证与自动登录） |
 | 监听地址 | `127.0.0.1` | 内网 `0.0.0.0` 或反代 `nginx` + HTTPS |
 | 静态缓存 | — | `index.html` no-cache、`/assets/*` 长缓存（文件名带 hash） |
 | 演示接口 | 开启 | 关闭 `POST /api/demo/*` |
@@ -288,5 +292,5 @@ python -m kitchen.api.server --port 8848 --static web/dist
 | ECharts 组件 | 按需引入（Line/Bar/Gauge/Custom + 6 个组件），已从 1.03MB 降到 557KB | 新增图表类型必须补 `use()`，漏了是「空白且不报错」 |
 | 前端单元测试 | **无**（无 JS 测试框架） | 逻辑正确性靠后端测试 + 契约测试兜 |
 | 浏览器兼容 | 只按 Chromium 内核写（`ResizeObserver`、CSS 变量、`?.`） | 现场用 Chrome/Edge；国产双核浏览器需切极速模式 |
-| 实时通道 | SSE，非 WebSocket | 单向足够（写操作走 POST）；nginx 需关 `proxy_buffering` |
-| 审计落盘 | 内存 + `var/api/audit.jsonl` | 真实 MySQL `audit_log` 入库留给 A10 |
+| 实时通道 | SSE，非 WebSocket | 单向足够（写操作走 POST）；仅 legacy 反代需关 `proxy_buffering`，当前 compose 不经 nginx |
+| 审计落盘 | JSONL 权威留痕 + 运行时库 `audit_logs` 双写 | MySQL/SQLite 可跨重启查询；JSONL 保留改前改后全量，库供统计与体检 |

@@ -19,13 +19,16 @@
  * 退菜不可逆（`cancelled` 是终态），而且直接影响 KPI。其它动作都能被后续操作
  * 修正，只有它是单向的。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
+import { live } from '../stores/live'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
+import { useLiveRefresh } from '../composables/useLiveRefresh'
+import { createRequestScope } from '../utils/requestScope'
 import {
   ITEM_STATE, ORDER_STATE, describe, fmtCountdown, fmtDateTime, fmtTime,
 } from '../utils/format'
@@ -34,14 +37,19 @@ const orders = ref([])
 const dishes = ref([])
 const stations = ref([])
 const loading = ref(true)
+const loaded = ref(false)
+const error = ref('')
+const stale = ref(false)
 const filter = ref('open')
 const stationChoice = ref({})
 const busyItem = ref(0)
 const seeding = ref(false)
+const scope = createRequestScope()
 
 const cancelTarget = ref(null)
 
 const writable = computed(() => can('order.write'))
+const demoEnabled = computed(() => live.overview?.environment?.demo_enabled === true)
 
 const FILTERS = [
   { key: 'open', label: '未完成' },
@@ -71,16 +79,21 @@ const idleStations = computed(() => stations.value.filter(
   (station) => station.state === 'idle'))
 
 async function load() {
+  const token = scope.begin()
   loading.value = true
+  error.value = ''
+  stale.value = false
   try {
     const [orderData, dishData, stationData] = await Promise.all([
       api.get('/api/orders'),
       api.get('/api/dishes'),
       api.get('/api/stations'),
     ])
+    if (!scope.isCurrent(token)) return
     orders.value = orderData.orders || []
     dishes.value = dishData.dishes || []
     stations.value = stationData.stations || []
+    loaded.value = true
     // 默认选中第一个空闲工位，少一次点击
     const fallback = idleStations.value[0]?.id
     if (fallback) {
@@ -91,10 +104,20 @@ async function load() {
       }
     }
   } catch (err) {
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '订单加载失败'
+    stale.value = loaded.value
     toastError(err, '订单加载失败')
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token)) loading.value = false
   }
+}
+
+function changeFilter(value) {
+  if (filter.value === value) return
+  filter.value = value
+  scope.invalidate()
+  return load()
 }
 
 async function dispatchItem(item) {
@@ -194,7 +217,9 @@ function nextActions(item) {
   return list
 }
 
+useLiveRefresh(load, { events: ['order', 'cooking', 'station', 'dish', 'customer', 'complaint'] })
 onMounted(load)
+onBeforeUnmount(() => scope.invalidate())
 </script>
 
 <template>
@@ -204,13 +229,13 @@ onMounted(load)
         <button
           v-for="item in FILTERS" :key="item.key" type="button"
           class="seg-btn" :class="{ active: filter === item.key }"
-          @click="filter = item.key"
+          @click="changeFilter(item.key)"
         >{{ item.label }}</button>
       </div>
       <span class="spacer"></span>
       <span class="tiny muted">{{ idleStations.length }} 个工位空闲</span>
-      <button class="btn sm" type="button" :disabled="seeding || !writable" @click="seed">
-        <Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单' }}
+      <button v-if="demoEnabled" class="btn sm" type="button" :disabled="seeding || !writable" @click="seed">
+        <Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单（仅演示）' }}
       </button>
       <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
         <Icon name="refresh" :size="12" />刷新
@@ -221,13 +246,20 @@ onMounted(load)
       <!-- 订单表 -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">订单流<span class="panel-sub"> · {{ shown.length }} 单</span></span>
+          <span class="panel-title">订单流<span class="panel-sub"> · {{ loaded ? shown.length : '—' }} 单</span></span>
           <span v-if="!writable" class="tag plain">只读</span>
         </div>
         <div class="panel-body tight">
-          <StateBlock v-if="loading" />
-          <div v-else-if="!shown.length" class="empty">
-            没有符合条件的订单。点「生成演示订单」造几单，或从小程序下单。
+          <div v-if="stale" class="notice" role="alert">
+            <strong>订单数据已过期</strong> · {{ error }}。下方为上次成功结果。
+            <button class="btn ghost sm" type="button" @click="load">重新加载</button>
+          </div>
+          <StateBlock v-if="loading && !loaded" />
+          <StateBlock v-else-if="error && !loaded" state="error" title="订单加载失败" :hint="error">
+            <button class="btn sm" type="button" @click="load">重试</button>
+          </StateBlock>
+          <div v-else-if="!loading && !stale && !shown.length" class="empty">
+            没有符合条件的订单。{{ demoEnabled ? '可在演示环境生成样例订单，或从小程序下单。' : '请通过真实业务下单入口创建订单。' }}
           </div>
           <table aria-label="表格：订单、状态、子项、交期" v-else class="table cards">
             <thead>
@@ -403,7 +435,7 @@ onMounted(load)
 .item-main { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
 .dish { font-weight: 500; }
 .item-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
-.select.mini { height: 28px; width: 80px; padding: 0 6px; font-size: var(--fs-xs); }
+.select.mini { height: 32px; width: 80px; padding: 0 6px; font-size: var(--fs-xs); }
 .danger-text { color: var(--danger-ink); }
 
 /* 沽清表不再框死 420px：字号上调后 6 个菜品会溢出，最后一行被裁一半。

@@ -19,17 +19,25 @@ import { api } from '../api/client'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime } from '../utils/format'
+import StateBlock from '../components/StateBlock.vue'
+import { createRequestScope } from '../utils/requestScope'
 
+const scope = createRequestScope()
 const days = ref(7)
 const start = ref('')
 const end = ref('')
 const loading = ref(true)
 const busy = ref(false)
-const overview = ref({ trend: [], dishes: [], cost_coverage: {}, settlement_note: '', cost_note: '' })
+const error = ref('')
+const stale = ref(false)
+const overview = ref(null)
 const entries = ref([])
 const dishes = ref([])
 const overhead = ref({})
 const report = ref(null)
+/** 日报生成中的独立窄态：日报首次生成要走在线模型（约 1s），如果只禁按钮
+ * 不给区域反馈，用户会以为没点上而重复点击。busy 只管工具条，这里管日报区。 */
+const reportBusy = ref(false)
 const runs = ref([])
 const entryKind = ref('')
 
@@ -57,8 +65,8 @@ const CAT_LABEL = {
 
 const canRead = computed(() => can('finance.read'))
 const canWrite = computed(() => can('finance.write'))
-const money = (value) => `¥${Number(value || 0).toFixed(2)}`
-const pct = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`
+const money = (value) => value === null || value === undefined ? '—' : `¥${Number(value).toFixed(2)}`
+const pct = (value) => value === null || value === undefined ? '—' : `${(Number(value) * 100).toFixed(1)}%`
 const kindLabel = (key) => KIND_LABEL[key] || key
 const catLabel = (key) => CAT_LABEL[key] || key
 
@@ -77,7 +85,11 @@ function qs(params) {
 
 async function load() {
   if (!canRead.value) { loading.value = false; return }
+  const token = scope.begin()
+  const requested = { days: days.value, start: start.value, end: end.value, kind: entryKind.value }
   loading.value = true
+  error.value = ''
+  stale.value = false
   try {
     const q = qs(rangeParams())
     const [stat, list, costRows, fee, llm] = await Promise.all([
@@ -87,28 +99,57 @@ async function load() {
       api.get(`/api/finance/overhead?${qs({ date: end.value })}`),
       api.get('/api/finance/ai-runs?limit=20'),
     ])
+    if (!scope.isCurrent(token)) return
+    if ((requested.start && stat.from !== requested.start) ||
+        (requested.end && stat.to !== requested.end)) {
+      throw new Error('财务区间与当前选择不一致')
+    }
     overview.value = stat
     entries.value = list.entries || []
     dishes.value = costRows.dishes || []
     overhead.value = fee
     runs.value = (llm.runs || []).slice().reverse()
   } catch (err) {
-    toastError(err, '经营账本加载失败')
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '经营账本加载失败'
+    stale.value = Boolean(overview.value)
+    if (!stale.value) toastError(err, '经营账本加载失败')
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token)) loading.value = false
   }
+}
+
+function invalidateRange() {
+  scope.invalidate()
+  overview.value = null
+  entries.value = []
+  dishes.value = []
+  overhead.value = {}
+  report.value = null
+  error.value = ''
+  stale.value = false
+  load()
 }
 
 function setRange(value) {
   days.value = value
   start.value = ''
   end.value = ''
+  invalidateRange()
+}
+
+function changeEntryKind(value) {
+  scope.invalidate()
+  entryKind.value = value
+  entries.value = []
+  error.value = ''
+  stale.value = false
   load()
 }
 
 /** 趋势柱高按区间内最大营业额归一，零数据时不画 0 高度以外的东西。 */
 const trendMax = computed(() => Math.max(
-  1, ...overview.value.trend.map((row) => Math.max(0, row.revenue))))
+  1, ...(overview.value?.trend || []).map((row) => Math.max(0, row.revenue))))
 function barHeight(row) {
   return `${Math.max(3, Math.round(Math.max(0, row.revenue) / trendMax.value * 100))}%`
 }
@@ -119,7 +160,11 @@ function barHeight(row) {
  * 以及下一步怎么做，而不是让人盯着一片空白猜。
  */
 const trendHasValue = computed(() =>
-  overview.value.trend.some((row) => Number(row.revenue) > 0))
+  (overview.value?.trend || []).some((row) => Number(row.revenue) > 0))
+const hasFinancialActivity = computed(() => Boolean(overview.value) && (
+  Number(overview.value.order_count) > 0 || trendHasValue.value ||
+  Boolean(overview.value.dishes?.length) || Boolean(entries.value.length)))
+const canShowEmpty = computed(() => !stale.value && !loading.value)
 
 async function saveCost(row) {
   const raw = window.prompt(
@@ -158,22 +203,36 @@ async function saveOverhead() {
 }
 
 async function buildReport() {
+  if (busy.value || !overview.value) return
+  const token = scope.begin()
+  const requestedDate = end.value || overview.value.to
   busy.value = true
+  reportBusy.value = true
+  report.value = null
   try {
-    report.value = await api.get(
-      `/api/finance/report?${qs({ date: end.value || overview.value.to })}`)
-    toastOk(report.value.source === 'rule' ? '日报已生成（离线规则点评）' : '日报已生成')
+    const result = await api.get(
+      `/api/finance/report?${qs({ date: requestedDate })}`)
+    if (!scope.isCurrent(token)) return
+    if (result.date && result.date !== requestedDate) throw new Error('经营日报日期与当前区间不一致')
+    report.value = result
+    toastOk(result.source === 'rule' ? '日报已生成（离线规则点评）' : '日报已生成')
   } catch (err) {
+    if (!scope.isCurrent(token)) return
     toastError(err, '日报生成失败')
   } finally {
+    reportBusy.value = false
     busy.value = false
   }
 }
 
 async function exportCsv() {
+  if (busy.value) return
+  const token = scope.begin()
+  const requested = { ...rangeParams() }
   busy.value = true
   try {
-    const out = await api.get(`/api/finance/export?${qs(rangeParams())}`)
+    const out = await api.get(`/api/finance/export?${qs(requested)}`)
+    if (!scope.isCurrent(token)) return
     // 后端已在 csv 首部加 UTF-8 BOM，Excel 双击不乱码
     const blob = new Blob([out.csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -186,7 +245,7 @@ async function exportCsv() {
     URL.revokeObjectURL(url)
     toastOk(`已导出 ${out.rows} 条流水`)
   } catch (err) {
-    toastError(err, '导出失败')
+    if (scope.isCurrent(token)) toastError(err, '导出失败')
   } finally {
     busy.value = false
   }
@@ -209,6 +268,16 @@ onMounted(load)
     </section>
 
     <template v-else>
+      <StateBlock v-if="loading && !overview" title="正在加载经营账本" />
+      <StateBlock v-else-if="error && !overview" state="error" title="经营账本加载失败" :hint="error">
+        <button class="btn ghost sm" type="button" @click="load">重试</button>
+      </StateBlock>
+      <template v-else-if="overview">
+      <div v-if="stale" class="notice" role="alert">
+        <strong>当前数据已过期</strong> · {{ error }}。下方保留上一次成功结果，请勿作为最新经营结论。
+        <button class="btn ghost sm" type="button" @click="load">重新加载</button>
+      </div>
+      <div v-else-if="loading" class="tiny muted" role="status">正在刷新当前区间数据…</div>
       <!-- 顶部：区间 + 导出 -->
       <div class="toolbar">
         <div class="segmented">
@@ -217,9 +286,9 @@ onMounted(load)
                   @click="setRange(r.days)">{{ r.label }}</button>
         </div>
         <div class="row gap-8" style="margin-left: auto">
-          <input v-model="start" class="input sm" type="date" title="起始日期" @change="load" />
+          <input v-model="start" class="input sm" type="date" aria-label="起始日期" @change="invalidateRange" />
           <span class="tiny muted">至</span>
-          <input v-model="end" class="input sm" type="date" title="结束日期" @change="load" />
+          <input v-model="end" class="input sm" type="date" aria-label="结束日期" @change="invalidateRange" />
           <button class="btn ghost sm" :disabled="busy || loading" @click="load">刷新</button>
           <button class="btn sm" :disabled="busy" @click="exportCsv">导出流水 CSV</button>
         </div>
@@ -229,6 +298,10 @@ onMounted(load)
       <div class="notice">
         <strong>口径说明</strong> · {{ overview.settlement_note }}
         <div class="tiny muted" style="margin-top: 4px">{{ overview.cost_note }}</div>
+      </div>
+
+      <div v-if="canShowEmpty && !hasFinancialActivity" class="notice">
+        <strong>当前区间无经营记录</strong> · 下方金额为账本空区间结果，不代表已实测的经营数据。
       </div>
 
       <!-- KPI -->
@@ -271,7 +344,7 @@ onMounted(load)
           <div class="panel-head"><span class="panel-title">日营业额趋势</span>
             <span class="tiny muted">{{ overview.from }} ~ {{ overview.to }}</span></div>
           <div class="panel-body">
-            <div v-if="!overview.trend.length || !trendHasValue" class="empty compact">
+            <div v-if="canShowEmpty && (!overview.trend.length || !trendHasValue)" class="empty compact">
               区间内尚无营业额记录 · 上桌并确认订单后，这里按日显示趋势
             </div>
             <div v-else class="bars">
@@ -293,10 +366,24 @@ onMounted(load)
         <section class="panel">
           <div class="panel-head">
             <span class="panel-title">经营日报</span>
-            <button class="btn ghost sm" :disabled="busy" @click="buildReport">生成 / 刷新</button>
+            <button class="btn ghost sm" :disabled="busy" @click="buildReport">
+              {{ reportBusy ? '生成中…' : '生成 / 刷新' }}</button>
           </div>
           <div class="panel-body">
-            <div v-if="!report" class="empty compact">点击「生成」查看当日经营日报与 AI 点评</div>
+            <!-- 生成中（首次，还没有旧日报可看）：骨架按「标题条 + 点评卡 + 正文块」
+                 的真实形状占位，读屏器能听到状态；覆盖在线模型约 1s 的等待期 -->
+            <StateBlock v-if="reportBusy && !report" title="正在生成当日经营日报…">
+              <template #skeleton>
+                <div style="display: flex; flex-direction: column; gap: 12px">
+                  <div class="skeleton" style="height: 26px; width: 46%"></div>
+                  <div class="skeleton" style="height: 64px; width: 100%"></div>
+                  <div class="skeleton" style="height: 14px; width: 92%"></div>
+                  <div class="skeleton" style="height: 14px; width: 84%"></div>
+                  <div class="skeleton" style="height: 14px; width: 70%"></div>
+                </div>
+              </template>
+            </StateBlock>
+            <div v-else-if="canShowEmpty && !report" class="empty compact">点击「生成」查看当日经营日报与 AI 点评</div>
             <template v-else>
               <div class="row between" style="margin-bottom: 8px">
                 <span class="mono bold">{{ report.title }}</span>
@@ -325,7 +412,7 @@ onMounted(load)
         <div class="panel-head"><span class="panel-title">菜品毛利排行</span>
           <span class="tiny muted">按毛利降序 · 成本口径逐行标注</span></div>
         <div class="panel-body">
-          <div v-if="!overview.dishes?.length" class="empty compact">区间内暂无已上桌订单</div>
+          <div v-if="canShowEmpty && !overview.dishes?.length" class="empty compact">区间内暂无已上桌订单</div>
           <table aria-label="表格：菜品、销量、营业额、食材成本、毛利、毛利率、成本口径" v-else class="table cards">
             <thead><tr>
               <th scope="col">菜品</th><th scope="col">销量</th><th scope="col">营业额</th><th scope="col">食材成本</th>
@@ -349,9 +436,9 @@ onMounted(load)
 
       <div class="grid-2">
         <!-- 成本维护 -->
-        <section class="panel">
-          <div class="panel-head"><span class="panel-title">标准成本维护</span>
-            <span class="tiny muted">售价 × 35% 为估算默认值</span></div>
+        <details v-if="canWrite || dishes.length" class="panel secondary">
+          <summary class="panel-head"><span class="panel-title">标准成本维护（高级）</span>
+            <span class="tiny muted">售价 × 35% 为估算默认值</span></summary>
           <div class="panel-body">
             <div class="tiny muted" style="margin-bottom: 8px">
               修改只影响之后确认的账目，历史账面冻结不重算。当前区间按毛利率升序，
@@ -368,12 +455,12 @@ onMounted(load)
               仅店长可修改标准成本。
             </div>
           </div>
-        </section>
+        </details>
 
         <!-- 期间费用 -->
-        <section class="panel">
-          <div class="panel-head"><span class="panel-title">期间费用（按日）</span>
-            <span class="tiny muted">{{ overhead.date || '-' }}</span></div>
+        <details class="panel secondary">
+          <summary class="panel-head"><span class="panel-title">期间费用维护（高级，按日）</span>
+            <span class="tiny muted">{{ overhead.date || '-' }}</span></summary>
           <div class="panel-body">
             <div class="tiny muted" style="margin-bottom: 10px">
               未录入时净利润等于毛利，不是完整净利润。同一天重复保存为覆盖，不会累加。
@@ -382,8 +469,8 @@ onMounted(load)
                    { key: 'labor', label: '人工' }, { key: 'rent', label: '房租' },
                    { key: 'utilities', label: '水电' }, { key: 'other', label: '其他' }]"
                  :key="f.key" class="kv-row">
-              <span class="tiny grow">{{ f.label }}</span>
-              <input v-model="overhead[f.key]" class="input sm" type="number" min="0"
+              <label class="tiny grow" :for="`overhead-${f.key}`">{{ f.label }}</label>
+              <input :id="`overhead-${f.key}`" v-model="overhead[f.key]" class="input sm" type="number" min="0"
                      step="0.01" :disabled="!canWrite" style="width: 120px" />
               <span class="tiny muted">元</span>
             </div>
@@ -394,7 +481,7 @@ onMounted(load)
               </button>
             </div>
           </div>
-        </section>
+        </details>
       </div>
 
       <!-- 流水明细 -->
@@ -404,11 +491,11 @@ onMounted(load)
           <div class="segmented sm">
             <button v-for="k in KINDS" :key="k.key"
                     :class="{ active: entryKind === k.key }"
-                    @click="entryKind = k.key; load()">{{ k.label }}</button>
+                    @click="changeEntryKind(k.key)">{{ k.label }}</button>
           </div>
         </div>
         <div class="panel-body">
-          <div v-if="!entries.length" class="empty compact">区间内暂无账目（下单未上桌的不进流水）</div>
+          <div v-if="canShowEmpty && !entries.length" class="empty compact">区间内暂无账目（下单未上桌的不进流水）</div>
           <table aria-label="表格：时间、流水号、类型、分类、单号 / 菜品、金额、口径、备注" v-else class="table cards">
             <thead><tr>
               <th scope="col">时间</th><th scope="col">流水号</th><th scope="col">类型</th><th scope="col">分类</th>
@@ -431,6 +518,7 @@ onMounted(load)
           </table>
         </div>
       </section>
+      </template>
     </template>
   </div>
 </template>
@@ -486,7 +574,7 @@ onMounted(load)
 }
 .segmented button {
   border: none; background: none; color: var(--text-2); cursor: pointer;
-  padding: 6px 12px; border-radius: 6px; font-size: var(--fs-xs); font-weight: 500;
+  min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-xs); font-weight: 500;
   transition: background 130ms ease, color 130ms ease;
 }
 .segmented button:hover { color: var(--text); }
@@ -496,6 +584,7 @@ onMounted(load)
 }
 .segmented.sm button { padding: 4px 9px; font-size: var(--fs-2xs); }
 .gap-8 { gap: 8px; }
+details.panel > summary { cursor: pointer; list-style-position: inside; }
 
 /* ---------------------------------------------------------------- 窄屏
    这一段必须放在样式表末尾：`.grid-2` / `.input` 的通用规则在上面，同优先级

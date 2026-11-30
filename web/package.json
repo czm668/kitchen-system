@@ -7,10 +7,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:demo": "vite build --mode demo --outDir dist-demo",
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
-    "echarts": "^5.6.0",
+    "echarts": "6.1.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

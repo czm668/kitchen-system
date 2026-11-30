@@ -21,14 +21,22 @@ import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime } from '../utils/format'
+import { createRequestScope } from '../utils/requestScope'
+import { useLiveRefresh } from '../composables/useLiveRefresh'
 
-const overview = ref({ by_state: {}, ai: {}, overdue: [] })
+const loadScope = createRequestScope()
+const profileScope = createRequestScope()
+const loadError = ref('')
+const profileError = ref('')
+const profileKey = ref('')
+const overview = ref(null)
 const complaints = ref([])
 const runs = ref([])
 const filter = ref('all')
 const selectedId = ref(0)
 const loading = ref(true)
 const busy = ref(false)
+const portraitBusy = ref(false)
 const checked = ref({})
 const compensation = ref('redo')
 const rejectReason = ref('')
@@ -81,6 +89,7 @@ const REJECT_CODES = [
 const shown = computed(() => filter.value === 'all'
   ? complaints.value
   : complaints.value.filter((row) => row.state === filter.value))
+const profileLoading = computed(() => Boolean(profileKey.value && !profile.value && !profileError.value))
 const selected = computed(() => complaints.value.find((row) => row.id === selectedId.value) || null)
 const canReview = computed(() => can('guest.review'))
 const canApprove = computed(() => can('guest.approve'))
@@ -94,7 +103,9 @@ function actionText(handling) {
 }
 
 async function load() {
+  const token = loadScope.begin()
   loading.value = true
+  loadError.value = ''
   try {
     const [stat, list, llm, qc] = await Promise.all([
       api.get('/api/guest/overview'),
@@ -102,6 +113,7 @@ async function load() {
       api.get('/api/guest/llm-runs?limit=20'),
       api.get('/api/guest/quality'),
     ])
+    if (!loadScope.isCurrent(token)) return
     overview.value = stat
     complaints.value = list.complaints || []
     runs.value = (llm.runs || []).slice().reverse()
@@ -109,37 +121,59 @@ async function load() {
     qa.value = qc.qa || qa.value
     if (!complaints.value.some((row) => row.id === selectedId.value)) {
       selectedId.value = complaints.value.length ? complaints.value[0].id : 0
+      profileScope.invalidate()
+      profile.value = null
     }
   } catch (err) {
+    if (!loadScope.isCurrent(token)) return
+    loadError.value = err.message || '客诉数据加载失败'
     toastError(err, '客诉数据加载失败')
   } finally {
-    loading.value = false
+    if (loadScope.isCurrent(token)) loading.value = false
   }
-  await loadProfile()
+  if (loadScope.isCurrent(token)) await loadProfile()
 }
 
 async function loadProfile() {
   const row = selected.value
-  if (!row || !row.guest_key) { profile.value = null; return }
+  const key = row?.guest_key || ''
+  profileScope.invalidate()
+  profileKey.value = key
+  profile.value = null
+  profileError.value = ''
+  if (!key) return
+  const token = profileScope.begin()
   try {
-    profile.value = await api.get(`/api/guest/profiles/${encodeURIComponent(row.guest_key)}`)
-  } catch {
-    profile.value = null
+    const result = await api.get(`/api/guest/profiles/${encodeURIComponent(key)}`)
+    if (!profileScope.isCurrent(token) || key !== profileKey.value) return
+    profile.value = result
+  } catch (err) {
+    if (!profileScope.isCurrent(token)) return
+    profileError.value = err.message || '顾客画像加载失败'
   }
 }
 
 async function refreshPortrait() {
   const row = selected.value
-  if (!row) return
-  busy.value = true
+  if (!row || portraitBusy.value) return
+  const key = row.guest_key
+  const token = profileScope.begin()
+  profileKey.value = key
+  profile.value = null
+  profileError.value = ''
+  portraitBusy.value = true
   try {
-    profile.value = await api.post(
-      `/api/guest/profiles/${encodeURIComponent(row.guest_key)}/portrait`, {})
+    const result = await api.post(
+      `/api/guest/profiles/${encodeURIComponent(key)}/portrait`, {})
+    if (!profileScope.isCurrent(token) || key !== profileKey.value) return
+    profile.value = result
     toastOk('画像已重新生成')
   } catch (err) {
+    if (!profileScope.isCurrent(token)) return
+    profileError.value = err.message || '画像生成失败'
     toastError(err, '画像生成失败')
   } finally {
-    busy.value = false
+    portraitBusy.value = false
   }
 }
 
@@ -219,6 +253,7 @@ function reject() {
   rejectReason.value = ''
 }
 
+useLiveRefresh(load, { events: ['customer', 'complaint', 'order', 'ticket'] })
 onMounted(load)
 </script>
 
@@ -231,8 +266,8 @@ onMounted(load)
                 @click="filter = item.key">{{ item.label }}</button>
       </div>
       <span class="spacer"></span>
-      <span class="tiny muted">待处理 {{ overview.pending || 0 }} 单</span>
-      <span v-if="overview.overdue && overview.overdue.length" class="tag warn">
+      <span class="tiny muted">待处理 {{ overview?.pending || 0 }} 单</span>
+      <span v-if="overview?.overdue && overview.overdue.length" class="tag warn">
         SLA 超时 {{ overview.overdue.length }} 单
       </span>
       <!-- 质检口径：低分与慢响应优先于单量被看到 -->
@@ -267,7 +302,11 @@ onMounted(load)
       核实与终审必须由组长 / 管理人员分别完成（双人复核）。
     </div>
 
-    <div class="layout">
+    <StateBlock v-if="loadError" state="error" title="客诉数据加载失败" :hint="loadError">
+      <button class="btn ghost sm" type="button" @click="load">重试</button>
+    </StateBlock>
+
+    <div v-else class="layout">
       <!-- 工单列表 -->
       <section class="panel">
         <div class="panel-head">
@@ -277,7 +316,10 @@ onMounted(load)
           <StateBlock v-if="loading" />
           <div v-else-if="!shown.length" class="empty">暂无工单，可从小程序「智能客服」提交一条。</div>
           <div v-for="row in shown" :key="row.id"
-               class="row-item" :class="{ active: row.id === selectedId }" @click="pick(row)">
+               class="row-item" :class="{ active: row.id === selectedId }"
+               role="button" tabindex="0" :aria-pressed="row.id === selectedId"
+               :aria-label="`查看客诉 ${row.complaint_no}，${stateOf(row.state).label}`"
+               @click="pick(row)" @keydown.enter.prevent="pick(row)" @keydown.space.prevent="pick(row)">
             <div class="row between">
               <span class="mono bold">{{ row.complaint_no }}</span>
               <span class="tag" :class="stateOf(row.state).tone">{{ stateOf(row.state).label }}</span>
@@ -364,7 +406,7 @@ onMounted(load)
           <!-- 证据 -->
           <div class="label" style="margin-top: 14px">证据（{{ selected.verified_count || 0 }} 条已核实）</div>
           <div v-if="!selected.evidences.length" class="tiny muted">顾客未提交证据</div>
-          <label v-for="ev in selected.evidences" :key="ev.id" class="ev-row">
+          <label v-for="ev in selected.evidences" :key="ev.id" class="ev-row checkbox-control">
             <input v-if="canReview && selected.needs_evidence" v-model="checked[ev.id]"
                    type="checkbox" />
             <span class="tag plain">{{ ev.kind }}</span>
@@ -454,6 +496,7 @@ onMounted(load)
               <div class="tiny muted" style="margin-top:4px">{{ selected.followup_script.forbid }}</div>
               <div v-if="canFollowup" class="actions" style="margin-top:8px">
                 <input v-model="followupNote" class="input sm grow"
+                       aria-label="回访联系情况"
                        placeholder="填写联系情况（如：已电话联系，顾客接受重做方案）" />
                 <button class="btn sm primary" :disabled="busy" @click="doFollowup">
                   记录回访并关闭
@@ -504,6 +547,7 @@ onMounted(load)
               <option v-for="c in REJECT_CODES" :key="c.key" :value="c.key">{{ c.label }}</option>
             </select>
             <input v-model="rejectReason" class="input sm grow"
+                   aria-label="驳回内部原因"
                    placeholder="内部原因（管理端与审计可见，不推给顾客）" />
             <button class="btn ghost sm" :disabled="busy" @click="reject">确认驳回</button>
           </div>
@@ -534,7 +578,11 @@ onMounted(load)
       <section class="panel side">
         <div class="panel-head"><span class="panel-title">顾客画像</span></div>
         <div class="panel-body tight">
-          <div v-if="!profile" class="tiny muted">选择工单后加载匿名档案</div>
+          <div v-if="profileLoading" class="tiny muted">正在加载当前顾客画像…</div>
+          <StateBlock v-else-if="profileError" state="error" compact title="顾客画像加载失败" :hint="profileError">
+            <button class="btn ghost sm" type="button" @click="loadProfile">重试</button>
+          </StateBlock>
+          <div v-else-if="!profile" class="tiny muted">选择工单后加载匿名档案</div>
           <template v-else>
             <div class="tiny mono">{{ profile.profile.guest_key }}</div>
             <div class="text" style="margin-top: 8px">
@@ -550,12 +598,12 @@ onMounted(load)
             </div>
             <div class="tiny muted" style="margin-top: 6px">{{ profile.privacy_note }}</div>
             <button v-if="canReview" class="btn ghost sm" style="margin-top: 10px"
-                    :disabled="busy" @click="refreshPortrait">重新生成画像</button>
+                    :disabled="busy || portraitBusy" @click="refreshPortrait">重新生成画像</button>
           </template>
         </div>
         <div class="panel-head" style="border-top: 1px solid var(--line)">
           <span class="panel-title">AI 调用审计</span>
-          <span class="panel-sub">{{ overview.ai.calls || 0 }} 次</span>
+          <span class="panel-sub">{{ overview?.ai?.calls || 0 }} 次</span>
         </div>
         <div class="panel-body tight">
           <div class="tiny muted">
@@ -578,7 +626,7 @@ onMounted(load)
 .seg { display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: var(--radius-sm);
   background: var(--panel); border: 1px solid var(--line); }
 .seg-btn { border: none; background: none; color: var(--muted); padding: 4px 11px;
-  border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  min-height: 32px; border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .notice { padding: 9px 14px; border-radius: var(--radius-sm);
   background: var(--accent-soft); color: var(--text); }
@@ -606,8 +654,8 @@ onMounted(load)
   margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 14px; }
 .danger-text { color: var(--danger); }
-.input.sm { height: 28px; padding: 0 8px; font-size: 12px; }
-.select.sm { height: 28px; padding: 0 6px; font-size: 12px; }
+.input.sm { height: 32px; padding: 0 8px; font-size: 12px; }
+.select.sm { height: 32px; padding: 0 6px; font-size: 12px; }
 .run-row { display: flex; align-items: center; gap: 7px; padding: 4px 0; }
 /* 质检扣分明细：每行一条可复核的扣分理由 */
 .qa-list { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }

@@ -25,12 +25,23 @@ import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
-import { toastError, toastOk } from '../composables/useToast'
+import { toastError, toastOk, toastWarn } from '../composables/useToast'
+import { createRequestScope } from '../utils/requestScope'
 import { TICKET_STATE, describe, fmtDuration } from '../utils/format'
+import { useLiveRefresh } from '../composables/useLiveRefresh'
 
+const scope = createRequestScope()
 const tickets = ref([])
+const loaded = ref(false)
 const loading = ref(true)
+const error = ref('')
+const stale = ref(false)
 const filter = ref('open')
+const sourceFilter = ref('all')
+const severityFilter = ref('all')
+const keyword = ref('')
+const collapseRepeated = ref(true)
+const expandedGroups = ref([])
 const busy = ref('')
 const closeTarget = ref(null)
 const closeNote = ref('')
@@ -53,25 +64,75 @@ const LEVEL_LABEL = { 1: '提示', 2: '警告', 3: '严重' }
 const writable = computed(() => can('ticket.write'))
 
 const shown = computed(() => {
-  const rows = filter.value === 'all'
-    ? tickets.value
-    : tickets.value.filter((row) => row.state !== 'closed')
-  // 级别高的排前面；同级按已开时长倒序。否则一张「燃气泄漏」会被
-  // 十条「读数卡死」的提示压到第二屏——现场只会处理他看到的第一条。
+  const kw = keyword.value.trim().toLowerCase()
+  const rows = tickets.value.filter((row) => {
+    if (filter.value !== 'all' && row.state === 'closed') return false
+    if (sourceFilter.value !== 'all' && row.source !== sourceFilter.value) return false
+    if (severityFilter.value === 'overdue' && !row.overdue) return false
+    if (severityFilter.value === 'critical' && (row.level || 1) < 2) return false
+    if (kw && !`${row.message || ''} ${row.detail || ''} ${row.metric || ''} ${row.id}`
+      .toLowerCase().includes(kw)) return false
+    return true
+  })
+  // 超时优先，其次级别与已开时长；避免一般告警挡住必须升级的工单。
   return [...rows].sort((a, b) => {
     if ((a.state === 'closed') !== (b.state === 'closed')) {
       return a.state === 'closed' ? 1 : -1
     }
+    if (Boolean(a.overdue) !== Boolean(b.overdue)) return a.overdue ? -1 : 1
     if ((b.level || 1) !== (a.level || 1)) return (b.level || 1) - (a.level || 1)
     return (b.age_sec || 0) - (a.age_sec || 0)
   })
 })
 
+function sensorGroupKey(row) {
+  if ((row.source !== 'sensor' && row.type !== 'sensor_fault') || !row.metric) return ''
+  return `sensor:${row.metric}:L${row.level || 1}:${row.overdue ? 'overdue' : 'normal'}`
+}
+
+function isTicketGroup(row) { return Boolean(row?.group_key) }
+
+function toggleGroup(key) {
+  expandedGroups.value = expandedGroups.value.includes(key)
+    ? expandedGroups.value.filter((item) => item !== key)
+    : [...expandedGroups.value, key]
+}
+
+const displayRows = computed(() => {
+  if (!collapseRepeated.value) return shown.value
+  const groups = new Map()
+  const out = []
+  for (const row of shown.value) {
+    const key = sensorGroupKey(row)
+    if (!key) { out.push(row); continue }
+    if (!groups.has(key)) {
+      const group = {
+        group_key: key, metric: row.metric, source: row.source, type: row.type,
+        level: row.level, overdue: false, state: 'group', children: [],
+      }
+      groups.set(key, group)
+      out.push(group)
+    }
+    const group = groups.get(key)
+    group.children.push(row)
+    group.overdue ||= row.overdue
+    group.level = Math.max(group.level || 1, row.level || 1)
+  }
+  return out.flatMap((row) => {
+    if (!isTicketGroup(row) || row.children.length < 2 || expandedGroups.value.includes(row.group_key)) {
+      return isTicketGroup(row) ? row.children : [row]
+    }
+    return [row]
+  })
+})
+
 const openCount = computed(
-  () => tickets.value.filter((row) => row.state !== 'closed').length)
+  () => loaded.value ? tickets.value.filter((row) => row.state !== 'closed').length : null)
+
+const totalCount = computed(() => loaded.value ? tickets.value.length : null)
 
 const overdueCount = computed(
-  () => tickets.value.filter((row) => row.overdue).length)
+  () => loaded.value ? tickets.value.filter((row) => row.overdue).length : null)
 
 function closable(row) {
   // 传感器工单是数字 id；规则告警是 `rule-N` 字符串，同样由管理端处置。
@@ -80,14 +141,22 @@ function closable(row) {
 }
 
 async function load() {
+  const token = scope.begin()
   loading.value = true
+  error.value = ''
+  stale.value = false
   try {
     const data = await api.get('/api/tickets')
+    if (!scope.isCurrent(token)) return
     tickets.value = data.tickets || []
+    loaded.value = true
   } catch (err) {
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '工单加载失败'
+    stale.value = loaded.value
     toastError(err, '工单加载失败')
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token)) loading.value = false
   }
 }
 
@@ -106,10 +175,12 @@ async function ack(row) {
 
 async function confirmClose() {
   const row = closeTarget.value
-  if (!row) return
+  if (!row || busy.value) return
+  const note = closeNote.value.trim()
+  if (!note) { toastWarn('请填写处置说明后再关单'); return }
   busy.value = String(row.id)
   try {
-    await api.post(`/api/tickets/${row.id}/close`, { note: closeNote.value })
+    await api.post(`/api/tickets/${row.id}/close`, { note })
     toastOk(`工单 #${row.id} 已关闭`)
     closeTarget.value = null
     closeNote.value = ''
@@ -126,6 +197,13 @@ function openClose(row) {
   closeNote.value = ''
 }
 
+function resetFilters() {
+  sourceFilter.value = 'all'
+  severityFilter.value = 'all'
+  keyword.value = ''
+}
+
+useLiveRefresh(load, { events: ['ticket', 'rule', 'channel', 'fault-escalate', 'complaint'] })
 onMounted(load)
 </script>
 
@@ -134,13 +212,29 @@ onMounted(load)
     <div class="toolbar">
       <div class="seg">
         <button type="button" class="seg-btn" :class="{ active: filter === 'open' }"
-                @click="filter = 'open'">待处理 {{ openCount }}</button>
+                @click="filter = 'open'">待处理 {{ openCount ?? '—' }}</button>
         <button type="button" class="seg-btn" :class="{ active: filter === 'all' }"
-                @click="filter = 'all'">全部 {{ tickets.length }}</button>
+                @click="filter = 'all'">全部 {{ totalCount ?? '—' }}</button>
       </div>
       <span v-if="overdueCount" class="tag danger">
         <Icon name="alert" :size="11" />{{ overdueCount }} 张已超时，需升级
       </span>
+      <select v-model="sourceFilter" class="select sm" aria-label="按来源筛选工单">
+        <option value="all">全部来源</option>
+        <option value="sensor">传感器</option>
+        <option value="disinfection">消毒</option>
+        <option value="rule">规则告警</option>
+      </select>
+      <select v-model="severityFilter" class="select sm" aria-label="按紧急程度筛选工单">
+        <option value="all">全部紧急度</option>
+        <option value="overdue">仅看超时</option>
+        <option value="critical">警告及以上</option>
+      </select>
+      <input v-model="keyword" class="input sm" type="search" placeholder="搜索指标或内容"
+             aria-label="搜索工单" />
+      <label class="repeat-toggle">
+        <input v-model="collapseRepeated" type="checkbox" /> 折叠重复故障
+      </label>
       <span class="spacer"></span>
       <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
         <Icon name="refresh" :size="12" />刷新
@@ -149,9 +243,18 @@ onMounted(load)
 
     <section class="panel">
       <div class="panel-body tight">
-        <StateBlock v-if="loading" />
-        <div v-else-if="!shown.length" class="empty">
-          没有待处理工单。传感器卡死/超量程/心跳丢失会自动开单；消毒不达标会开复消单；燃气、收档积热等规则联锁会开处置单。
+        <div v-if="stale" class="notice" role="alert">
+          <strong>工单数据已过期</strong> · {{ error }}。下方为上次成功结果。
+          <button class="btn ghost sm" type="button" @click="load">重新加载</button>
+        </div>
+        <StateBlock v-if="loading && !loaded" />
+        <StateBlock v-else-if="error && !loaded" state="error" title="工单加载失败" :hint="error">
+          <button class="btn ghost sm" type="button" @click="load">重试</button>
+        </StateBlock>
+        <div v-else-if="!stale && !displayRows.length" class="empty">
+          <strong>没有符合筛选条件的工单</strong>
+          <span>可清除筛选条件，或等待新的告警与客诉。</span>
+          <button class="btn ghost sm" type="button" @click="resetFilters">清除筛选</button>
         </div>
         <table aria-label="表格：来源、级别、内容、状态、已开" v-else class="table cards">
           <thead>
@@ -165,8 +268,25 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in shown" :key="String(row.id)"
-                :class="{ over: row.overdue, critical: (row.level || 1) >= 2 && row.state !== 'closed' }">
+            <template v-for="row in displayRows" :key="isTicketGroup(row) ? `group:${row.group_key}` : String(row.id)">
+              <tr v-if="isTicketGroup(row)" class="ticket-group" :class="{ over: row.overdue }">
+                <td colspan="6">
+                  <div class="group-line">
+                    <div class="grow">
+                      <strong>{{ row.metric }} · {{ row.children.length }} 条同类传感器故障</strong>
+                      <div class="tiny muted">已合并展示，原始工单与逐条操作仍保留</div>
+                    </div>
+                    <span class="tag" :class="row.overdue ? 'danger' : ((row.level || 1) >= 2 ? 'danger' : 'warn')">
+                      {{ row.overdue ? '含超时' : (LEVEL_LABEL[row.level] || `L${row.level || 1}`) }}
+                    </span>
+                    <button class="btn ghost sm" type="button" @click="toggleGroup(row.group_key)">
+                      展开逐条处置
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-else
+                  :class="{ over: row.overdue, critical: (row.level || 1) >= 2 && row.state !== 'closed' }">
               <td data-label="来源">
                 <div class="small">{{ SOURCE_LABEL[row.source] || row.source || '—' }}</div>
                 <div class="tiny muted mono">{{ TYPE_LABEL[row.type] || row.type || '' }}</div>
@@ -210,15 +330,15 @@ onMounted(load)
                   >由消毒域闭环</span>
                 </div>
               </td>
-            </tr>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
     </section>
 
     <p class="tiny muted">
-      超时升级：`due_escalations()` 只回答「谁超时了」，由服务端调度器推送给组长；
-      接单（acknowledged）后不再升级，避免「运维已经在修了还被一直捅上去」。
+      超时工单会升级通知组长；接单后停止重复升级，关闭前仍会保留在待处理列表。
     </p>
 
     <ConfirmDialog
@@ -234,8 +354,8 @@ onMounted(load)
     >
       <template #extra>
         <div class="field">
-          <label>处置说明（会写进工单备注）</label>
-          <input v-model="closeNote" class="input" placeholder="例：更换 DS18B20 探头后恢复" />
+          <label for="ticket-close-note">处置说明（必填，会写进工单备注与审计）</label>
+          <input id="ticket-close-note" v-model="closeNote" class="input" placeholder="例：更换 DS18B20 探头后恢复" />
         </div>
       </template>
     </ConfirmDialog>
@@ -267,6 +387,16 @@ onMounted(load)
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.toolbar .input.sm { width: 180px; }
+.repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-xs); color: var(--muted); cursor: pointer; }
+.group-line { display: flex; align-items: center; gap: 10px; }
+.ticket-group td { background: var(--panel-2); }
+.ticket-group.over td { background: var(--danger-soft); }
+@media (max-width: 720px) {
+  .toolbar .input.sm { width: 100%; }
+  .group-line { flex-wrap: wrap; }
+  .group-line .grow { flex-basis: 100%; }
+}
 /* 固定列宽：自动布局会让「内容」列抢走来源/状态的宽度，
    结果每个单元格都在折行，整张表被撑成一条条高栅栏。 */
 .table { table-layout: fixed; }

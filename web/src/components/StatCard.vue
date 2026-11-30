@@ -73,10 +73,9 @@ const isNumeric = computed(() => {
   gap: 6px;
   position: relative;
   overflow: hidden;
-  transition: box-shadow 160ms ease, border-color 160ms ease;
+  transition: border-color 160ms ease;
 }
 :root[data-theme="dark"] .stat { border-color: var(--line); }
-.stat:hover { box-shadow: var(--shadow-lg); }
 
 /* 左侧色条：一眼分辨「这格是不是出事了」，比只改数字颜色更容易扫到 */
 .stat::before {

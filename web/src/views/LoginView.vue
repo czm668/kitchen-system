@@ -2,25 +2,29 @@
 /**
  * 登录页。
  *
- * 这一屏有一条别的页面没有的约束：**它没有任何数据可展示**。后台其余 12 页靠
- * 数字、表格、状态色撑起信息密度，登录页只有两个输入框和一颗按钮，所以它只能
- * 靠构图取胜。早期版本是一张 440px 的卡片居中——在 1440×900 上它只占屏幕宽度
- * 的 30%，四周大片空白，像一张飘着的纸条，也是全站视觉最弱的一屏。
+ * ## 安全边界（最重要，先看这条）
  *
- * 现在改成左右分栏：左栏是深色品牌墙，承载「这套系统解决什么问题」；右栏是
- * 表单，视线终点。这样一屏里既有视觉重量，又能让评委在输入账号之前就读到三个
- * 技术卖点——答辩时第一眼看到的东西，比翻到第 8 页再讲要有效。
+ * 这一屏**默认按生产模式渲染**：只显示账号 + 口令 + 显隐 + 提交按钮 + 审计告知。
+ * 演示账号列表、默认口令 placeholder、"点一行填入" 这些便利，全部包在
+ * `import.meta.env.VITE_DEMO_MODE === '1'` 里——只有显式开启才进 bundle。
+ * 生产构建永远不该把 admin 的默认口令印在登录页上。
  *
- * 演示账号直接列在页面上——这是**故意的**：答辩/验收时如果需要翻文档找账号，
- * 现场那两分钟极其难受。生产部署时把 `KITCHEN_ACCOUNTS` 设上，这四条提示就
- * 不成立了，但那时也不会有人在答辩。
+ * ## 构图
  *
- * 口令错误只显示一句「账号或口令不正确」：后端刻意不区分「用户不存在」与
- * 「口令错」，前端也不该自作聪明地猜。
+ * 左右分栏：左栏是深色品牌墙（"这套系统解决什么问题"），右栏是表单。
+ * 演示模式下左栏顶部多一条醒目的「演示环境」横幅，防止有人把演示凭证
+ * 误用到真实门店。
+ *
+ * ## 口令错误只显示一句「账号或口令不正确」
+ *
+ * 后端刻意不区分「用户不存在」与「口令错」（防账号枚举），前端也不该自作聪明地猜。
  */
 import { onMounted, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { auth, login } from '../stores/auth'
+
+/** 演示模式开关：构建期决定，运行期无法切换，避免生产被 query 参数打开 */
+const IS_DEMO = import.meta.env.VITE_DEMO_MODE === '1'
 
 const username = ref('')
 const password = ref('')
@@ -28,12 +32,13 @@ const busy = ref(false)
 const localError = ref('')
 const showPwd = ref(false)
 
-const DEMO = [
-  { user: 'admin', role: '系统管理员', note: '全部权限，能复位联锁' },
-  { user: 'lead01', role: '后厨组长', note: '改阈值、复核晨检、给 CH3 投一票' },
-  { user: 'chef01', role: '操作员', note: '下单、派单、刷卡，改不了阈值' },
-  { user: 'guest', role: '只读观察', note: '所有写操作按钮都会置灰' },
-]
+// 仅演示模式使用；生产构建时 rollup 会把这块静态数据摇掉
+const DEMO = IS_DEMO ? [
+  { user: 'admin', role: '系统管理员', note: '演示：全部权限' },
+  { user: 'lead01', role: '后厨组长', note: '演示：改阈值、复核' },
+  { user: 'chef01', role: '操作员', note: '演示：下单、派单' },
+  { user: 'guest', role: '只读观察', note: '演示：写操作置灰' },
+] : []
 
 /**
  * 明暗切换。后台顶栏有这颗按钮，但登录页在它之前——不登录就没法切主题，
@@ -49,8 +54,8 @@ function toggleTheme() {
   else document.documentElement.removeAttribute('data-theme')
 }
 
-/** 三条卖点。图标用已有的线性图标，不新增资源。 */
-const FEATURES = [
+/** 三条卖点仅进入演示构建；生产不显示产品宣传与权限模型。 */
+const FEATURES = IS_DEMO ? [
   {
     icon: 'shield',
     title: '本地保护优先',
@@ -66,7 +71,7 @@ const FEATURES = [
     title: '全程留痕',
     text: '每次阈值变更、远程动作、人工复核都写审计，能追溯到人。',
   },
-]
+] : []
 
 async function submit() {
   if (busy.value) return
@@ -86,9 +91,10 @@ async function submit() {
   }
 }
 
-function fill(user) {
-  username.value = user
-  password.value = 'kitchen2026'
+function fill(item) {
+  if (!IS_DEMO) return
+  username.value = item.user
+  password.value = import.meta.env.VITE_DEMO_PASSWORD || 'kitchen2026'
   localError.value = ''
   auth.error = ''
   // 填完直接把焦点送到按钮：现场点两下就能进系统
@@ -102,7 +108,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="login-page">
+  <div class="login-page" :class="{ 'is-demo': IS_DEMO }">
+    <div v-if="IS_DEMO" class="demo-watermark" aria-hidden="true">演示环境 · 非生产</div>
     <!-- ---------------------------------------------------------- 品牌墙 -->
     <aside class="brand-panel">
       <div class="bp-grid" aria-hidden="true"></div>
@@ -117,8 +124,8 @@ onMounted(() => {
           </div>
         </header>
 
-        <div class="bp-body">
-          <p class="bp-eyebrow">KITCHEN OPERATIONS CONSOLE</p>
+        <div v-if="IS_DEMO" class="bp-body">
+          <p class="bp-eyebrow">KITCHEN OPERATIONS CONSOLE · DEMO</p>
           <h2 class="bp-title">让每一口灶<br />都在该在的状态里</h2>
           <p class="bp-sub">面向连锁后厨的实时排产、三通道联锁与食安合规控制台。</p>
 
@@ -134,15 +141,14 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 这里只说「覆盖哪三条通道」这一事实，不冒充实时在线状态：
-           未登录时前端拿不到遥测，任何一个「在线」小圆点都是假的。 -->
-      <footer class="bp-foot">
-        <div class="bp-chans">
+      <!-- 设备通道仅在演示构建展示，生产登录页不暴露内部通道模型。 -->
+      <footer v-if="IS_DEMO" class="bp-foot">
+        <div class="bp-chans" aria-label="演示通道说明，非实时状态">
           <span class="bp-chan"><Icon name="flame" :size="13" /><b>CH1</b> 燃气阀</span>
           <span class="bp-chan"><Icon name="fan" :size="13" /><b>CH2</b> 排风</span>
           <span class="bp-chan"><Icon name="plug" :size="13" /><b>CH3</b> 工位电</span>
         </div>
-        <p class="bp-note">本地保护不依赖网络与登录，断网时仍在设备端执行。</p>
+        <p class="bp-note">通道说明非实时状态；本地保护不依赖网络与控制台登录。</p>
       </footer>
     </aside>
 
@@ -158,6 +164,11 @@ onMounted(() => {
       </button>
 
       <div class="form-inner">
+        <p v-if="IS_DEMO" class="demo-banner" role="note">
+          <Icon name="alert" :size="15" />
+          演示环境 · 数据与凭证不得用于真实门店
+        </p>
+        <p v-else class="env-label">生产控制台</p>
         <div class="fp-head">
           <h1>登录</h1>
           <p class="muted">使用账号与口令进入控制台</p>
@@ -168,8 +179,8 @@ onMounted(() => {
             <label for="u">账号</label>
             <input
               id="u" name="username" v-model="username" class="input"
-              autocomplete="username" spellcheck="false" :disabled="busy"
-              placeholder="admin"
+              autocomplete="username" autocapitalize="none" spellcheck="false" :disabled="busy"
+              required placeholder="请输入账号"
             />
           </div>
 
@@ -177,9 +188,9 @@ onMounted(() => {
             <label for="p">口令</label>
             <div class="pwd">
               <input
-                id="p" :type="showPwd ? 'text' : 'password'" v-model="password" class="input"
+                id="p" name="password" :type="showPwd ? 'text' : 'password'" v-model="password" class="input"
                 autocomplete="current-password" :disabled="busy"
-                placeholder="kitchen2026"
+                required placeholder="请输入口令"
               />
               <button
                 type="button" class="pwd-toggle"
@@ -204,15 +215,15 @@ onMounted(() => {
           </button>
         </form>
 
-        <div class="demo">
+        <div v-if="IS_DEMO" class="demo">
           <div class="demo-head">
-            <span class="demo-title">演示账号</span>
-            <span class="tiny hint">口令 kitchen2026 · 点一行填入</span>
+            <span class="demo-title">演示账号（仅限本演示环境）</span>
+            <span class="tiny hint">点一行填入</span>
           </div>
           <div class="demo-list">
             <button
               v-for="item in DEMO" :key="item.user" type="button"
-              class="demo-row" @click="fill(item.user)"
+              class="demo-row" @click="fill(item)"
             >
               <span class="mono user">{{ item.user }}</span>
               <span class="role">{{ item.role }}</span>
@@ -220,6 +231,11 @@ onMounted(() => {
             </button>
           </div>
         </div>
+
+        <footer class="login-legal">
+          <p>登录及操作行为将被安全审计。请仅使用本人获授权的账号。</p>
+          <p>断网时设备端本地保护继续执行；控制台登录与远程操作需网络恢复，审计按设备能力补传。</p>
+        </footer>
       </div>
     </main>
   </div>
@@ -231,10 +247,27 @@ onMounted(() => {
    50/50 在 1440 下是 720/720，右栏内容定宽 408，两侧各留 156，不空。
    ========================================================================== */
 .login-page {
+  position: relative;
   min-height: 100vh;
   display: grid;
   grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
   background: var(--bg);
+}
+
+/* 仅演示构建出现；低对比平铺不妨碍操作，但截图仍可辨识环境。 */
+.demo-watermark {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: rgba(180, 83, 9, 0.09);
+  font-size: clamp(48px, 9vw, 132px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  transform: rotate(-24deg);
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------ 品牌墙 */
@@ -409,6 +442,33 @@ onMounted(() => {
 }
 .theme-toggle:hover { color: var(--text); border-color: var(--line-strong); }
 
+.demo-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  border: 1px solid #d97706;
+  border-radius: 9px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.env-label {
+  margin: 0 0 18px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+:root[data-theme="dark"] .demo-banner {
+  background: #431407;
+  color: #fed7aa;
+  border-color: #c2410c;
+}
+
 .fp-head { margin-bottom: 26px; }
 .fp-head h1 {
   margin: 0;
@@ -480,6 +540,17 @@ onMounted(() => {
   animation: lp-spin 700ms linear infinite;
 }
 @keyframes lp-spin { to { transform: rotate(360deg); } }
+
+.login-legal {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.login-legal p { margin: 0; }
+.login-legal p + p { margin-top: 7px; }
 
 /* ------------------------------------------------------------ 演示账号 */
 .demo { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }

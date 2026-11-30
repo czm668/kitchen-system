@@ -34,6 +34,10 @@ import { chartTheme, hexA } from '../utils/chart'
 import { fmtDuration, fmtTime, STATION_STATE, describe } from '../utils/format'
 import { toastError, toastOk } from '../composables/useToast'
 
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[char]))
+
 const gantt = ref(null)
 const stations = ref([])
 const staffList = ref([])
@@ -97,10 +101,10 @@ const option = computed(() => {
     tooltip: {
       formatter: (params) => {
         const seg = params.data.meta
-        const head = `<b>${seg.dish || '（未挂单）'}</b>`
+        const head = `<b>${escapeHtml(seg.dish || '（未挂单）')}</b>`
         const lines = [
-          `工位 ${seg.station_id} · ${seg.staff_name || '未指派'}`,
-          seg.order_no ? `订单 ${seg.order_no}` : '',
+          `工位 ${escapeHtml(seg.station_id)} · ${escapeHtml(seg.staff_name || '未指派')}`,
+          seg.order_no ? `订单 ${escapeHtml(seg.order_no)}` : '',
           `${fmtTime(seg.start_epoch)} → ${seg.end_epoch ? fmtTime(seg.end_epoch) : '进行中'}`,
           `时长 ${fmtDuration(seg.elapsed_sec)}`,
           seg.flame_verified ? '点火已确认' : '⚠ 未确认点火',
@@ -133,7 +137,7 @@ const option = computed(() => {
         return {
           type: 'rect',
           shape: { x: start[0], y: start[1] - height / 2, width, height, r: 3 },
-          style: api.style(),
+          style: data[params.dataIndex].itemStyle,
         }
       },
       encode: { x: [1, 2], y: 0 },

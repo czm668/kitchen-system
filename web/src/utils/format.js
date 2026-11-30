@@ -140,7 +140,7 @@ export const STATION_STATE = {
 export const CHANNEL_STATE = {
   normal: { label: '正常', tone: 'ok' },
   latched: { label: '已锁定', tone: 'danger' },
-  releasing: { label: '恢复中', tone: 'warn' },
+  releasing: { label: '待人工复位', tone: 'warn' },
   manual_reset_required: { label: '待人工复位', tone: 'danger' },
   degraded: { label: '降级', tone: 'warn' },
   signal: { label: '已触发', tone: 'info' },

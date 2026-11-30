@@ -27,12 +27,20 @@ import { live, telemetry, trippedGuards } from '../stores/live'
 import { chartTheme, hexA, lineSeries } from '../utils/chart'
 import { METRIC_GROUP, fmt, fmtTime, CHANNEL_STATE, describe } from '../utils/format'
 import { toastError } from '../composables/useToast'
+import { createRequestScope } from '../utils/requestScope'
+import StateBlock from '../components/StateBlock.vue'
 
 const series = ref({})
 const params = ref(null)
 const interlock = ref(null)
 const loading = ref(true)
 const points = ref(180)
+const loaded = ref(false)
+const error = ref('')
+const scope = createRequestScope()
+let inFlight = null
+let reloadQueued = false
+let disposed = false
 
 const GUARD_LABEL = {
   'guard:gas_surge': '① 燃气突变',
@@ -147,21 +155,53 @@ const channelCards = computed(() => {
   }))
 })
 
-async function load() {
-  try {
-    const [tel, param, lock] = await Promise.all([
-      api.get(`/api/telemetry?points=${points.value}`),
-      api.get('/api/params'),
-      api.get('/api/interlock'),
-    ])
-    series.value = tel.series || {}
-    params.value = param
-    interlock.value = lock
-  } catch (err) {
-    toastError(err, '环境数据加载失败')
-  } finally {
-    loading.value = false
+function load() {
+  if (disposed) return Promise.resolve()
+  // 3 秒轮询只复用同一在途请求，避免慢响应叠慢响应。
+  if (inFlight) return inFlight
+  const token = scope.begin()
+  const requestedPoints = points.value
+  const pending = (async () => {
+    try {
+      const [tel, param, lock] = await Promise.all([
+        api.get(`/api/telemetry?points=${requestedPoints}`),
+        api.get('/api/params'),
+        api.get('/api/interlock'),
+      ])
+      if (!scope.isCurrent(token)) return
+      series.value = tel.series || {}
+      params.value = param
+      interlock.value = lock
+      loaded.value = true
+      error.value = ''
+    } catch (err) {
+      if (!scope.isCurrent(token)) return
+      error.value = err.message || '环境数据加载失败'
+      if (!loaded.value) toastError(err, '环境数据加载失败')
+    } finally {
+      if (scope.isCurrent(token)) loading.value = false
+    }
+  })()
+  inFlight = pending
+  return pending.finally(() => {
+    if (inFlight !== pending) return
+    inFlight = null
+    if (reloadQueued && !disposed) {
+      reloadQueued = false
+      load()
+    }
+  })
+}
+
+function reload() {
+  if (disposed) return Promise.resolve()
+  // 档位切换立即作废旧代次；若请求仍在途，完成后再按最新档位单飞补取。
+  scope.invalidate()
+  if (inFlight) {
+    reloadQueued = true
+    return inFlight
   }
+  return load()
 }
 
 let timer = null
@@ -170,11 +210,25 @@ onMounted(() => {
   // 3 秒一次：曲线本身是 1Hz 采样，更密的刷新只会让 ECharts 白重绘
   timer = setInterval(load, 3000)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onBeforeUnmount(() => {
+  disposed = true
+  reloadQueued = false
+  scope.invalidate()
+  inFlight = null
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <template>
   <div class="stack">
+    <StateBlock v-if="loading" title="正在加载环境数据" />
+    <StateBlock v-else-if="!loaded" state="error" title="环境数据加载失败" :hint="error">
+      <button class="btn sm" type="button" @click="load">重试</button>
+    </StateBlock>
+    <template v-else>
+    <div v-if="error" class="panel"><div class="panel-body tiny warn-text">
+      刷新失败，当前显示上次成功数据：{{ error }}
+    </div></div>
     <!-- 三通道状态机 -->
     <section class="panel">
       <div class="panel-head">
@@ -235,7 +289,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
           <span class="panel-sub"> · {{ METRIC_GROUP[group.key] }} · 浅色带为配置上下限</span>
         </span>
         <div class="row">
-          <select v-model.number="points" class="select mini" @change="load">
+          <select v-model.number="points" class="select mini" @change="reload">
             <option :value="60">最近 1 分钟</option>
             <option :value="180">最近 3 分钟</option>
             <option :value="600">最近 10 分钟</option>
@@ -267,6 +321,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
       不是遥测，因此不出现在曲线里。当前档位：
       <strong>{{ live.overview?.profile || '—' }}</strong>。
     </p>
+    </template>
   </div>
 </template>
 
@@ -319,5 +374,5 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   border-top: 1px solid var(--line);
 }
 .readout { display: flex; align-items: baseline; gap: 6px; }
-.select.mini { height: 26px; width: auto; padding: 0 7px; font-size: 11.5px; }
+.select.mini { height: 32px; width: auto; padding: 0 7px; font-size: 11.5px; }
 </style>

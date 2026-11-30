@@ -18,9 +18,12 @@ import StateBlock from '../components/StateBlock.vue'
 import { api } from '../api/client'
 import { can, whoami } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
+import { createRequestScope } from '../utils/requestScope'
 
 const date = ref('')
 const loading = ref(true)
+const error = ref('')
+const scope = createRequestScope()
 const busy = ref(false)
 const check = ref(null)
 const report = ref(null)
@@ -28,6 +31,9 @@ const audit = ref({ runs: [], provider: {}, snapshots: [], journal: {} })
 const batches = ref([])
 const batchId = ref('')
 const dossier = ref(null)
+const printReady = computed(() => Boolean(check.value) && check.value.date === date.value &&
+  (!report.value || !report.value.date || report.value.date === date.value) &&
+  (!dossier.value || String(dossier.value.batch?.id) === String(batchId.value)))
 
 const STATE_LABEL = { pass: '达标', warn: '提醒', fail: '未达标', na: '无数据' }
 const OVERALL_COLOR = { pass: 'ok', warn: 'warn', fail: 'bad', no_data: 'muted' }
@@ -42,41 +48,74 @@ const pct = (rate) => (rate === null || rate === undefined ? '—' : `${(rate * 
 
 async function load() {
   if (!canRead.value) { loading.value = false; return }
+  const token = scope.begin()
+  busy.value = false
   loading.value = true
+  error.value = ''
   try {
+    const requestedDate = date.value
     const [c, a, b] = await Promise.all([
       api.get(`/api/compliance/checklist?${qs()}`),
       api.get('/api/compliance/runs'),
       api.get('/api/batches'),
     ])
+    if (!scope.isCurrent(token)) return
+    if (c.date && requestedDate && c.date !== requestedDate) throw new Error('检查日期与当前选择不一致')
     check.value = c
     audit.value = a
     batches.value = b.batches || []
     if (!batchId.value && batches.value.length) batchId.value = batches.value[0].id
   } catch (err) {
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '合规数据加载失败'
     toastError(err, '合规数据加载失败')
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token)) loading.value = false
   }
 }
 
+function changeDate() {
+  scope.invalidate()
+  check.value = null
+  report.value = null
+  dossier.value = null
+  error.value = ''
+  load()
+}
+
 async function makeReport() {
+  if (busy.value || !date.value) return
+  const token = scope.begin()
+  const requestedDate = date.value
   busy.value = true
+  error.value = ''
+  report.value = null
   try {
-    report.value = await api.get(`/api/compliance/report?${qs()}`)
-    audit.value = await api.get('/api/compliance/runs')
+    const result = await api.get(`/api/compliance/report?date=${encodeURIComponent(requestedDate)}`)
+    if (!scope.isCurrent(token)) return
+    if (result.date && result.date !== requestedDate) throw new Error('日报日期与当前选择不一致')
+    report.value = result
+    const nextAudit = await api.get('/api/compliance/runs')
+    if (!scope.isCurrent(token)) return
+    audit.value = nextAudit
     toastOk('合规日报已生成并归档')
   } catch (err) {
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '日报生成失败'
     toastError(err, '日报生成失败')
   } finally {
-    busy.value = false
+    if (scope.isCurrent(token)) busy.value = false
   }
 }
 
 async function exportCsv() {
+  if (busy.value) return
+  const token = scope.begin()
+  const requestedDate = date.value
   busy.value = true
   try {
-    const out = await api.get(`/api/compliance/export?${qs()}`)
+    const out = await api.get(`/api/compliance/export?date=${encodeURIComponent(requestedDate)}`)
+    if (!scope.isCurrent(token)) return
     // 后端已在 csv 首部加 UTF-8 BOM，Excel 双击不乱码
     const blob = new Blob([out.csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -89,22 +128,40 @@ async function exportCsv() {
     URL.revokeObjectURL(url)
     toastOk(`已导出 ${out.rows} 项检查`)
   } catch (err) {
-    toastError(err, '导出失败')
+    if (scope.isCurrent(token)) toastError(err, '导出失败')
   } finally {
-    busy.value = false
+    if (scope.isCurrent(token)) busy.value = false
   }
 }
 
 async function loadDossier() {
-  if (!batchId.value) return
+  if (!batchId.value || busy.value) return
+  const token = scope.begin()
+  const requestedBatch = batchId.value
   busy.value = true
+  error.value = ''
+  dossier.value = null
   try {
-    dossier.value = await api.get(`/api/compliance/dossier?batch_id=${encodeURIComponent(batchId.value)}`)
+    const result = await api.get(`/api/compliance/dossier?batch_id=${encodeURIComponent(requestedBatch)}`)
+    if (!scope.isCurrent(token) || requestedBatch !== batchId.value) return
+    if (result.batch?.id != null && String(result.batch.id) !== String(requestedBatch)) {
+      throw new Error('追溯批次与当前选择不一致')
+    }
+    dossier.value = result
   } catch (err) {
+    if (!scope.isCurrent(token)) return
+    error.value = err.message || '追溯一页纸加载失败'
     toastError(err, '追溯一页纸加载失败')
   } finally {
-    busy.value = false
+    if (scope.isCurrent(token)) busy.value = false
   }
+}
+
+function changeBatch() {
+  scope.invalidate()
+  busy.value = false
+  dossier.value = null
+  error.value = ''
 }
 
 /**
@@ -121,11 +178,12 @@ onMounted(load)
   <section class="view">
     <!-- 只出纸的抬头：打印出来要一眼看出这是哪一天、谁出具、什么时候生成的。
          屏幕上不占位（display:none），不会挤占首屏。 -->
-    <div class="print-only print-head">
+    <div v-if="printReady" class="print-only print-head">
       <div class="print-head__brand">后厨智能调度 · 食安合规管理系统</div>
       <div class="print-head__title">每日合规检查与合规日报</div>
       <div class="print-head__meta">
-        <span>检查日期 {{ check?.date || date }}</span>
+        <span>检查日期 {{ check.date }}</span>
+        <span v-if="dossier">追溯批次 {{ dossier.batch.batch_no }}（#{{ dossier.batch.id }}）</span>
         <span v-if="check">生成时间 {{ check.generated_at }}</span>
         <span>出具 {{ operator.name || '—' }}{{ operator.roleLabel ? '（' + operator.roleLabel + '）' : '' }}</span>
       </div>
@@ -135,10 +193,10 @@ onMounted(load)
     <div class="page-head">
       <p class="lede">按日汇总当日实际发生的检查事实，只读留档，不能在这里改结论。</p>
       <div class="row wrap gap-8">
-        <input v-model="date" class="input date-input" type="date" :max="'2099-12-31'" aria-label="选择检查日期" />
+        <input v-model="date" class="input date-input" type="date" :max="'2099-12-31'" aria-label="选择检查日期" @change="changeDate" />
         <button class="btn ghost sm" :disabled="loading || busy" @click="load">刷新</button>
-        <button class="btn primary sm" :disabled="busy" @click="makeReport">生成日报</button>
-        <button class="btn ghost sm" :disabled="busy" @click="exportCsv">导出 CSV</button>
+        <button class="btn primary sm" :disabled="busy || loading || !date" @click="makeReport">生成日报</button>
+        <button class="btn ghost sm" :disabled="busy || loading" @click="exportCsv">导出 CSV</button>
       </div>
     </div>
 
@@ -168,7 +226,11 @@ onMounted(load)
         </template>
       </StateBlock>
 
-      <template v-if="check && !loading">
+      <StateBlock v-if="error" state="error" title="合规数据未取得" :hint="error">
+        <button class="btn ghost sm" type="button" @click="load">重试</button>
+      </StateBlock>
+
+      <template v-if="check && !loading && !error">
         <!-- 总体结论 -->
         <div class="card overall" :class="OVERALL_COLOR[check.overall]">
           <div>
@@ -239,7 +301,7 @@ onMounted(load)
           <div class="row gap-8" style="justify-content: space-between">
             <div class="section-title">批次追溯一页纸</div>
             <div class="row gap-8">
-              <select v-model="batchId" class="input">
+              <select v-model="batchId" class="input" aria-label="选择追溯批次" @change="changeBatch">
                 <option v-for="b in batches" :key="b.id" :value="b.id">
                   {{ b.batch_no }} · {{ b.dish_name || ('#' + b.id) }}
                 </option>
@@ -279,7 +341,7 @@ onMounted(load)
 
         <!-- 只出纸的签署栏：这份表打印出来是要签字留档的，
              没有签字位的「合规日报」在实际场景里是废纸 -->
-        <div class="print-only print-sign">
+        <div v-if="printReady" class="print-only print-sign">
           <div class="print-sign__row">
             <span>店长签字：</span>
             <span>复核日期：</span>
@@ -310,9 +372,11 @@ onMounted(load)
 .overall__nums div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .overall__nums b { font-size: 24px; font-variant-numeric: tabular-nums; font-weight: 640; letter-spacing: -0.02em; }
 .overall__nums span { font-size: var(--fs-xs); color: var(--muted); }
-.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; margin-top: 14px; }
-/* 六项检查：中性底 + 左色条，不用整块染色，六张卡并排时不至于花 */
+.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-top: 14px; }
+/* min() 允许 270px 列在窄屏收缩到容器宽度；子项也必须允许小于 min-content。 */
 .item {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 14px 16px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
@@ -333,5 +397,5 @@ onMounted(load)
   padding: 9px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm);
 }
 .kv__k { color: var(--muted); flex: none; }
-.kv__v { text-align: right; font-variant-numeric: tabular-nums; }
+.kv__v { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 </style>

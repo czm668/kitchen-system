@@ -17,11 +17,19 @@
  * `EventSource` 在服务端做「连接轮换」（本服务端 5 分钟主动断开一次）时也会
  * 触发 `onerror`，然后自动重连成功。一次就降级会把正常的轮换当成故障。
  */
-import { getToken } from './client'
+import { api, getToken } from './client'
 
 const MAX_FAILURES = 3
 const POLL_MS = 5000
 const PROBE_MS = 60000
+
+/** 与 AppState.emit / MQTT events topic 当前实际业务类型保持一致。 */
+export const BUSINESS_EVENT_KINDS = [
+  'rule', 'guard', 'order', 'cooking', 'station', 'ticket', 'channel',
+  'network', 'param', 'admission', 'dish', 'inject', 'fault-escalate',
+  'customer', 'complaint', 'action-ack', 'rfid',
+  'sched-certificate-sweep', 'sched-retention-sweep',
+]
 
 export function createStream({ onEvent, onState, onPoll }) {
   let source = null
@@ -29,7 +37,10 @@ export function createStream({ onEvent, onState, onPoll }) {
   let polling = false
   let pollTimer = null
   let probeTimer = null
+  let reconnectTimer = null
   let closed = false
+  let attempt = 0
+  let lastSince = 0
 
   function setState(state, detail) {
     onState?.(state, detail || '')
@@ -71,19 +82,38 @@ export function createStream({ onEvent, onState, onPoll }) {
     }
   }
 
-  function start() {
+  async function start() {
     if (closed) return
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = null
     teardownSource()
+    const current = ++attempt
     const token = getToken()
     if (!token) {
       setState('offline', '未登录')
       return
     }
-    // `EventSource` 不支持自定义请求头，令牌只能走查询串（服务端专门支持了这条）
-    const url = `/api/stream?token=${encodeURIComponent(token)}`
-    source = new EventSource(url)
+    let ticket
+    try {
+      const data = await api.post('/api/stream/ticket', {})
+      ticket = data.ticket
+    } catch (err) {
+      if (closed || current !== attempt) return
+      failures += 1
+      if (failures >= MAX_FAILURES) startPolling('实时通道票据申请失败，已切轮询')
+      else {
+        setState('reconnecting', '实时通道票据申请失败，正在重试…')
+        setTimeout(start, 3000)
+      }
+      return
+    }
+    if (closed || current !== attempt) return
+    const url = `/api/stream?ticket=${encodeURIComponent(ticket)}` +
+      (lastSince > 0 ? `&since=${lastSince}` : '')
+    const currentSource = new EventSource(url)
+    source = currentSource
 
-    source.addEventListener('hello', (msg) => {
+    currentSource.addEventListener('hello', (msg) => {
       failures = 0
       stopPolling()
       setState('live', '')
@@ -91,34 +121,44 @@ export function createStream({ onEvent, onState, onPoll }) {
     })
 
     // 业务事件：服务端把所有 kind 都当事件名发，这里统一接
-    const kinds = ['rule', 'guard', 'order', 'station', 'ticket', 'channel',
-      'network', 'param', 'admission', 'dish', 'inject', 'fault-escalate', 'bye']
+    const kinds = [...BUSINESS_EVENT_KINDS, 'bye']
     kinds.forEach((kind) => {
-      source.addEventListener(kind, (msg) => {
+      currentSource.addEventListener(kind, (msg) => {
+        if (source !== currentSource) return
         failures = 0
         const data = safeParse(msg.data)
         if (kind === 'bye') {
           // 服务端主动轮换连接：正常现象，立刻重连但不计失败
           teardownSource()
-          setTimeout(start, 200)
+          reconnectTimer = setTimeout(start, 200)
           return
+        }
+        if (Number.isFinite(Number(data.seq))) {
+          lastSince = Math.max(lastSince, Number(data.seq))
         }
         onEvent?.({ kind, ...data })
       })
     })
 
-    source.onerror = () => {
+    currentSource.onerror = () => {
+      if (closed || source !== currentSource) return
+      // 一次性 ticket 不能沿用；关闭旧连接，携带最后游标申请新 ticket 重连。
+      teardownSource()
       failures += 1
       if (failures >= MAX_FAILURES) {
         startPolling(`实时通道连续 ${failures} 次失败，已切轮询`)
       } else {
         setState('reconnecting', `第 ${failures} 次重连…`)
+        reconnectTimer = setTimeout(start, 3000)
       }
     }
   }
 
   function stop() {
     closed = true
+    attempt += 1
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = null
     teardownSource()
     stopPolling()
     setState('closed', '')

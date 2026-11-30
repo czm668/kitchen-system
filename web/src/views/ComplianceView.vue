@@ -392,9 +392,12 @@ onMounted(load)
           <StateBlock v-if="loading" />
           <div v-else-if="!morning?.staff?.length" class="empty">还没有人员数据</div>
           <template v-else>
-            <div v-if="!pending.length" class="empty ok-empty">
-              今天没有待复核的晨检。
-              <span v-if="missing.length">（{{ missing.length }} 人还没提交问卷）</span>
+            <div v-if="!pending.length && !missing.length" class="empty ok-empty">
+              今天的晨检已全部提交并复核。
+            </div>
+            <div v-else-if="!pending.length" class="empty warn-empty">
+              <strong>0 人待复核，{{ missing.length }} 人未提交晨检</strong>
+              <span>问卷未提交的人员暂不能上灶，请在下方名单中核对。</span>
             </div>
             <table aria-label="表格：姓名、状态、问卷结论" v-else class="table cards">
               <thead>
@@ -745,9 +748,10 @@ onMounted(load)
 .mini-stat strong.warn { color: var(--warn-ink); }
 
 .ok-empty { color: var(--ok); }
+.warn-empty { color: var(--warn-ink); background: var(--warn-soft); border-radius: var(--radius-sm); }
 .warnrow td { background: var(--warn-soft); }
 
-.select.mini { height: 26px; width: auto; padding: 0 7px; font-size: 11.5px; }
+.select.mini { height: 32px; width: auto; padding: 0 7px; font-size: 11.5px; }
 
 /* 溯源录入 */
 .trace-hint { padding: 6px 0 12px; border-bottom: 1px dashed var(--line); }

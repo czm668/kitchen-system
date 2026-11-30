@@ -47,6 +47,7 @@ const typed = ref('')
 const dialogRef = ref(null)
 const inputRef = ref(null)
 let lastFocused = null
+let previousBodyOverflow = null
 
 const ready = computed(() => {
   if (!props.phrase) return true
@@ -84,15 +85,25 @@ watch(() => props.open, async (open) => {
     if (props.phrase && inputRef.value) inputRef.value.focus()
     else dialogRef.value?.querySelector('[data-confirm]')?.focus()
     document.addEventListener('keydown', onKeydown)
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
   } else {
     document.removeEventListener('keydown', onKeydown)
     // 焦点归还触发按钮：读屏用户回到「我刚才在哪儿」
     if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
     lastFocused = null
+    document.body.style.overflow = previousBodyOverflow
+    previousBodyOverflow = null
   }
 })
 
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  if (previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow
+    previousBodyOverflow = null
+  }
+})
 
 function confirm() {
   if (!ready.value || props.busy) return
@@ -148,6 +159,8 @@ function cancel() {
                 @keydown.enter="confirm"
               />
             </div>
+            <!-- 业务确认表单插槽：关单处置说明等字段由调用方渲染。 -->
+            <slot name="extra" />
           </div>
 
           <footer class="foot">

@@ -4,8 +4,9 @@
  *
  * ## 页面职责
  *
- * 回答「现在后厨出了什么事、今天做得怎么样」两个问题。所以它只放**聚合结果**：
- * 四个 KPI + 三通道状态 + 保护状态 + 最近事件。明细都在其它页，这里不做。
+ * 首屏回答「保护是否触发、哪些作业须停止、谁处置、是否复核」。
+ * 通道未触发 ≠ 事故闭环；读数回落 ≠ 可复位；页面不替代现场生产许可。
+ * 经营 KPI 收进折叠区，不能用空指标挤掉安全待办。
  *
  * ## 为什么 KPI 卡在没样本时显示破折号
  *
@@ -23,21 +24,114 @@ import ChartPanel from '../components/ChartPanel.vue'
 import StatCard from '../components/StatCard.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
-import { live, channels, telemetry, trippedGuards } from '../stores/live'
+import { live, channels, telemetry, trippedGuards, connectionText, refresh } from '../stores/live'
+import { can } from '../stores/auth'
 import { chartTheme, hexA } from '../utils/chart'
-import { fmt, fmtDuration, fmtInt, fmtTime, CHANNEL_STATE, describe } from '../utils/format'
+import { deriveSafetyState } from '../utils/safety'
+import { fmt, fmtDuration, fmtInt, fmtTime, fmtAgo, CHANNEL_STATE, describe } from '../utils/format'
 import { toastError, toastOk } from '../composables/useToast'
+import { createRequestScope } from '../utils/requestScope'
+
+const eventFilter = ref('pending')
+const demoEnabled = computed(() => live.overview?.environment?.demo_enabled === true)
+const relayChannels = computed(() => channels.value.filter((ch) => ['CH1', 'CH2', 'CH3'].includes(ch.name)))
+const pendingChannels = computed(() => relayChannels.value.filter((ch) => ch.state !== 'normal'))
+const pendingTickets = computed(() => [...(live.overview?.pending_tickets || [])].sort((a, b) => {
+  const rank = (ticket) => ticket.state === 'open' ? 0 : ticket.state === 'acknowledged' ? 1 : 2
+  return rank(a) - rank(b) || (b.level || 0) - (a.level || 0) || (b.opened_at || 0) - (a.opened_at || 0)
+}))
+const visibleTickets = computed(() => pendingTickets.value.slice(0, 3))
+const ticketFor = (event) => pendingTickets.value.find((row) => row.rule_id === event.rule_id)
+const canRestore = computed(() => can('channel.restore'))
+const safety = computed(() => deriveSafetyState({
+  overview: live.overview,
+  tripped: trippedGuards.value,
+  pendingChannels: pendingChannels.value,
+  pendingTickets: pendingTickets.value,
+  error: live.error,
+  connection: live.connection,
+}))
+const shownEvents = computed(() => live.events.filter((ev) => {
+  if (ev.kind === 'hello' || ev.kind === 'bye') return false
+  if (eventFilter.value === 'safety') return ['guard', 'channel', 'ticket', 'fault-escalate'].includes(ev.kind)
+  if (eventFilter.value === 'pending') return ['guard', 'rule', 'channel', 'ticket', 'fault-escalate'].includes(ev.kind)
+  return true
+}).slice(0, 24))
+function eventTone(ev) { return ev.level >= 3 || ev.kind === 'fault-escalate' ? 'danger' : toneOf(ev.kind) }
+function eventStage(ev) {
+  if (ev.event === 'released') return '信号已回落 ≠ 已复核'
+  if (ev.event === 'fired' || ev.event === 'latched') return '已触发 · 查看同规则工单'
+  const ticket = ticketFor(ev)
+  if (ticket) return ticket.state === 'acknowledged' ? `处置中 · ${ticket.reviewer} · 待复核关单` : '待接单 / 待复核'
+  if (['guard', 'rule'].includes(ev.kind)) return '未关联待办；查历史工单与审计'
+  if (ev.kind === 'channel') return `已执行 · ${ev.by || '人工'}`
+  return '已记录'
+}
+function channelReason(ch) {
+  if (Object.keys(ch.sources).length) return '触发源仍在，保持保护输出'
+  if (ch.state === 'releasing') return '信号已回落，待人工复位'
+  if (ch.state === 'manual_reset_required') return '失效安全状态，须复核后复位'
+  if (ch.state === 'degraded') return '链路降级，仅现场核验'
+  return '无活动触发源，联锁已复位'
+}
+function channelSourceText(ch) {
+  if (Object.keys(ch.sources).length) return '活动触发源'
+  if (ch.state === 'normal') return '无活动触发源'
+  return '触发源已回落'
+}
+function channelActionText(ch) {
+  if (live.overview?.online === false) return '离线 · 现场处置'
+  if (!canRestore.value) return '联系管理员复位'
+  if (ch.name === 'CH3') return `复核 ${ch.reviewers.length}/2 · 申请复位`
+  return '现场核验后复位'
+}
+function channelEvent(ch) {
+  if (!ch.lastEvent) return '本次进程暂无关联事件'
+  return `${ch.lastEvent.time || fmtTime(ch.lastEvent.ts)} · ${describeEvent(ch.lastEvent)}`
+}
+function channelTicket(ch) {
+  return pendingTickets.value.find((row) => ch.lastSources.includes(row.rule_id) || Object.keys(ch.sources).includes(row.rule_id))
+}
+function ticketStateText(ticket) {
+  if (ticket.recovered) return '信号已回落 · 待复核关单'
+  if (ticket.state === 'acknowledged') return ticket.reviewer ? `${ticket.reviewer} 处置中 · 待复核` : '处置中 · 待复核'
+  if (ticket.due_at && live.overview?.epoch > ticket.due_at) return '已超时 · 待接单'
+  return '待接单'
+}
+function ticketTimeText(ticket) {
+  return ticket.opened_at ? `${fmtAgo(ticket.opened_at)}开单` : '开单时间未记录'
+}
+function limitText(item) {
+  const limit = live.overview?.metric_limits?.[item.id] || {}
+  if (item.id === 'gas_level') return `正常 < ${fmt(limit.protection_max ?? 0.55, { digits: 2 })}；突变倍数亦判`
+  if (item.id === 'sct_current') return '无独立正常区间；0 A 须结合排风指令与反馈核验'
+  if (item.id === 'sterilize_temp') {
+    const active = live.overview?.disinfection_active
+    return active ? `消毒中 · 达标区间已计 ${fmtDuration(active.cumulative_sec)} · 剩余至少 ${fmtDuration(active.remaining_sec)}` : '无运行会话；当前温度不代表消毒达标'
+  }
+  const rules = limit.rules || []
+  return rules.length ? rules.map((rule) => rule.bound_text).join('；') : (limit.protection_max ? `保护上限 ${limit.protection_max}` : '未配置正常区间')
+}
+function readingPercent(item) {
+  if (item.v == null) return 0
+  if (item.id === 'gas_level') return Math.min(100, Math.max(0, item.v / 0.55 * 100))
+  const limit = live.overview?.metric_limits?.[item.id] || {}
+  const bound = limit.max ?? limit.protection_max
+  if (bound == null || bound <= 0) return 0
+  return Math.min(100, Math.max(0, item.v / bound * 100))
+}
+function readingTone(item) {
+  if (item.stale) return 'stale'
+  if (item.id === 'gas_level') return item.v >= 0.55 ? 'danger' : item.v >= 0.44 ? 'warn' : 'ok'
+  return 'plain'
+}
 
 const kpi = ref(null)
 const loading = ref(true)
 const seeding = ref(false)
+const scope = createRequestScope()
+let inFlight = null
 
-const GUARD_LABEL = {
-  'guard:gas_surge': '① 燃气突变立即关阀',
-  'guard:thermal_fan': '② 排烟/消毒超温联动风机',
-  'guard:flame_unattended': '③ 明火长时无人看管',
-}
-const GUARDS = Object.keys(GUARD_LABEL)
 
 /** 关键遥测：安全类的四个先放，剩下的按分组排。 */
 const KEY_METRICS = ['gas_level', 'hood_temp', 'fridge_temp', 'freezer_temp',
@@ -48,7 +142,6 @@ const keyTelemetry = computed(() => {
   return KEY_METRICS.map((id) => map[id]).filter(Boolean)
 })
 
-const metrics = computed(() => live.overview?.telemetry || {})
 const counts = computed(() => live.overview?.counts || {})
 
 const cookOption = computed(() => {
@@ -108,15 +201,25 @@ const disinfectOption = computed(() => {
   }
 })
 
-async function load() {
-  loading.value = true
-  try {
-    kpi.value = await api.get('/api/kpi')
-  } catch (err) {
-    toastError(err, 'KPI 加载失败')
-  } finally {
-    loading.value = false
-  }
+async function load({ silent = false } = {}) {
+  if (inFlight) return inFlight
+  const token = scope.begin()
+  if (!silent) loading.value = true
+  const pending = (async () => {
+    try {
+      const next = await api.get('/api/kpi')
+      if (scope.isCurrent(token)) kpi.value = next
+    } catch (err) {
+      if (scope.isCurrent(token) && !silent) toastError(err, 'KPI 加载失败')
+    } finally {
+      if (scope.isCurrent(token)) {
+        inFlight = null
+        loading.value = false
+      }
+    }
+  })()
+  inFlight = pending
+  return pending
 }
 
 async function seedDemo() {
@@ -134,14 +237,14 @@ async function seedDemo() {
 
 /* ---------------------------------------------------------------- 事件文案 */
 const KIND_LABEL = {
-  rule: '规则', guard: '保护', order: '订单', station: '工位', ticket: '工单',
+  rule: '规则', guard: '保护', order: '订单', cooking: '工序', station: '工位', ticket: '工单',
   channel: '通道', network: '网络', param: '参数', admission: '准入',
   dish: '菜品', inject: '注入', 'fault-escalate': '升级', hello: '连接', bye: '重连',
 }
 const KIND_TONE = {
   guard: 'danger', rule: 'warn', ticket: 'warn', 'fault-escalate': 'danger',
   channel: 'info', network: 'info', param: 'info', admission: 'info',
-  order: 'ok', station: 'plain', dish: 'plain', inject: 'warn',
+  order: 'ok', cooking: 'info', station: 'plain', dish: 'plain', inject: 'warn',
   hello: 'plain', bye: 'plain',
 }
 
@@ -178,96 +281,71 @@ onMounted(() => {
   load()
   // KPI 是全站唯一需要「定期重算」的页面：其它页靠事件推送就够，
   // 但出餐时长/达标率是聚合值，只能重新查
-  timer = setInterval(load, 20000)
+  timer = setInterval(() => {
+    load({ silent: true })
+    // 事件稀疏时也重算数据年龄；否则静止页面会把过期读数一直标成「新鲜」。
+    refresh({ silent: true }).catch(() => {})
+  }, 5000)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onBeforeUnmount(() => {
+  scope.invalidate()
+  inFlight = null
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <template>
-  <div class="stack">
-    <!-- 保护状态：三秒能看清有没有事 -->
-    <div class="guards">
-      <div
-        v-for="key in GUARDS" :key="key"
-        class="guard" :class="{ on: trippedGuards.includes(key) }"
-      >
-        <Icon :name="trippedGuards.includes(key) ? 'alert' : 'check'" :size="14" />
-        <span>{{ GUARD_LABEL[key] }}</span>
-        <span class="spacer"></span>
-        <span class="tag" :class="trippedGuards.includes(key) ? 'danger' : 'ok'">
-          {{ trippedGuards.includes(key) ? '已触发' : '正常' }}
-        </span>
+  <div class="stack overview">
+    <div v-if="demoEnabled" class="demo-watermark" role="note">
+      <span class="tag warn">演示环境</span>
+      <span>数据与事件可能为模拟，不得作为真实生产凭证</span>
+    </div>
+    <section class="safety-summary" :class="safety.tone" aria-live="polite">
+      <div class="safety-icon"><Icon :name="safety.tone === 'ok' ? 'check' : 'alert'" :size="22" /></div>
+      <div class="safety-main">
+        <div class="safety-heading"><h2>{{ safety.title }}</h2><span class="safety-guards">{{ safety.guardSummary }}</span></div>
+        <p>{{ safety.text }}</p>
       </div>
-    </div>
-
-    <!-- 四个 KPI -->
-    <div class="grid grid-4">
-      <StatCard
-        label="出餐时长（派单→出餐）"
-        :value="kpi?.cook_duration?.value == null ? null : fmt(kpi.cook_duration.value, { digits: 0 })"
-        unit="秒"
-        :hint="kpi?.cook_duration?.p90 != null ? `P90 ${fmt(kpi.cook_duration.p90, { digits: 0 })} 秒` : ''"
-        :note="kpi?.cook_duration?.note || ''"
-        :samples="kpi?.cook_duration?.samples ?? null"
-        :loading="loading"
-        :tone="kpi?.cook_duration?.value == null ? 'plain' : 'info'"
-        icon="orders"
-      />
-      <StatCard
-        label="视觉违规数"
-        :value="kpi?.violations?.available ? fmtInt(kpi.violations.value) : '未接入'"
-        :unit="kpi?.violations?.available ? '次' : ''"
-        :note="kpi?.violations?.available ? '' : '视觉模型未训练，不下发违规判定'"
-        :loading="loading"
-        :tone="kpi?.violations?.available ? (kpi.violations.value > 0 ? 'warn' : 'ok') : 'plain'"
-        icon="shield"
-      />
-      <StatCard
-        label="告警处置时长（开单→关单）"
-        :value="kpi?.alarm_handle?.value == null ? null : fmt(kpi.alarm_handle.value, { digits: 0 })"
-        unit="秒"
-        :note="kpi?.alarm_handle?.note || ''"
-        :samples="kpi?.alarm_handle?.samples ?? null"
-        :loading="loading"
-        :tone="kpi?.alarm_handle?.value == null ? 'plain' : 'warn'"
-        icon="ticket"
-      />
-      <StatCard
-        label="消毒达标率"
-        :value="kpi?.disinfection?.value == null ? null : fmt(kpi.disinfection.value, { digits: 1 })"
-        unit="%"
-        :hint="kpi?.disinfection?.samples ? `${kpi.disinfection.passed}/${kpi.disinfection.samples} 次达标` : ''"
-        :note="kpi?.disinfection?.note || ''"
-        :samples="kpi?.disinfection?.samples ?? null"
-        :loading="loading"
-        :tone="kpi?.disinfection?.value == null ? 'plain' : (kpi.disinfection.value >= 90 ? 'ok' : 'warn')"
-        icon="shield"
-      />
-    </div>
+      <div class="summary-counts">
+        <div><strong>{{ safety.counts.triggered }}</strong><span>活动触发源</span></div>
+        <div><strong>{{ safety.counts.pendingChannels }}</strong><span>通道待复位</span></div>
+        <div><strong>{{ safety.counts.pendingTickets }}</strong><span>工单未闭环</span></div>
+      </div>
+    </section>
 
     <div class="grid grid-2 mid">
       <!-- 三通道 -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">三通道运行状态</span>
-          <span class="panel-sub mono">{{ counts.busy_stations ?? 0 }}/{{ counts.stations ?? 0 }} 工位占用</span>
+          <span class="panel-title">联锁与设备状态</span>
+          <span class="panel-sub mono">{{ counts.busy_stations ?? 0 }}/{{ counts.stations ?? 0 }} 工位占用 · {{ relayChannels.find(ch => ch.name === 'CH3')?.state === 'normal' ? 'CH3 已复位' : 'CH3 禁止上电' }}</span>
         </div>
         <div class="panel-body chan-body">
           <div class="chans">
-            <div v-for="ch in channels" :key="ch.name" class="chan" :class="ch.state">
-              <div class="chan-top">
-                <span class="mono chan-name">{{ ch.name }}</span>
-                <span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">
-                  {{ describe(CHANNEL_STATE, ch.state).label }}
-                </span>
-              </div>
+            <div v-for="ch in relayChannels" :key="ch.name" class="chan" :class="ch.state">
+              <div class="chan-top"><span class="mono chan-name">{{ ch.name }}</span><span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span></div>
               <div class="chan-label">{{ ch.label }}</div>
-              <div v-if="Object.keys(ch.sources).length" class="sources">
-                <span v-for="(level, name) in ch.sources" :key="name" class="src mono">
-                  {{ name }}·P{{ level }}
-                </span>
+              <p class="channel-reason">{{ channelReason(ch) }}</p>
+              <div class="channel-meta">
+                <span class="source-state" :class="{ danger: Object.keys(ch.sources).length }">{{ channelSourceText(ch) }}</span>
+                <span v-if="channelTicket(ch)" class="related-ticket">关联 #{{ channelTicket(ch).id }}</span>
               </div>
-              <div v-else class="tiny muted">无触发源</div>
+              <div v-if="Object.keys(ch.sources).length" class="sources">
+                <span v-for="(level, name) in ch.sources" :key="name" class="src mono">{{ name }}·P{{ level }}</span>
+              </div>
+              <div class="channel-actions">
+                <a v-if="ch.state !== 'normal'" href="#/control" class="channel-action">{{ channelActionText(ch) }} →</a>
+                <a v-else href="#/control" class="channel-audit">操作与审计</a>
+              </div>
+              <details v-if="ch.state !== 'normal'" class="channel-detail">
+                <summary>状态记录</summary>
+                <dl class="channel-facts">
+                  <div><dt>最近事件</dt><dd>{{ channelEvent(ch) }}</dd></div>
+                  <div><dt>状态改变</dt><dd>{{ ch.changedAt ? fmtTime(ch.changedAt) : '未记录' }}</dd></div>
+                  <div><dt>设备 / 数据</dt><dd>{{ live.overview?.online ? '链路在线' : '链路离线' }}；反馈在控制页核验</dd></div>
+                  <div v-if="ch.name === 'CH2'"><dt>执行反馈</dt><dd>电流 0 A 不代表故障，结合指令与反馈检查</dd></div>
+                </dl>
+              </details>
             </div>
           </div>
         </div>
@@ -286,74 +364,112 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
                单列 8 行时右栏比左栏高出 130px，左栏下方就是一大片空白。 -->
           <div class="readings">
             <div v-for="item in keyTelemetry" :key="item.id" class="reading">
-              <span class="r-label">{{ item.label }}</span>
-              <span class="r-value">
-                <span class="num">
-                  {{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}
-                  <em v-if="item.unit">{{ item.unit }}</em>
-                </span>
-                <span class="r-time tiny muted">{{ item.ts ? fmtTime(item.ts) : '未采样' }}</span>
-              </span>
+              <div class="reading-main"><span class="r-label">{{ item.label }}</span><span class="r-value"><span class="num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></span><span class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">{{ item.ts ? fmtTime(item.ts) : '未采样' }} · {{ item.age_sec == null ? '无数据' : `${fmt(item.age_sec, { digits: 0 })} 秒前` }} · {{ item.stale ? '数据过期' : '新鲜' }}</span></span></div>
+              <div class="reading-rule"><a href="#/environment" title="查看趋势与采样明细">{{ limitText(item) }} · 趋势 →</a></div>
+              <div v-if="['gas_level', 'hood_temp', 'sterilize_temp'].includes(item.id)" class="reading-track" aria-hidden="true"><i :class="readingTone(item)" :style="{ width: `${readingPercent(item)}%` }"></i></div>
             </div>
           </div>
         </div>
       </section>
     </div>
 
-    <div class="grid grid-2">
-      <!-- 出餐时长 -->
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">出餐时长<span class="panel-sub"> · 派单到出餐，单位秒</span></span>
-        </div>
-        <div class="panel-body">
-          <ChartPanel
-            :option="cookOption" :height="180"
-            :is-empty="kpi?.cook_duration?.samples === 0"
-            empty="还没有完成出餐的订单——去订单页造一单并走完流程"
-            label="出餐时长：每单从派单到出餐的耗时，横轴为完成时间，纵轴为秒"
-          />
-        </div>
-      </section>
+    <section class="panel pending-panel">
+      <div class="panel-head">
+        <span class="panel-title">待复核工单<span v-if="pendingTickets.length" class="panel-sub"> · {{ pendingTickets.length }} 单未闭环</span></span>
+        <a href="#/tickets" class="panel-sub">查看全部 →</a>
+      </div>
+      <div class="panel-body">
+        <ul v-if="visibleTickets.length" class="todo-list">
+          <li v-for="ticket in visibleTickets" :key="ticket.id">
+            <span class="tag" :class="ticket.recovered || ticket.state === 'acknowledged' ? 'warn' : 'danger'">{{ ticketStateText(ticket) }}</span>
+            <span class="ticket-message" :title="ticket.message">#{{ ticket.id }} · {{ ticket.message }}</span>
+            <span class="ticket-time">{{ ticketTimeText(ticket) }}</span>
+            <a href="#/tickets">去复核</a>
+          </li>
+        </ul>
+        <div v-else class="empty">无待复核工单。</div>
+        <p v-if="pendingTickets.length > visibleTickets.length" class="todo-more">仅显示优先 {{ visibleTickets.length }} 单，其余 {{ pendingTickets.length - visibleTickets.length }} 单请在工单中心处理。</p>
+      </div>
+    </section>
 
-      <!-- 消毒达标率 -->
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">消毒达标率<span class="panel-sub"> · 已结束会话中达标占比</span></span>
-        </div>
-        <div class="panel-body">
-          <ChartPanel
-            :option="disinfectOption" :height="180"
-            :is-empty="kpi?.disinfection?.samples === 0"
-            empty="还没有已结束的消毒会话"
-            label="消毒达标率：已结束消毒会话中达到标准的占比，横轴为日期"
-          />
-        </div>
-      </section>
-    </div>
+    <details class="secondary">
+      <summary>运营指标（无样本不展示 0，不挤占安全首屏）</summary>
+      <div class="grid grid-4">
+        <StatCard
+          label="出餐时长（派单→出餐）"
+          :value="kpi?.cook_duration?.value == null ? null : fmt(kpi.cook_duration.value, { digits: 0 })"
+          unit="秒"
+          :hint="kpi?.cook_duration?.p90 != null ? `P90 ${fmt(kpi.cook_duration.p90, { digits: 0 })} 秒` : ''"
+          :note="kpi?.cook_duration?.note || ''"
+          :samples="kpi?.cook_duration?.samples ?? null"
+          :loading="loading"
+          :tone="kpi?.cook_duration?.value == null ? 'plain' : 'info'"
+          icon="orders"
+        />
+        <StatCard
+          label="视觉违规数"
+          :value="kpi?.violations?.available ? fmtInt(kpi.violations.value) : '未接入'"
+          :unit="kpi?.violations?.available ? '次' : ''"
+          :note="kpi?.violations?.note || (kpi?.violations?.available ? '观测样本内的违规次数' : '视觉运行时未接入或暂无有效样本')"
+          :samples="kpi?.violations?.samples ?? null"
+          :loading="loading"
+          :tone="kpi?.violations?.available ? (kpi.violations.value > 0 ? 'warn' : 'ok') : 'plain'"
+          icon="shield"
+        />
+        <StatCard
+          label="告警处置时长（开单→关单）"
+          :value="kpi?.alarm_handle?.value == null ? null : fmt(kpi.alarm_handle.value, { digits: 0 })"
+          unit="秒"
+          :note="kpi?.alarm_handle?.note || ''"
+          :samples="kpi?.alarm_handle?.samples ?? null"
+          :loading="loading"
+          :tone="kpi?.alarm_handle?.value == null ? 'plain' : 'warn'"
+          icon="ticket"
+        />
+        <StatCard
+          label="消毒达标率"
+          :value="kpi?.disinfection?.value == null ? null : fmt(kpi.disinfection.value, { digits: 1 })"
+          unit="%"
+          :hint="kpi?.disinfection?.samples ? `${kpi.disinfection.passed}/${kpi.disinfection.samples} 次达标` : ''"
+          :note="kpi?.disinfection?.note || ''"
+          :samples="kpi?.disinfection?.samples ?? null"
+          :loading="loading"
+          :tone="kpi?.disinfection?.value == null ? 'plain' : (kpi.disinfection.value >= 90 ? 'ok' : 'warn')"
+          icon="shield"
+        />
+      </div>
+      <div class="grid grid-2">
+        <section class="panel">
+          <div class="panel-head"><span class="panel-title">出餐时长<span class="panel-sub"> · 派单到出餐，单位秒</span></span></div>
+          <div class="panel-body"><ChartPanel :option="cookOption" :height="180" :is-empty="kpi?.cook_duration?.samples === 0" empty="暂无完成出餐样本；完成业务流程后自动统计" label="出餐时长：派单到出餐的耗时" /></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><span class="panel-title">历史消毒达标率<span class="panel-sub"> · 不含进行中会话</span></span></div>
+          <div class="panel-body"><ChartPanel :option="disinfectOption" :height="180" :is-empty="kpi?.disinfection?.samples === 0" empty="暂无已结束会话，不能计算历史达标率" label="已结束消毒会话达标率" /></div>
+        </section>
+      </div>
+    </details>
 
     <!-- 事件流 -->
     <section class="panel">
       <div class="panel-head">
-        <span class="panel-title">最近事件<span class="panel-sub"> · 实时推送，最多保留 200 条</span></span>
+        <span class="panel-title">事件与处置留痕<span class="panel-sub"> · {{ connectionText }} · 最多保留 200 条</span></span>
         <div class="row">
-          <button class="btn sm" type="button" @click="seedDemo" :disabled="seeding">
-            <Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单' }}
-          </button>
-          <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
-            <Icon name="refresh" :size="12" />刷新
-          </button>
+          <select v-model="eventFilter" aria-label="筛选事件"><option value="pending">安全相关</option><option value="safety">保护动作 / 通道 / 工单</option><option value="all">全部事件</option></select>
+          <button v-if="demoEnabled" class="btn sm" type="button" @click="seedDemo" :disabled="seeding"><Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单（仅演示）' }}</button>
+          <button class="btn ghost sm" type="button" @click="refresh().catch(err => toastError(err, '同步失败'))" title="补拉最新快照与历史；平时由实时通道自动更新"><Icon name="refresh" :size="12" />同步历史</button>
+          <a v-if="can('param.write')" class="btn ghost sm" href="#/control">审计入口</a>
         </div>
       </div>
       <div class="panel-body tight">
-        <div v-if="!live.events.length" class="empty">
-          还没有事件。设备每秒采一帧，有判定结果时会出现在这里。
+        <div v-if="!shownEvents.length" class="empty">
+          当前筛选下暂无事件；不代表历史无事故，请查工单与审计。
         </div>
         <ul v-else class="events">
-          <li v-for="(ev, index) in live.events.slice(0, 24)" :key="ev.seq || index" class="event">
+          <li v-for="(ev, index) in shownEvents" :key="ev.seq || index" class="event">
             <span class="mono tiny muted time">{{ ev.time || fmtTime(ev.ts) }}</span>
-            <span class="tag" :class="toneOf(ev.kind)">{{ kindLabel(ev.kind) }}</span>
-            <span class="text truncate">{{ describeEvent(ev) }}</span>
+            <span class="tag" :class="eventTone(ev)">{{ ev.level ? `L${ev.level} · ` : '' }}{{ kindLabel(ev.kind) }}</span>
+            <span class="text"><span>{{ describeEvent(ev) }}</span><small>{{ eventStage(ev) }}<template v-if="ev.rule_id"> · 关联 {{ ev.rule_id }}</template><template v-if="ev.channel"> · {{ ev.channel }}</template><a v-if="['guard', 'rule', 'ticket'].includes(ev.kind)" href="#/tickets"> · 处置 / 复核</a></small></span>
           </li>
         </ul>
       </div>
@@ -362,35 +478,87 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </template>
 
 <style scoped>
-/* 保护状态条：整页最高优先级的信息。正常时低调成三条中性条，被触发时
-   整条翻成红底——「有没有事」这一眼不该需要读文字才能判断。 */
-.guards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.guard {
+.overview { gap: var(--sp-3); }
+.safety-summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  border: 1px solid rgba(0, 0, 0, 0.05);
+  gap: 14px;
+  padding: 15px 18px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   background: var(--panel);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-1);
+}
+.safety-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--panel-2);
   color: var(--text-2);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
 }
-:root[data-theme="dark"] .guard { border-color: var(--line); }
-.guard .spacer { flex: 1; }
-/* 正常态图标压暗，避免三行绿勾抢走视觉重心 */
-.guard > svg { color: var(--ok); opacity: 0.55; flex: none; }
-.guard.on {
-  border-color: var(--danger);
-  background: var(--danger-soft);
-  color: var(--danger-ink);
-  font-weight: 600;
+.safety-main { flex: 1; min-width: 0; }
+.safety-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.safety-summary h2 { margin: 0; font-size: var(--fs-md); }
+.safety-summary p { margin: 3px 0 0; color: var(--text-2); line-height: 1.5; font-size: var(--fs-sm); }
+.safety-guards { color: var(--muted); font-size: var(--fs-xs); }
+.safety-summary.danger { border-left-color: var(--danger); }
+.safety-summary.danger .safety-icon { color: var(--danger-ink); background: var(--danger-soft); }
+.safety-summary.warn { border-left-color: var(--warn); }
+.safety-summary.warn .safety-icon { color: var(--warn-ink); background: var(--warn-soft); }
+.safety-summary.ok { border-left-color: var(--ok); }
+.safety-summary.ok .safety-icon { color: var(--ok-ink); background: var(--ok-soft); }
+.summary-counts { margin-left: auto; display: flex; gap: 0; flex: none; }
+.summary-counts > div { min-width: 86px; padding: 0 14px; text-align: center; border-left: 1px solid var(--line); }
+.summary-counts strong { display: block; font-family: var(--mono); font-size: var(--fs-lg); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.summary-counts span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-2xs); }
+.todo-list { list-style: none; padding: 0; margin: 0; display: grid; }
+.todo-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px 64px; align-items: center; gap: 12px; padding: 10px 0; line-height: 1.45; border-bottom: 1px solid var(--line); }
+.todo-list li:first-child { padding-top: 0; }
+.todo-list li:last-child { padding-bottom: 0; border-bottom: none; }
+.todo-list .tag { justify-self: start; }
+.ticket-message { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.ticket-time { color: var(--muted); font-size: var(--fs-xs); text-align: right; white-space: nowrap; }
+.todo-list a { display: inline-flex; align-items: center; min-height: 32px; white-space: nowrap; text-align: right; }
+.todo-more { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-xs); }
+.pending-panel .panel-body { padding-top: 12px; padding-bottom: 12px; }
+.secondary { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; }
+.secondary > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; }
+.secondary[open] > summary { margin-bottom: 12px; }
+.secondary > .grid { margin-top: 12px; }
+.demo-watermark { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--warn-ink); font-size: var(--fs-xs); }
+.channel-facts { margin: 4px 0; display: grid; gap: 7px; font-size: var(--fs-xs); }
+.channel-facts > div { display: grid; gap: 3px; }
+.channel-facts dt { color: var(--muted); font-size: var(--fs-2xs); }
+.channel-facts dd { margin: 0; line-height: 1.45; }
+.reading { flex-direction: column; align-items: stretch; gap: 5px; }
+.reading-main { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.reading-rule { font-size: var(--fs-2xs); line-height: 1.4; color: var(--muted); }
+/* 文本链接的有效命中高度统一到 WCAG 2.5.8 的 24px 下限；保持轻量链接外观，
+   不把每行读数改成按钮组。行内“处置/复核”同样获得明确热区与 hover 反馈。 */
+.reading-rule a,
+.pending-panel .panel-head > a,
+.event .text small a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  vertical-align: middle;
 }
-.guard.on > svg { color: var(--danger); opacity: 1; }
-
+.reading-rule a:hover,
+.pending-panel .panel-head > a:hover,
+.event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
+.reading-track { height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.reading-track i { display: block; height: 100%; background: var(--accent); }
+.reading-track i.ok { background: var(--ok); }
+.reading-track i.warn { background: var(--warn); }
+.reading-track i.danger { background: var(--danger); }
+.stale-text { color: var(--danger-ink); font-weight: 600; }
+.event .text { min-width: 0; flex: 1; }
+.event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-2xs); }
+.row select { min-height: 30px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .chans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 /* 这一行两栏强行等高：左侧只有三张短卡片，右侧是 4 行读数表。
    等高的收益是「面板底边对齐」，代价是左栏卡片内部要拉开分布——
@@ -426,7 +594,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .r-value { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
 .r-value .num { font-size: var(--fs-base); font-weight: 600; letter-spacing: -0.01em; }
 .r-value em { font-style: normal; font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); margin-left: 2px; }
-.r-time { font-size: var(--fs-2xs); opacity: 0.8; }
+.r-time { font-size: var(--fs-2xs); }
 .chan {
   border: 1px solid var(--line);
   border-left: 3px solid var(--line-strong);
@@ -435,8 +603,8 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   background: var(--surface-2);
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 7px;
   transition: border-color 160ms ease, background 160ms ease;
 }
 /* 状态只靠左色条 + 右上标签表达，不整块染色：三张卡片并排时，
@@ -446,6 +614,28 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .chan-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .chan-name { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
 .chan-label { font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; }
+.channel-reason { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
+.channel-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--fs-2xs); color: var(--muted); }
+.source-state.danger { color: var(--danger-ink); font-weight: 600; }
+.related-ticket { color: var(--accent-ink); }
+.channel-actions { margin-top: auto; padding-top: 4px; }
+.channel-action, .channel-audit { display: inline-block; font-size: var(--fs-xs); font-weight: 600; line-height: 1.4; }
+.channel-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  text-align: center;
+}
+.channel-action:hover { color: var(--accent-ink); text-decoration: underline; }
+.channel-audit { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); font-weight: 400; }
+.channel-detail { margin-top: 2px; color: var(--muted); font-size: var(--fs-2xs); }
+.channel-detail > summary { cursor: pointer; width: fit-content; }
+.channel-detail[open] > summary { margin-bottom: 4px; }
 .sources { display: flex; flex-wrap: wrap; gap: 4px; color: var(--danger-ink); }
 .src {
   font-size: var(--fs-2xs);
@@ -470,6 +660,28 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .event .text { color: var(--text-2); }
 
 @media (max-width: 1100px) {
-  .guards, .chans { grid-template-columns: minmax(0, 1fr); }
+  .safety-summary { align-items: flex-start; flex-wrap: wrap; }
+  .summary-counts { margin-left: 52px; }
+}
+@media (max-width: 780px) {
+  .chans { grid-template-columns: minmax(0, 1fr); }
+  .readings { grid-template-columns: minmax(0, 1fr); }
+  .reading { border-right: none; }
+}
+@media (max-width: 720px) {
+  .safety-summary { gap: 10px; padding: 13px; }
+  .safety-icon { width: 32px; height: 32px; }
+  .safety-main { flex-basis: calc(100% - 42px); }
+  .safety-heading { gap: 4px; }
+  .summary-counts { width: 100%; margin: 4px 0 0; }
+  .summary-counts > div { flex: 1; min-width: 0; padding: 6px 4px 0; }
+  .summary-counts > div:first-child { border-left: none; }
+  .todo-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  .todo-list .tag { grid-column: 1; }
+  .ticket-message { grid-column: 1 / -1; grid-row: 2; }
+  .ticket-time { grid-column: 1; grid-row: 3; text-align: left; }
+  .todo-list a { grid-column: 2; grid-row: 1 / 4; align-self: center; }
+  .event { flex-wrap: wrap; }
+  .event .text { flex-basis: calc(100% - 90px); }
 }
 </style>

@@ -15,19 +15,27 @@
  * 建菜后同样直录 v1。批次快照机制保证了自由度不会伤害在做的订单：
  * 已开的单继续按旧版本称重，怎么改都不影响现场。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
-import { toastError, toastOk } from '../composables/useToast'
+import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmt } from '../utils/format'
+import { snapshot, registerDirtyGuard } from '../utils/dirtyDraft'
+import { createRequestScope } from '../utils/requestScope'
 
 const recipes = ref([])
 const selectedDish = ref(null)
 const loading = ref(true)
 const saving = ref(false)
 const draft = ref(null)
+let savedDraft = ''
+const discardAction = ref(null)
+const dirty = computed(() => isDraftDirty())
+const scope = createRequestScope()
+const unregisterDirtyGuard = registerDirtyGuard(() => dirty.value, '配方或工艺有未保存修改。')
 
 const writable = computed(() => can('recipe.write'))
 
@@ -46,7 +54,15 @@ const current = computed(
   () => recipes.value.find((row) => row.dish_id === selectedDish.value) || null,
 )
 
+function isDraftDirty() {
+  return !!draft.value && snapshot(draft.value) !== savedDraft
+}
+
 function select(dishId) {
+  replaceDraft(dishId)
+}
+
+function replaceDraft(dishId) {
   selectedDish.value = dishId
   const row = recipes.value.find((item) => item.dish_id === dishId)
   if (!row?.recipe) {
@@ -54,77 +70,213 @@ function select(dishId) {
     draft.value = writable.value
       ? { items: [blankItem()], steps: [blankStep()] }
       : null
-    return
+  } else {
+    draft.value = {
+      items: row.recipe.items.map((item) => ({ ...item })),
+      steps: row.recipe.steps.map((step) => ({ ...step })),
+    }
   }
-  draft.value = {
-    items: row.recipe.items.map((item) => ({ ...item })),
-    steps: row.recipe.steps.map((step) => ({ ...step })),
-  }
+  savedDraft = snapshot(draft.value)
 }
 
-async function load() {
+function requestReplace(dishId) {
+  if (saving.value || creatingDish.value || dishId === selectedDish.value) return
+  if (dirty.value) {
+    discardAction.value = () => replaceDraft(dishId)
+    return
+  }
+  replaceDraft(dishId)
+}
+
+async function load({ internal = false } = {}) {
+  if (saving.value) return
+  if (!internal && dirty.value) {
+    discardAction.value = () => load({ internal: true })
+    return
+  }
+  const token = scope.begin()
   loading.value = true
   try {
     const data = await api.get('/api/recipes')
+    if (!scope.isCurrent(token)) return
     recipes.value = data.recipes || []
+    // 加载期间仍可编辑；元数据可更新，但脏/保存中的草稿绝不能被旧快照重建。
+    if (saving.value || dirty.value) return
     if (!selectedDish.value && recipes.value.length) {
       select(recipes.value[0].dish_id)
     } else if (selectedDish.value) {
       select(selectedDish.value)
     }
   } catch (err) {
-    toastError(err, '配方加载失败')
+    if (scope.isCurrent(token)) toastError(err, '配方加载失败')
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token)) loading.value = false
   }
 }
 
+function sameSubmittedValue(left, right) {
+  return String(left ?? '') === String(right ?? '')
+}
+
+/** 合并本次已提交字段；保存期间产生的新编辑整行保留并继续标记为脏。 */
+function mergeSavedDraft(recipe, submittedItems, submittedSteps, itemPayloads, stepPayloads) {
+  if (!draft.value) return
+  const mergeRows = (currentRows, submittedRows, serverRows, payloads, positionKey, fields) => {
+    const serverByPosition = new Map(serverRows.map((row) => [row[positionKey], row]))
+    const serverByIndex = new Map(payloads.map((entry) =>
+      [entry.index, serverByPosition.get(entry.body[positionKey])]))
+    const savedRows = []
+    const rows = currentRows.map((row, index) => {
+      const submitted = submittedRows[index]
+      const server = serverByIndex.get(index)
+      if (server) {
+        const unchanged = submitted && fields.every((field) =>
+          sameSubmittedValue(row[field], submitted[field]) ||
+          sameSubmittedValue(row[field], server[field]))
+        if (unchanged) {
+          // 回读只补齐服务端字段，同时保留本地派生列；基线必须与展示行完全一致。
+          savedRows[index] = { ...row, ...server }
+          return savedRows[index]
+        }
+        // 保存期间产生的新编辑整行保留，基线仍是本次已提交的服务端版本。
+        savedRows[index] = server
+        return row
+      }
+      if (submitted) {
+        // 未提交的空行沿用旧基线；保存期间新增的行没有基线，自然保持 dirty。
+        savedRows[index] = snapshot(row) === snapshot(submitted) ? { ...row } : { ...submitted }
+      }
+      return row
+    })
+    return { rows, saved: savedRows.filter((_row, index) => submittedRows[index]) }
+  }
+  const mergedItems = mergeRows(draft.value.items || [], submittedItems, recipe?.items || [],
+    itemPayloads, 'sort_no', ['ingredient', 'weight_g', 'tolerance_pct'])
+  const mergedSteps = mergeRows(draft.value.steps || [], submittedSteps, recipe?.steps || [],
+    stepPayloads, 'step_no', ['title', 'instruction', 'heat_level', 'duration_sec', 'ccp', 'requires_card'])
+  draft.value = { items: mergedItems.rows, steps: mergedSteps.rows }
+  savedDraft = snapshot({ items: mergedItems.saved, steps: mergedSteps.saved })
+}
+
+/** POST 已成功时先用本地快照推进版本与基线，回读失败不能把保存态退回旧版本。 */
+function applySavedVersion(dishId, data, submittedItems, submittedSteps, itemPayloads, stepPayloads) {
+  const row = recipes.value.find((item) => item.dish_id === dishId)
+  if (!row) return
+  const previous = row.recipe
+  const items = itemPayloads.map(({ body }) => {
+    const weight = Number(body.weight_g) || 0
+    const tolerance = Math.max(Math.abs(weight) * (Number(body.tolerance_pct) || 5) / 100, 1)
+    const round1 = (value) => Math.round(value * 10) / 10
+    return { ...body, id: null, min_g: round1(weight - tolerance), max_g: round1(weight + tolerance) }
+  })
+  const steps = stepPayloads.map(({ body }) => ({ ...body, id: null }))
+  const version = Number(data.version) || (Number(previous?.version) || 0) + 1
+  const recipe = {
+    ...(previous || {}),
+    id: data.recipe_id ?? previous?.id ?? null,
+    version,
+    name: previous?.name || row.dish || '',
+    enabled: true,
+    items,
+    steps,
+    ccp_count: steps.filter((step) => step.ccp).length,
+  }
+  const versions = (row.versions || []).filter((item) => Number(item.version) !== version)
+  versions.push({ id: recipe.id, version, enabled: true,
+    items: data.items ?? items.length, steps: data.steps ?? steps.length })
+  versions.sort((a, b) => Number(a.version) - Number(b.version))
+  recipes.value = recipes.value.map((item) => item.dish_id === dishId
+    ? { ...item, recipe, versions }
+    : item)
+  mergeSavedDraft(recipe, submittedItems, submittedSteps, itemPayloads, stepPayloads)
+}
+
 async function saveVersion() {
-  if (!current.value || !draft.value) return
-  const items = draft.value.items
-    .filter((row) => String(row.ingredient || '').trim() || Number(row.weight_g) > 0)
-    .map((item, index) => ({
+  if (saving.value || creatingDish.value || !current.value || !draft.value || !dirty.value) return
+  const dishId = current.value.dish_id
+  const submittedItems = draft.value.items.map((row) => ({ ...row }))
+  const submittedSteps = draft.value.steps.map((row) => ({ ...row }))
+  const itemPayloads = []
+  const items = draft.value.items.flatMap((item, index) => {
+    if (!String(item.ingredient || '').trim() && !(Number(item.weight_g) > 0)) return []
+    const body = {
       ingredient: String(item.ingredient || '').trim(),
       weight_g: Number(item.weight_g) || 0,
       tolerance_pct: Number(item.tolerance_pct) || 5,
-      sort_no: index + 1,
-    }))
+      sort_no: itemPayloads.length + 1,
+    }
+    itemPayloads.push({ index, body })
+    return [body]
+  })
   if (!items.length) {
     toastError(new Error('至少要有一条配料（名称 + 克重），否则称重核验无从谈起'), '无法保存')
     return
   }
-  const steps = draft.value.steps
-    .filter((row) => String(row.title || '').trim() || String(row.instruction || '').trim())
-    .map((step, index) => ({
-      step_no: index + 1,
-      title: String(step.title || '').trim() || `步骤 ${index + 1}`,
+  const stepPayloads = []
+  const steps = draft.value.steps.flatMap((step, index) => {
+    if (!String(step.title || '').trim() && !String(step.instruction || '').trim()) return []
+    const body = {
+      step_no: stepPayloads.length + 1,
+      title: String(step.title || '').trim() || `步骤 ${stepPayloads.length + 1}`,
       instruction: String(step.instruction || '').trim(),
       heat_level: String(step.heat_level || 'none'),
       duration_sec: Number(step.duration_sec) || 0,
       ccp: !!step.ccp,
       requires_card: !!step.requires_card,
-    }))
+    }
+    stepPayloads.push({ index, body })
+    return [body]
+  })
+  // 保存开始即作废在途 GET，避免它在保存完成后才回写旧版本。
+  const token = scope.begin()
+  loading.value = false
   saving.value = true
   try {
-    const data = await api.post(`/api/recipes/${current.value.dish_id}/versions`, { items, steps })
+    const data = await api.post(`/api/recipes/${dishId}/versions`, { items, steps })
+    if (!scope.isCurrent(token) || selectedDish.value !== dishId) return
+    // 保存成功即推进本地版本与已提交基线；随后回读只用于补齐服务端字段。
+    applySavedVersion(dishId, data, submittedItems, submittedSteps, itemPayloads, stepPayloads)
     toastOk(`已保存为 v${data.version}：${data.items} 条配料 / ${data.steps} 道工序`)
-    await load()
+    let refreshed
+    try {
+      refreshed = await api.get('/api/recipes')
+    } catch (err) {
+      if (scope.isCurrent(token)) {
+        toastWarn('配方已保存，但刷新失败；当前显示本次保存内容，请稍后手动刷新。')
+      }
+      return
+    }
+    if (!scope.isCurrent(token) || selectedDish.value !== dishId) return
+    recipes.value = refreshed.recipes || []
+    const savedRecipe = recipes.value.find((row) => row.dish_id === dishId)?.recipe
+    mergeSavedDraft(savedRecipe, submittedItems, submittedSteps, itemPayloads, stepPayloads)
   } catch (err) {
-    toastError(err, '保存配方失败')
+    if (scope.isCurrent(token)) toastError(err, '保存配方失败')
   } finally {
-    saving.value = false
+    if (scope.isCurrent(token)) saving.value = false
   }
 }
 
 function resetDraft() {
-  if (selectedDish.value) select(selectedDish.value)
+  if (dirty.value) {
+    discardAction.value = () => replaceDraft(selectedDish.value)
+    return
+  }
+  replaceDraft(selectedDish.value)
 }
 
-function addItem() { draft.value?.items.push(blankItem()) }
-function removeItem(index) { draft.value?.items.splice(index, 1) }
-function addStep() { draft.value?.steps.push(blankStep()) }
-function removeStep(index) { draft.value?.steps.splice(index, 1) }
+function confirmDiscard() {
+  const action = discardAction.value
+  discardAction.value = null
+  action?.()
+}
+
+function addItem() { if (!saving.value && !creatingDish.value) draft.value?.items.push(blankItem()) }
+function removeItem(index) { if (!saving.value && !creatingDish.value) draft.value?.items.splice(index, 1) }
+function addStep() { if (!saving.value && !creatingDish.value) draft.value?.steps.push(blankStep()) }
+function removeStep(index) { if (!saving.value && !creatingDish.value) draft.value?.steps.splice(index, 1) }
 function moveStep(index, delta) {
+  if (saving.value || creatingDish.value) return
   const steps = draft.value?.steps
   const target = index + delta
   if (!steps || target < 0 || target >= steps.length) return
@@ -139,7 +291,12 @@ const showNewDish = ref(false)
 const newDish = ref({ code: '', name: '', category: '', price: '' })
 const creatingDish = ref(false)
 
-async function createDish() {
+async function createDish({ force = false } = {}) {
+  if (saving.value || creatingDish.value) return
+  if (!force && dirty.value) {
+    discardAction.value = () => createDish({ force: true })
+    return
+  }
   creatingDish.value = true
   try {
     const data = await api.post('/api/recipes/dishes', {
@@ -150,7 +307,7 @@ async function createDish() {
     toastOk(`已新建菜品「${data.name}」，录入配料与工序后保存 v1`)
     showNewDish.value = false
     newDish.value = { code: '', name: '', category: '', price: '' }
-    await load()
+    await load({ internal: true })
     select(data.dish_id)
   } catch (err) {
     toastError(err, '新建菜品失败')
@@ -159,6 +316,10 @@ async function createDish() {
   }
 }
 
+onBeforeUnmount(() => {
+  scope.invalidate()
+  unregisterDirtyGuard()
+})
 onMounted(load)
 </script>
 
@@ -168,7 +329,8 @@ onMounted(load)
     <section class="panel list">
       <div class="panel-head">
         <span class="panel-title">菜品</span>
-        <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
+        <button class="btn ghost sm" type="button" aria-label="刷新菜品与配方" title="刷新"
+                @click="load" :disabled="loading || saving || creatingDish">
           <Icon name="refresh" :size="12" />
         </button>
       </div>
@@ -177,7 +339,8 @@ onMounted(load)
         <button
           v-for="row in recipes" :key="row.dish_id" type="button"
           class="dish-item" :class="{ active: row.dish_id === selectedDish }"
-          @click="select(row.dish_id)"
+          :disabled="saving || creatingDish"
+          @click="requestReplace(row.dish_id)"
         >
           <div class="dish-top">
             <span class="bold small">{{ row.dish }}</span>
@@ -187,19 +350,20 @@ onMounted(load)
           <div class="tiny muted mono">{{ row.dish_code }}</div>
         </button>
       </div>
-      <div v-if="writable" class="new-dish">
+      <fieldset v-if="writable" class="new-dish" :disabled="saving || creatingDish">
         <button v-if="!showNewDish" class="btn ghost sm" type="button" @click="showNewDish = true">
           ＋ 新增菜品
         </button>
         <div v-else class="stack" style="gap: 6px">
-          <input v-model="newDish.code" class="input" placeholder="编码，如 SuanLaTD" />
+          <input v-model="newDish.code" class="input" aria-label="新菜品编码" placeholder="编码，如 SuanLaTD" />
           <input
-            v-model="newDish.name" class="input" placeholder="菜名，如 酸辣土豆丝"
+            v-model="newDish.name" class="input" aria-label="新菜品名称" placeholder="菜名，如 酸辣土豆丝"
             @keyup.enter="createDish"
           />
           <div class="row" style="gap: 6px">
-            <input v-model="newDish.category" class="input" placeholder="分类，如 热菜" />
-            <input v-model="newDish.price" class="input" type="number" min="0" step="0.5" placeholder="价格，如 18" />
+            <input v-model="newDish.category" class="input" aria-label="新菜品分类" placeholder="分类，如 热菜" />
+            <input v-model="newDish.price" class="input" type="number" min="0" step="0.5"
+                   aria-label="新菜品价格" placeholder="价格，如 18" />
           </div>
           <div class="row">
             <button
@@ -209,7 +373,7 @@ onMounted(load)
             <button class="btn ghost sm" type="button" @click="showNewDish = false">取消</button>
           </div>
         </div>
-      </div>
+      </fieldset>
     </section>
 
     <!-- 配方详情：有配方展示当前版，无配方直接进入 v1 录入 -->
@@ -231,11 +395,12 @@ onMounted(load)
             <div class="row">
               <span v-if="current.recipe" class="tag ok">启用中</span>
               <span v-else class="tag warn">无配方</span>
+              <span v-if="dirty" class="tag warn">有未保存修改</span>
             </div>
           </div>
 
-          <div class="panel-body">
-            <h3 class="section-title">配料与称重区间</h3>
+          <fieldset class="edit-fieldset" :disabled="saving || creatingDish">
+          <h3 class="section-title">配料与称重区间</h3>
             <table aria-label="表格：配料、目标 (g)、容差 (%)、合格区间" class="table cards">
               <thead>
                 <tr>
@@ -252,6 +417,7 @@ onMounted(load)
                     <input
                       v-if="writable" v-model="item.ingredient"
                       class="input" style="width: 100%" placeholder="配料名，如 猪里脊"
+                      :aria-label="`第 ${index + 1} 项配料名称`"
                     />
                     <span v-else>{{ item.ingredient }}</span>
                   </td>
@@ -259,6 +425,7 @@ onMounted(load)
                     <input
                       v-if="writable" v-model.number="item.weight_g"
                       class="input num mini" type="number" min="1" step="1"
+                      :aria-label="`第 ${index + 1} 项配料目标克数`"
                     />
                     <span v-else class="mono">{{ fmt(item.weight_g, { digits: 0 }) }}</span>
                   </td>
@@ -266,6 +433,7 @@ onMounted(load)
                     <input
                       v-if="writable" v-model.number="item.tolerance_pct"
                       class="input num mini" type="number" min="1" max="50" step="1"
+                      :aria-label="`第 ${index + 1} 项配料容差百分比`"
                     />
                     <span v-else class="mono">{{ fmt(item.tolerance_pct, { digits: 0 }) }}</span>
                   </td>
@@ -276,6 +444,7 @@ onMounted(load)
                   <td v-if="writable" class="num">
                     <button
                       class="btn ghost sm row-del" type="button" title="删除该配料"
+                      :aria-label="`删除配料 ${item.ingredient || index + 1}`"
                       @click="removeItem(index)"
                     >✕</button>
                   </td>
@@ -305,11 +474,11 @@ onMounted(load)
                     <template v-if="writable">
                       <input
                         v-model="step.title" class="input" style="width: 100%"
-                        placeholder="工序名，如 切配"
+                        placeholder="工序名，如 切配" :aria-label="`第 ${index + 1} 道工序名称`"
                       />
                       <input
                         v-model="step.instruction" class="input" style="width: 100%; margin-top: 4px"
-                        placeholder="做法说明，如 里脊切丝 3mm"
+                        placeholder="做法说明，如 里脊切丝 3mm" :aria-label="`第 ${index + 1} 道工序做法说明`"
                       />
                     </template>
                     <template v-else>
@@ -318,7 +487,8 @@ onMounted(load)
                     </template>
                   </td>
                   <td data-label="火候">
-                    <select v-if="writable" v-model="step.heat_level" class="input" style="width: 100%">
+                    <select v-if="writable" v-model="step.heat_level" class="input" style="width: 100%"
+                            :aria-label="`第 ${index + 1} 道工序火候`">
                       <option value="none">无火</option>
                       <option value="low">小火</option>
                       <option value="medium">中火</option>
@@ -330,15 +500,16 @@ onMounted(load)
                     <input
                       v-if="writable" v-model.number="step.duration_sec"
                       class="input num mini" type="number" min="0" step="5"
+                      :aria-label="`第 ${index + 1} 道工序时长秒数`"
                     />
                     <span v-else class="mono">{{ step.duration_sec }}</span>
                   </td>
                   <td data-label="标记">
                     <template v-if="writable">
-                      <label class="tiny" style="display: flex; align-items: center; gap: 4px">
+                      <label class="checkbox-control tiny">
                         <input v-model="step.ccp" type="checkbox" /> CCP
                       </label>
-                      <label class="tiny" style="display: flex; align-items: center; gap: 4px">
+                      <label class="checkbox-control tiny">
                         <input v-model="step.requires_card" type="checkbox" /> 刷卡
                       </label>
                     </template>
@@ -353,14 +524,17 @@ onMounted(load)
                     <div class="row step-actions">
                       <button
                         class="btn ghost sm row-del" type="button" title="上移"
+                        :aria-label="`上移工序 ${index + 1}`"
                         :disabled="index === 0" @click="moveStep(index, -1)"
                       >↑</button>
                       <button
                         class="btn ghost sm row-del" type="button" title="下移"
+                        :aria-label="`下移工序 ${index + 1}`"
                         :disabled="index === (draft?.steps.length || 0) - 1" @click="moveStep(index, 1)"
                       >↓</button>
                       <button
                         class="btn ghost sm row-del" type="button" title="删除该工序"
+                        :aria-label="`删除工序 ${index + 1}`"
                         @click="removeStep(index)"
                       >✕</button>
                     </div>
@@ -382,10 +556,10 @@ onMounted(load)
               </button>
               <button
                 class="btn primary sm" type="button"
-                :disabled="!writable || saving" @click="saveVersion"
+                :disabled="!writable || saving || !dirty" @click="saveVersion"
               >{{ saving ? '保存中…' : (current.recipe ? `另存为 v${nextVersion}` : '保存为 v1') }}</button>
             </div>
-          </div>
+          </fieldset>
         </section>
 
         <!-- 版本历史：新菜无版本可看，先不展示 -->
@@ -421,6 +595,16 @@ onMounted(load)
         </section>
       </template>
     </div>
+
+    <ConfirmDialog
+      :open="!!discardAction"
+      title="放弃未保存的配方修改？"
+      description="切换菜品、刷新或还原会丢弃当前草稿。已保存的历史版本不会受影响。"
+      confirm-text="放弃修改"
+      :danger="false"
+      @confirm="confirmDiscard"
+      @cancel="discardAction = null"
+    />
   </div>
 </template>
 
@@ -446,9 +630,11 @@ onMounted(load)
 }
 /* 列表面板底部的「新增菜品」入口 */
 .new-dish { padding: 10px 12px; border-top: 1px solid var(--line); }
+fieldset.new-dish { border: 0; border-top: 1px solid var(--line); margin: 0; min-width: 0; }
+.edit-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* 工序行的上移/下移/删除按钮组 */
-.step-actions { gap: 4px; justify-content: flex-end; }
-.step-actions .btn { padding: 0 7px; }
+.step-actions { gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.step-actions .btn { min-width: 32px; min-height: 32px; padding: 0 7px; }
 .dish-item {
   display: flex;
   flex-direction: column;
@@ -467,7 +653,7 @@ onMounted(load)
 .dish-top { display: flex; align-items: center; gap: 7px; }
 
 .section-title { font-size: 12px; color: var(--muted); margin: 0 0 7px; letter-spacing: 0.03em; }
-.input.mini { height: 26px; padding: 0 6px; font-size: 12px; width: 100%; text-align: right; }
+.input.mini { height: 32px; padding: 0 6px; font-size: 12px; width: 100%; text-align: right; }
 
 .actions { display: flex; align-items: center; gap: 9px; margin-top: 16px; flex-wrap: wrap; }
 .actions .spacer { flex: 1; }

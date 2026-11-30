@@ -26,7 +26,7 @@
  * 这张表把每一项的**设计值**、**当前生效值**、**换算规则**并排放在同一屏，
  * 并且明确写「只压缩时间轴，判定逻辑与阈值不变」——不用解释，看表即可。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
@@ -35,6 +35,8 @@ import { channels, live, refresh } from '../stores/live'
 import StateBlock from '../components/StateBlock.vue'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime, fmtInt, CHANNEL_STATE } from '../utils/format'
+import { snapshot, registerDirtyGuard } from '../utils/dirtyDraft'
+import { createRequestScope } from '../utils/requestScope'
 
 /* ------------------------------------------------------------------ 状态 */
 const meta = ref(null)
@@ -50,13 +52,28 @@ const baseline = reactive({})
 /** 二次确认的目标动作。 */
 const pending = ref(null)
 
+/** 重启状态未知的人工核查说明，提交前禁止留空。 */
+const restartDetail = ref('')
+
 /** 演示加速滑杆。 */
 const scaleDraft = ref(1)
+let savedScale = 1
+let savedDraft = snapshot({ rows: [], scale: savedScale })
+const discardAction = ref(null)
+const dirtyDraft = computed(() => draftSnapshot() !== savedDraft)
+let disposed = false
+const saveScope = createRequestScope()
+const loadScope = createRequestScope()
+const auditScope = createRequestScope()
+const actionScope = createRequestScope()
+const unregisterDirtyGuard = registerDirtyGuard(() => dirtyDraft.value, '控制参数有未保存修改。')
+const draftLocked = computed(() => busy.value === 'save' || busy.value === 'scale')
 
 const canTrip = computed(() => can('channel.trip'))
 const canRestore = computed(() => can('channel.restore'))
 const canReview = computed(() => can('channel.review'))
 const canParam = computed(() => can('param.write'))
+const demoEnabled = computed(() => live.overview?.environment?.demo_enabled === true)
 
 const online = computed(() => live.overview?.online !== false)
 
@@ -100,35 +117,92 @@ const channelRows = computed(() => channels.value
 const dirtyRows = computed(() => rows.value.filter((row) => isDirty(row)))
 
 /* ------------------------------------------------------------------ 载入 */
-async function load() {
+async function load({ internal = false, preserveDraft = false } = {}) {
+  if (disposed || busy.value) return false
+  if (!internal && !preserveDraft && dirtyDraft.value) {
+    discardAction.value = () => {
+      discardDraft()
+      load({ internal: true })
+    }
+    return false
+  }
+  const token = loadScope.begin()
   loading.value = true
   try {
     const [metaData, paramData] = await Promise.all([
       api.get('/api/meta'),
       api.get('/api/params'),
     ])
+    if (!loadScope.isCurrent(token)) return false
     meta.value = metaData
     applyParams(paramData)
     await loadAudit()
+    return true
   } catch (err) {
-    toastError(err, '参数载入失败')
+    if (loadScope.isCurrent(token)) toastError(err, '参数载入失败')
+    return false
   } finally {
-    loading.value = false
+    if (loadScope.isCurrent(token)) loading.value = false
   }
 }
 
 function applyParams(data) {
+  mergeParams(data, [], null, true)
+}
+
+/** 回读失败时只推进已知提交成功的基线，不把保存期间的新编辑误当作已保存。 */
+function savedParamsSnapshot(submittedRows, saved) {
+  const submittedById = new Map(submittedRows.map((row) => [String(row.id), row]))
+  return {
+    ...(params.value || {}),
+    ...saved,
+    rules: rows.value.map((row) => {
+      const submitted = submittedById.get(String(row.id))
+      const origin = baseline[String(row.id)]
+      return submitted ? { ...origin, ...submitted } : { ...(origin || row) }
+    }),
+  }
+}
+
+/** 用服务端结果更新基线与已提交字段；保存期间的新编辑继续保留并标记为脏。 */
+function mergeParams(data, submittedRows, submittedScale, observeScale = false) {
   params.value = data
-  rows.value = (data.rules || []).map((row) => ({ ...row }))
+  const submittedById = new Map(submittedRows.map((row) => [String(row.id), row]))
+  const serverRows = data.rules || []
+  rows.value = serverRows.map((serverRow) => {
+    const currentRow = rows.value.find((row) => String(row.id) === String(serverRow.id))
+    const submitted = submittedById.get(String(serverRow.id))
+    const origin = baseline[String(serverRow.id)]
+    const merged = { ...serverRow }
+    if (currentRow) {
+      EDIT_FIELDS.forEach((field) => {
+        const preserveLocal = submitted
+          ? norm(currentRow[field]) !== norm(submitted[field])
+          : !origin || norm(currentRow[field]) !== norm(origin[field])
+        merged[field] = preserveLocal ? currentRow[field] : serverRow[field]
+      })
+    }
+    return merged
+  })
   Object.keys(baseline).forEach((key) => delete baseline[key])
-  rows.value.forEach((row) => { baseline[String(row.id)] = { ...row } })
-  scaleDraft.value = data.demo_map?.time_scale ?? data.time_scale ?? 1
+  serverRows.forEach((row) => { baseline[String(row.id)] = { ...row } })
+  const serverScale = data.demo_map?.time_scale ?? data.time_scale ?? 1
+  if (submittedScale !== null) {
+    const scaleUnchanged = norm(scaleDraft.value) === norm(submittedScale)
+    scaleDraft.value = scaleUnchanged ? serverScale : scaleDraft.value
+  } else if (norm(scaleDraft.value) === norm(savedScale)) {
+    scaleDraft.value = serverScale
+  }
+  savedScale = serverScale
+  savedDraft = snapshot({ rows: normalizedDraftRows(serverRows), scale: norm(savedScale) })
+  if (observeScale) lastScale = serverScale
 }
 
 async function loadAudit() {
+  const token = auditScope.begin()
   try {
     const data = await api.get('/api/audit?limit=12')
-    audit.value = data.entries || []
+    if (auditScope.isCurrent(token)) audit.value = data.entries || []
   } catch {
     // 审计读不到不影响主功能，静默即可（读失败仍要能操作设备）
   }
@@ -145,25 +219,69 @@ function askAction(action, label) {
   pending.value = { action, label, kind: 'channel' }
 }
 
+function askRestartAcknowledgement(channel) {
+  restartDetail.value = ''
+  pending.value = { channel, label: `确认 ${channel} 重启状态未知`, kind: 'acknowledge' }
+}
+
 async function runChannelAction({ typed }) {
   const target = pending.value
   if (!target) return
+  if (target.kind === 'acknowledge') {
+    const eventDetail = restartDetail.value.trim()
+    if (!eventDetail) {
+      toastWarn('请填写现场核查与处置详情')
+      return
+    }
+    busy.value = `acknowledge:${target.channel}`
+    const token = actionScope.begin()
+    try {
+      const data = await api.post(
+        `/api/channels/${target.channel}/restart-unknown/acknowledge`,
+        { event_detail: eventDetail },
+      )
+      if (!actionScope.isCurrent(token)) return
+      toastOk(`${target.label}：${stateLabel(data.state)}`)
+      pending.value = null
+      restartDetail.value = ''
+      if (data.warnings?.length) toastWarn(data.warnings.join('；'))
+      try {
+        await Promise.all([refresh({ silent: true }), loadAudit()])
+      } catch {
+        if (actionScope.isCurrent(token)) toastWarn('确认已生效，但页面刷新失败，请手动刷新')
+      }
+    } catch (err) {
+      if (!actionScope.isCurrent(token)) return
+      toastError(err, '重启状态确认失败')
+      await refresh({ silent: true })
+    } finally {
+      if (actionScope.isCurrent(token)) busy.value = ''
+    }
+    return
+  }
   busy.value = target.action
+  const token = actionScope.begin()
   try {
     const data = await api.post(
       `/api/channels/${channelOfAction(target.action)}/actions`,
       { action: target.action, manual_confirmed: Boolean(typed) },
     )
+    if (!actionScope.isCurrent(token)) return
     // 动作用返回值即时更新，不等 400ms 合并刷新——现场要看到「按下去就变了」
     toastOk(`${target.label}：${data.state === 'signal' ? '已下发' : stateLabel(data.state)}`)
     pending.value = null
-    await Promise.all([refresh({ silent: true }), loadAudit()])
+    try {
+      await Promise.all([refresh({ silent: true }), loadAudit()])
+    } catch {
+      if (actionScope.isCurrent(token)) toastWarn('动作已生效，但页面刷新失败，请手动刷新')
+    }
   } catch (err) {
+    if (!actionScope.isCurrent(token)) return
     toastError(err, '动作被拒绝')
     pending.value = null
     await refresh({ silent: true })
   } finally {
-    busy.value = ''
+    if (actionScope.isCurrent(token)) busy.value = ''
   }
 }
 
@@ -174,14 +292,16 @@ function channelOfAction(action) {
 
 async function reviewChannel(name) {
   busy.value = `review:${name}`
+  const token = actionScope.begin()
   try {
     const data = await api.post(`/api/channels/${name}/review`, { channel: name })
+    if (!actionScope.isCurrent(token)) return
     toastOk(`已登记本端复核（${data.reviewers.length}/2）：${data.reviewers.join(' + ')}`)
     await Promise.all([refresh({ silent: true }), loadAudit()])
   } catch (err) {
-    toastError(err, '复核登记失败')
+    if (actionScope.isCurrent(token)) toastError(err, '复核登记失败')
   } finally {
-    busy.value = ''
+    if (actionScope.isCurrent(token)) busy.value = ''
   }
 }
 
@@ -197,6 +317,18 @@ function isDirty(row) {
 function norm(value) {
   if (value === '' || value === undefined) return null
   return value
+}
+
+function normalizedDraftRows(source) {
+  return source.map((row) => {
+    const normalized = { ...row }
+    EDIT_FIELDS.forEach((field) => { normalized[field] = norm(row[field]) })
+    return normalized
+  })
+}
+
+function draftSnapshot() {
+  return snapshot({ rows: normalizedDraftRows(rows.value), scale: norm(scaleDraft.value) })
 }
 
 function metricLabel(id) {
@@ -215,6 +347,8 @@ const KIND_LABEL = {
 }
 
 async function saveParams() {
+  if (busy.value) return
+  const submittedRows = dirtyRows.value.map((row) => ({ ...row }))
   const patch = dirtyRows.value.map((row) => {
     const origin = baseline[String(row.id)]
     const body = { id: row.id }
@@ -227,46 +361,100 @@ async function saveParams() {
     toastWarn('没有改动')
     return
   }
+  const token = saveScope.begin()
   busy.value = 'save'
   try {
     const data = await api.put('/api/params', { rules: patch })
+    if (!saveScope.isCurrent(token)) return
     const count = Object.keys(data.changed || {}).length
     toastOk(`已保存 ${patch.length} 行 / ${count} 处改动，热更新生效（不重启、不重置去抖计时）`)
-    applyParams(await api.get('/api/params'))
-    await Promise.all([refresh({ silent: true }), loadAudit()])
+    let next
+    try {
+      next = await api.get('/api/params')
+    } catch {
+      if (saveScope.isCurrent(token)) {
+        mergeParams(savedParamsSnapshot(submittedRows, data), submittedRows, null)
+        toastWarn('已保存，但刷新失败')
+      }
+      return
+    }
+    if (!saveScope.isCurrent(token)) return
+    mergeParams(next, submittedRows, null, true)
+    try {
+      await Promise.all([refresh({ silent: true }), loadAudit()])
+    } catch {
+      if (saveScope.isCurrent(token)) toastWarn('已保存，但刷新失败')
+    }
   } catch (err) {
-    toastError(err, '保存失败')
+    if (saveScope.isCurrent(token)) toastError(err, '保存失败')
   } finally {
-    busy.value = ''
+    if (saveScope.isCurrent(token)) busy.value = ''
   }
 }
 
-function resetDraft() {
+function discardDraft() {
   rows.value = rows.value.map((row) => ({ ...baseline[String(row.id)] }))
+  scaleDraft.value = savedScale
+}
+
+function resetDraft() {
+  discardDraft()
+}
+
+function confirmDiscard() {
+  const action = discardAction.value
+  discardAction.value = null
+  action?.()
 }
 
 /* ------------------------------------------------------------------ 演示 */
 const SCALE_STEPS = [1, 10, 30, 60, 120]
+const scaleValid = computed(() => {
+  const value = Number(scaleDraft.value)
+  return Number.isFinite(value) && value >= 1 && value <= 3600
+})
 
 async function applyScale() {
+  if (busy.value || !scaleValid.value) return
+  const submittedScale = scaleDraft.value
+  const token = saveScope.begin()
   busy.value = 'scale'
   try {
-    await api.post('/api/params/time-scale', { time_scale: Number(scaleDraft.value) })
-    toastOk(`加速因子已设为 ×${scaleDraft.value}（只压缩时间轴，判定逻辑不变）`)
-    applyParams(await api.get('/api/params'))
+    const saved = await api.post('/api/params/time-scale', { time_scale: Number(submittedScale) })
+    if (!saveScope.isCurrent(token)) return
+    toastOk(`加速因子已设为 ×${submittedScale}（只压缩时间轴，判定逻辑不变）`)
+    let next
+    try {
+      next = await api.get('/api/params')
+    } catch {
+      if (saveScope.isCurrent(token)) {
+        const current = params.value || {}
+        const savedDemoMap = saved.demo_map || (Array.isArray(saved.rows) ? saved : null)
+        const demoMap = savedDemoMap || (current.demo_map
+          ? { ...current.demo_map, time_scale: Number(submittedScale) }
+          : { time_scale: Number(submittedScale) })
+        mergeParams({ ...current, ...saved, time_scale: Number(submittedScale), demo_map: demoMap },
+          [], submittedScale)
+        toastWarn('已保存，但刷新失败')
+      }
+      return
+    }
+    if (!saveScope.isCurrent(token)) return
+    mergeParams(next, [], submittedScale, true)
     await loadAudit()
   } catch (err) {
-    toastError(err, '设置失败')
-    scaleDraft.value = params.value?.demo_map?.time_scale || 1
+    if (saveScope.isCurrent(token)) toastError(err, '设置失败')
   } finally {
-    busy.value = ''
+    if (saveScope.isCurrent(token)) busy.value = ''
   }
 }
 
 async function setOnline(next) {
   busy.value = 'network'
+  const token = actionScope.begin()
   try {
     const data = await api.post('/api/network', { online: next })
+    if (!actionScope.isCurrent(token)) return
     if (next) {
       toastOk(`已恢复联网，补传 ${data.replay?.accepted ?? 0} 条（重复 ${data.replay?.duplicates ?? 0} 条已去重）`)
     } else {
@@ -274,22 +462,24 @@ async function setOnline(next) {
     }
     await Promise.all([refresh({ silent: true }), loadAudit()])
   } catch (err) {
-    toastError(err, '切换失败')
+    if (actionScope.isCurrent(token)) toastError(err, '切换失败')
   } finally {
-    busy.value = ''
+    if (actionScope.isCurrent(token)) busy.value = ''
   }
 }
 
 async function flushQueue() {
   busy.value = 'flush'
+  const token = actionScope.begin()
   try {
     const data = await api.post('/api/admin/flush', {})
+    if (!actionScope.isCurrent(token)) return
     toastOk(`补传完成：队列剩 ${data.queued} 条，服务端共 ${fmtInt(data.store_rows)} 行`)
     await Promise.all([refresh({ silent: true }), loadAudit()])
   } catch (err) {
-    toastError(err, '补传失败')
+    if (actionScope.isCurrent(token)) toastError(err, '补传失败')
   } finally {
-    busy.value = ''
+    if (actionScope.isCurrent(token)) busy.value = ''
   }
 }
 
@@ -301,27 +491,56 @@ const INJECT_PRESETS = [
 
 async function inject(preset) {
   busy.value = `inject:${preset.key}`
+  const token = actionScope.begin()
   try {
     const data = await api.post('/api/demo/inject', { metrics: preset.metrics })
+    if (!actionScope.isCurrent(token)) return
     const guards = (data.guards || []).map((row) => row.rule_id).join('、')
     toastOk(guards ? `已注入${preset.label} → 保护触发：${guards}` : `已注入${preset.label}（本帧未触发保护）`)
     await Promise.all([refresh({ silent: true }), loadAudit()])
   } catch (err) {
-    toastError(err, '注入失败')
+    if (actionScope.isCurrent(token)) toastError(err, '注入失败')
   } finally {
-    busy.value = ''
+    if (actionScope.isCurrent(token)) busy.value = ''
   }
 }
 
 /* ------------------------------------------------------------------ 生命周期 */
 onMounted(load)
+onBeforeUnmount(() => {
+  disposed = true
+  saveScope.invalidate()
+  loadScope.invalidate()
+  auditScope.invalidate()
+  actionScope.invalidate()
+  unregisterDirtyGuard()
+})
 
 // 断网/恢复会改 `demo_map` 与阈值版本号；页面停留时跟随后台快照变化重载一次
 let lastScale = 1
+let queuedScale = null
+let scaleReloadRunning = false
+async function reloadScale() {
+  if (scaleReloadRunning || busy.value || queuedScale === null || !params.value) return
+  scaleReloadRunning = true
+  const requestedScale = queuedScale
+  try {
+    if (await load({ preserveDraft: true }) && queuedScale === requestedScale) queuedScale = null
+  } finally {
+    scaleReloadRunning = false
+    if (!disposed && queuedScale !== null && queuedScale !== requestedScale && !busy.value) reloadScale()
+  }
+}
 watch(() => live.overview?.time_scale, (next) => {
   if (!next || next === lastScale) return
-  lastScale = next
-  if (params.value) load()
+  queuedScale = next
+  if (!busy.value) reloadScale()
+})
+watch(busy, (value) => {
+  if (!value) reloadScale()
+})
+watch(() => live.overview, () => {
+  if (queuedScale !== null) reloadScale()
 })
 </script>
 
@@ -362,6 +581,18 @@ watch(() => live.overview?.time_scale, (next) => {
             <span class="muted">触发源</span>
             <span v-if="!row.sources.length" class="dim">无</span>
             <span v-for="src in row.sources" :key="src" class="chip mono">{{ src }}</span>
+          </div>
+
+          <div v-if="row.sources.includes('restart_state_unknown')" class="restart-unknown">
+            <p class="tiny muted">重启后无法证明通道状态，已保守锁存。仅经理可在现场核查后填写处置详情并确认。</p>
+            <button
+              type="button"
+              class="btn ghost sm"
+              :disabled="!!busy || !canRestore"
+              @click="askRestartAcknowledgement(row.name)"
+            >
+              人工核查并确认
+            </button>
           </div>
 
           <div class="chan-acts">
@@ -417,8 +648,10 @@ watch(() => live.overview?.time_scale, (next) => {
     </section>
 
     <!-- ------------------------------------------------- 演示加速 / 网络 -->
-    <div class="grid grid-2">
-      <section class="panel">
+    <details class="advanced">
+      <summary>演示加速与网络模拟（高级）</summary>
+      <div class="grid grid-2">
+      <section v-if="demoEnabled" class="panel">
         <div class="panel-head">
           <div>
             <div class="panel-title">演示加速因子</div>
@@ -434,15 +667,16 @@ watch(() => live.overview?.time_scale, (next) => {
               type="button"
               class="btn sm"
               :class="Number(scaleDraft) === step ? 'primary' : 'ghost'"
+              :disabled="draftLocked"
               @click="scaleDraft = step"
             >
               ×{{ step }}
             </button>
           </div>
-          <label class="tiny muted">自定义（1 ~ 3600）</label>
-          <input v-model.number="scaleDraft" type="number" min="1" max="3600" class="input" />
+          <label class="tiny muted" for="demo-scale-custom">自定义（1 ~ 3600）</label>
+          <input id="demo-scale-custom" v-model.number="scaleDraft" type="number" min="1" max="3600" class="input" :disabled="draftLocked" />
           <p v-if="params?.demo_map" class="tiny dim pre-wrap">{{ params.demo_map.scale_note }}</p>
-          <button type="button" class="btn" :disabled="busy === 'scale' || !canParam" @click="applyScale">
+          <button type="button" class="btn" :disabled="draftLocked || !canParam || !scaleValid" @click="applyScale">
             应用加速因子
           </button>
           <p v-if="!canParam" class="tiny warn-text">当前角色无参数写权限</p>
@@ -494,18 +728,12 @@ watch(() => live.overview?.time_scale, (next) => {
           </p>
         </div>
       </section>
-    </div>
+      </div>
+    </details>
 
     <!-- --------------------------------------------- 演示值 ↔ 真实值 -->
-    <section v-if="params?.demo_map" class="panel">
-      <div class="panel-head">
-        <div>
-          <div class="panel-title">演示阈值 ↔ 真实值（答辩核对用）</div>
-          <div class="panel-sub">
-            当前加速 ×{{ params.demo_map.time_scale }}：{{ params.demo_map.scale_note }}
-          </div>
-        </div>
-      </div>
+    <details v-if="demoEnabled && params?.demo_map" class="panel secondary">
+      <summary>演示阈值 ↔ 真实值（答辩核对用）</summary>
       <div class="panel-body">
         <table aria-label="表格：判据项、设计值、当前生效、说明" class="table cards">
           <thead>
@@ -530,8 +758,9 @@ watch(() => live.overview?.time_scale, (next) => {
         <p v-if="params.demo_map.hard_rule" class="tiny dim pre-wrap">
           {{ params.demo_map.hard_rule }}
         </p>
+        <p class="tiny dim">当前加速 ×{{ params.demo_map.time_scale }}：{{ params.demo_map.scale_note }}</p>
       </div>
-    </section>
+    </details>
 
     <!-- ------------------------------------------------------ 阈值配置 -->
     <section class="panel">
@@ -545,7 +774,9 @@ watch(() => live.overview?.time_scale, (next) => {
         </div>
         <div class="row">
           <span v-if="dirtyRows.length" class="tag warn">{{ dirtyRows.length }} 行待保存</span>
-          <button type="button" class="btn ghost sm" :disabled="!dirtyRows.length"
+          <span v-else-if="dirtyDraft" class="tag warn">加速因子待应用</span>
+          <button type="button" class="btn ghost sm" :disabled="draftLocked" @click="load">刷新参数</button>
+          <button type="button" class="btn ghost sm" :disabled="draftLocked || !dirtyDraft"
                   @click="resetDraft">
             撤销
           </button>
@@ -558,52 +789,56 @@ watch(() => live.overview?.time_scale, (next) => {
 
       <div class="panel-body">
         <p v-if="!canParam" class="tiny warn-text">当前角色只读，无法修改阈值。</p>
-        <table aria-label="表格：规则、指标、类型、下限、上限、时长(s)、时间窗(s)、等级" class="table cards">
-          <thead>
-            <tr>
-              <th scope="col">规则</th>
-              <th scope="col">指标</th>
-              <th scope="col">类型</th>
-              <th scope="col" class="num">下限</th>
-              <th scope="col" class="num">上限</th>
-              <th scope="col" class="num">时长(s)</th>
-              <th scope="col" class="num">时间窗(s)</th>
-              <th scope="col" class="num">等级</th>
-              <th scope="col">启用</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in rows" :key="row.id" :class="{ dirty: isDirty(row) }">
-              <td data-label="规则" class="mono small">{{ row.id }}</td>
-              <td data-label="指标">
-                <div class="small">{{ metricLabel(row.metric) }}</div>
-                <div class="tiny dim mono">{{ row.metric }} <span v-if="unitOf(row.metric)">{{ unitOf(row.metric) }}</span></div>
-              </td>
-              <td data-label="类型" class="small">{{ KIND_LABEL[row.kind] || row.kind }}</td>
-              <td data-label="下限" class="num"><input v-model.number="row.lower_bound" type="number" step="0.1"
-                                     class="input xs" :disabled="!canParam" /></td>
-              <td data-label="上限" class="num"><input v-model.number="row.upper_bound" type="number" step="0.1"
-                                     class="input xs" :disabled="!canParam" /></td>
-              <td data-label="时长(s)" class="num"><input v-model.number="row.duration_sec" type="number" step="1"
-                                     class="input xs" :disabled="!canParam" /></td>
-              <td data-label="时间窗(s)" class="num"><input v-model.number="row.window_sec" type="number" step="1"
-                                     class="input xs" :disabled="!canParam" /></td>
-              <td data-label="等级" class="num">
-                <select v-model.number="row.level" class="input xs" :disabled="!canParam">
-                  <option :value="1">1</option>
-                  <option :value="2">2</option>
-                  <option :value="3">3</option>
-                </select>
-              </td>
-              <td data-label="启用">
-                <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型，
+        <div class="table-scroll" tabindex="0" role="region" aria-label="阈值规则表，可横向滚动">
+          <table aria-label="表格：规则、指标、类型、下限、上限、时长(s)、时间窗(s)、等级、启用" class="table cards threshold-table">
+            <thead>
+              <tr>
+                <th scope="col">规则</th>
+                <th scope="col">指标</th>
+                <th scope="col">类型</th>
+                <th scope="col" class="num">下限</th>
+                <th scope="col" class="num">上限</th>
+                <th scope="col" class="num">时长(s)</th>
+                <th scope="col" class="num">时间窗(s)</th>
+                <th scope="col" class="num">等级</th>
+                <th scope="col">启用</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.id" :class="{ dirty: isDirty(row) }">
+                <td data-label="规则" class="mono small">{{ row.id }}</td>
+                <td data-label="指标">
+                  <div class="small">{{ metricLabel(row.metric) }}</div>
+                  <div class="tiny dim mono">{{ row.metric }} <span v-if="unitOf(row.metric)">{{ unitOf(row.metric) }}</span></div>
+                </td>
+                <td data-label="类型" class="small">{{ KIND_LABEL[row.kind] || row.kind }}</td>
+                <td data-label="下限" class="num"><input v-model.number="row.lower_bound" type="number" step="0.1"
+                                       class="input xs" :aria-label="`规则 ${row.id} 下限`" :disabled="draftLocked || !canParam" /></td>
+                <td data-label="上限" class="num"><input v-model.number="row.upper_bound" type="number" step="0.1"
+                                       class="input xs" :aria-label="`规则 ${row.id} 上限`" :disabled="draftLocked || !canParam" /></td>
+                <td data-label="时长(s)" class="num"><input v-model.number="row.duration_sec" type="number" step="1"
+                                       class="input xs" :aria-label="`规则 ${row.id} 持续时长`" :disabled="draftLocked || !canParam" /></td>
+                <td data-label="时间窗(s)" class="num"><input v-model.number="row.window_sec" type="number" step="1"
+                                       class="input xs" :aria-label="`规则 ${row.id} 时间窗`" :disabled="draftLocked || !canParam" /></td>
+                <td data-label="等级" class="num">
+                  <select v-model.number="row.level" class="input xs" :aria-label="`规则 ${row.id} 等级`" :disabled="draftLocked || !canParam">
+                    <option :value="1">1</option>
+                    <option :value="2">2</option>
+                    <option :value="3">3</option>
+                  </select>
+                </td>
+                <td data-label="启用">
+                  <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型，
                      否则存回去变成布尔值，`changed` 里会多出一条「1 → true」的假改动 -->
-                <input v-model="row.enabled" type="checkbox" :true-value="1" :false-value="0"
-                       :disabled="!canParam" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  <label class="checkbox-control">
+                    <input v-model="row.enabled" type="checkbox" :true-value="1" :false-value="0"
+                           :aria-label="`启用规则 ${row.id}`" :disabled="draftLocked || !canParam" />
+                  </label>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p class="tiny dim">
           保存走 `KitchenConfig` 热更新：不重启、不重置去抖计时。三通道保守保护
           （`resilience/guards.py`）的阈值**不在本表**，写死在代码里，避免「配置写错
@@ -613,8 +848,10 @@ watch(() => live.overview?.time_scale, (next) => {
     </section>
 
     <!-- ------------------------------------------------------ 信号注入 -->
-    <div class="grid grid-2">
-      <section class="panel">
+    <details class="advanced">
+      <summary>模拟报警与最近操作（高级）</summary>
+      <div class="grid grid-2">
+      <section v-if="demoEnabled" class="panel">
         <div class="panel-head">
           <div>
             <div class="panel-title">模拟报警演示</div>
@@ -636,7 +873,7 @@ watch(() => live.overview?.time_scale, (next) => {
           </div>
           <p class="tiny dim">
             模拟产生的帧会打 `demo` 标记进事件流并写审计，事后能看出「这次报警是演出来的」；
-            生产环境该接口应关闭。
+            仅限显式启用的非生产演示环境；生产接口默认拒绝写入。
           </p>
         </div>
       </section>
@@ -664,18 +901,44 @@ watch(() => live.overview?.time_scale, (next) => {
           </ul>
         </div>
       </section>
-    </div>
+      </div>
+    </details>
 
     <ConfirmDialog
       :open="!!pending"
       :title="`确认执行：${pending?.label || ''}`"
-      :target="pending?.action || ''"
-      :phrase="pending?.action || ''"
-      :description="`请输入动作名 ${pending?.action || ''} 以确认。执行后立即下发到硬件，无法从页面撤销。`"
-      warning="三通道动作会直接影响正在进行的烹饪，请先确认现场已处置。"
+      :target="pending?.action || pending?.channel || ''"
+      :phrase="pending?.action || pending?.channel || ''"
+      :description="pending?.kind === 'acknowledge'
+        ? `请输入 ${pending.channel} 以确认。该操作只记录现场核查结果，不会自动恢复硬件。`
+        : `请输入动作名 ${pending?.action || ''} 以确认。执行后立即下发到硬件，无法从页面撤销。`"
+      :warning="pending?.kind === 'acknowledge'
+        ? '确认前必须核实现场无泄漏、无超温，并完成必要复测；详情将进入审计与恢复日志。'
+        : '三通道动作会直接影响正在进行的烹饪，请先确认现场已处置。'"
       :busy="!!busy"
       @confirm="runChannelAction"
-      @cancel="pending = null"
+      @cancel="pending = null; restartDetail = ''"
+    >
+      <template v-if="pending?.kind === 'acknowledge'" #extra>
+        <label class="tiny muted" for="restart-ack-detail">现场核查与处置详情（必填）</label>
+        <textarea
+          id="restart-ack-detail"
+          v-model="restartDetail"
+          class="input"
+          rows="3"
+          placeholder="例如：现场确认无燃气泄漏，已复测阀位与传感器"
+        ></textarea>
+      </template>
+    </ConfirmDialog>
+
+    <ConfirmDialog
+      :open="!!discardAction"
+      title="放弃未保存的参数修改？"
+      description="服务端参数变化或刷新会覆盖当前编辑内容；取消后草稿会保留。"
+      confirm-text="放弃修改"
+      :danger="false"
+      @confirm="confirmDiscard"
+      @cancel="discardAction = null"
     />
   </div>
 </template>
@@ -712,10 +975,12 @@ watch(() => live.overview?.time_scale, (next) => {
   font-size: var(--fs-2xs);
 }
 .chan-acts { display: flex; flex-wrap: wrap; gap: 7px; }
-.review {
+.review, .restart-unknown {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-top: 8px; border-top: 1px dashed var(--line);
 }
+.restart-unknown p { margin: 0; line-height: 1.6; }
+.restart-unknown .btn { flex: none; }
 
 .signal-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -726,11 +991,20 @@ watch(() => live.overview?.time_scale, (next) => {
 .scale-steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .warn-text { color: var(--warn); }
 
-.input.xs { width: 78px; padding: 3px 6px; font-size: 11.5px; text-align: right; }
+.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.threshold-table { min-width: 780px; }
+.input.xs { width: 78px; min-height: 32px; padding: 3px 6px; font-size: 11.5px; text-align: right; }
 tr.dirty td { background: var(--warn-soft); }
+@media (max-width: 720px) {
+  .threshold-table { min-width: 0; }
+}
 
 .audit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .audit li { display: flex; align-items: center; gap: 7px; min-width: 0; }
 
 .row.wrap { flex-wrap: wrap; }
+.advanced { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.advanced > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; list-style-position: inside; }
+.advanced[open] > summary { margin-bottom: 12px; }
+details.panel > summary { cursor: pointer; margin-bottom: 12px; list-style-position: inside; font-weight: 600; }
 </style>
