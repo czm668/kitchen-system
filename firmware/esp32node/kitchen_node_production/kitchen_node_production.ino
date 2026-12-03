@@ -13,8 +13,11 @@
 #error "Copy secrets.h.example to secrets.h and fill in WiFi/MQTT settings"
 #endif
 
+// MQ-2 标定完成（2026-12-03）：洁净空气基线 60s median=76 counts（0.019），
+// 预热爬升已结束，证据见 02_项目代码/kitchen/var/mq2_baseline_20261203.log。
+// 经用户授权置 1，gas_level 开始发布（10k/10k 分压实物口径）。
 #ifndef MQ2_ENABLED
-#define MQ2_ENABLED 0
+#define MQ2_ENABLED 1
 #endif
 #ifndef BUZZER_ENABLED
 #define BUZZER_ENABLED 0
@@ -68,6 +71,12 @@ constexpr uint32_t WIFI_RETRY_MS = 10000;
 constexpr uint32_t RFID_COOLDOWN_MS = 2000;
 constexpr float HX711_TARE_RAW = -38279.3f;
 constexpr float HX711_COUNTS_PER_GRAM = 205.563f;
+// 空载置零容差带（2026-12-03 用户拍板"固件空载置零"）：空载实测漂移 -2.6~-3.0g
+// （蠕变/温漂），窄幅 (-0.5,0) 吃不住，负值进网关后触发"超量程"工单（范围
+// [0,30000] 不容负）。±20g 内的负值判为空载偏移归零；超出容差带的负值保留
+// 上报，真硬件故障（如称重台受损大负读）不被掩盖。改 HX711_TARE_RAW 属
+// 标定流程（06 文档），不在本修复内动。
+constexpr float HX711_ZERO_BAND_GRAMS = 20.0f;
 constexpr uint16_t QUEUE_CAPACITY = 16;
 constexpr uint16_t QUEUE_CRITICAL_RESERVE = 8;
 constexpr size_t QUEUE_PAYLOAD_CAPACITY = 512;
@@ -308,11 +317,26 @@ bool readWeightGrams(float &weight) {
   sampleSum = 0.0;
   sampleCount = 0;
   weight = (average - HX711_TARE_RAW) / HX711_COUNTS_PER_GRAM;
-  if (weight > -0.5f && weight < 0.0f) {
+  if (weight < 0.0f && weight > -HX711_ZERO_BAND_GRAMS) {
+    // 空载偏移/漂移置零（2026-12-03 用户拍板），容差带见常量定义处
     weight = 0.0f;
   }
   return isfinite(weight);
 }
+
+// ---- 上行链路调试打印（2026-12-03）----
+// 症状：开机发布 1 帧后永久静默（TCP 挂着无流量、不重连、串口无报错、队列正常入队）。
+// 排查发现 connect() 的 TCP 失败路径完全静默 + 5s 限速静默重试，符合"串口无报错"。
+// 本埋点覆盖状态机所有静默失败/状态变迁；定位后置 UPLINK_DEBUG 0 即编译剔除。
+#ifndef UPLINK_DEBUG
+#define UPLINK_DEBUG 1
+#endif
+#if UPLINK_DEBUG
+#define ULOG(fmt, ...) \
+  Serial.printf("[UPLINK][%ums] " fmt "\n", millis(), ##__VA_ARGS__)
+#else
+#define ULOG(fmt, ...)
+#endif
 
 class Qos1Publisher {
  public:
@@ -320,17 +344,24 @@ class Qos1Publisher {
 
   bool beginPublish(const char *topic, const char *payload) {
     if (state != State::Idle || topic == nullptr || payload == nullptr) {
+      ULOG("beginPublish reject: state=%u topicNull=%d payloadNull=%d",
+           static_cast<unsigned>(state), topic == nullptr ? 1 : 0,
+           payload == nullptr ? 1 : 0);
       return false;
     }
     const size_t topicLength = strlen(topic);
     const size_t payloadLength = strlen(payload);
     if (topicLength == 0 || topicLength >= sizeof(topicBuffer) ||
         payloadLength >= sizeof(payloadBuffer)) {
+      ULOG("beginPublish reject: size topicLen=%u payloadLen=%u",
+           static_cast<unsigned>(topicLength),
+           static_cast<unsigned>(payloadLength));
       return false;
     }
     snprintf(topicBuffer, sizeof(topicBuffer), "%s", topic);
     snprintf(payloadBuffer, sizeof(payloadBuffer), "%s", payload);
     if (!isConnected) {
+      // connect() 自身带限速日志；此处限速窗口内会静默返回 false，不打日志防刷屏
       return connect();
     }
     if (!sendPublish()) {
@@ -343,22 +374,29 @@ class Qos1Publisher {
   int poll() {
     if (state == State::Idle) return 0;
     if (static_cast<int32_t>(millis() - deadline) >= 0) {
+      ULOG("TIMEOUT state=%u mid=%u -> disconnect",
+           static_cast<unsigned>(state), static_cast<unsigned>(messageId));
+      dbgTimeouts++;
       disconnect();
       return -1;
     }
     if (client.available() < 4) return 0;
     uint8_t packet[4];
     if (client.read(packet, sizeof(packet)) != sizeof(packet)) {
+      ULOG("read short of 4 bytes state=%u", static_cast<unsigned>(state));
       disconnect();
       return -1;
     }
     if (state == State::WaitConnAck) {
       if (packet[0] != 0x20 || packet[1] != 0x02 ||
           packet[2] != 0x00 || packet[3] != 0x00) {
+        ULOG("BAD CONNACK: %02X %02X %02X %02X",
+             packet[0], packet[1], packet[2], packet[3]);
         disconnect();
         return -1;
       }
       isConnected = true;
+      dbgConnOk++;
       if (!sendPublish()) {
         disconnect();
         return -1;
@@ -368,15 +406,29 @@ class Qos1Publisher {
     if (packet[0] != 0x40 || packet[1] != 0x02 ||
         packet[2] != static_cast<uint8_t>(messageId >> 8) ||
         packet[3] != static_cast<uint8_t>(messageId)) {
+      ULOG("BAD PUBACK: got %02X %02X %02X %02X expect mid=%u state=%u",
+           packet[0], packet[1], packet[2], packet[3],
+           static_cast<unsigned>(messageId), static_cast<unsigned>(state));
       disconnect();
       return -1;
     }
     state = State::Idle;
+    dbgPublishOk++;
+    ULOG("PUBACK ok mid=%u (frame delivered)",
+         static_cast<unsigned>(messageId));
     return 1;
   }
 
   bool busy() const { return state != State::Idle; }
   bool connected() const { return isConnected; }
+
+  // 调试计数器：uplinkTask 周期摘要读取，无锁容忍瞬态读
+  uint32_t dbgPublishOk = 0;
+  uint32_t dbgPublishSent = 0;
+  uint32_t dbgConnAttempts = 0;
+  uint32_t dbgConnOk = 0;
+  uint32_t dbgTimeouts = 0;
+  uint8_t dbgState() const { return static_cast<uint8_t>(state); }
 
  private:
   enum class State : uint8_t { Idle, WaitConnAck, WaitPubAck };
@@ -396,6 +448,8 @@ class Qos1Publisher {
     size_t written = 0;
     while (written < length) {
       if (static_cast<int32_t>(millis() - writeDeadline) >= 0) {
+        ULOG("writeAll TIMEOUT: %u/%u bytes",
+             static_cast<unsigned>(written), static_cast<unsigned>(length));
         return false;
       }
       const size_t count = client.write(data + written, length - written);
@@ -438,14 +492,19 @@ class Qos1Publisher {
     messageId = messageId == 65535 ? 1 : messageId + 1;
     const uint32_t remaining = static_cast<uint32_t>(
         strlen(topicBuffer) + strlen(payloadBuffer) + 4);
+    ULOG("PUBLISH send mid=%u topic=%s remaining=%u",
+         static_cast<unsigned>(messageId), topicBuffer,
+         static_cast<unsigned>(remaining));
     if (!writePacketHeader(0x32, remaining) ||
         !writeMqttString(topicBuffer) || !writeUint16(messageId) ||
         !writeAll(reinterpret_cast<const uint8_t *>(payloadBuffer),
                   strlen(payloadBuffer))) {
+      ULOG("PUBLISH write FAILED mid=%u", static_cast<unsigned>(messageId));
       return false;
     }
     state = State::WaitPubAck;
     deadline = millis() + 2000;
+    dbgPublishSent++;
     return true;
   }
 
@@ -456,32 +515,46 @@ class Qos1Publisher {
     }
     lastConnectAttemptMs = now;
     connectAttempted = true;
+    dbgConnAttempts++;
     disconnect();
     const bool hasUser = strlen(MQTT_USERNAME) > 0;
     const bool hasPass = strlen(MQTT_PASSWORD) > 0;
-    if (hasPass && !hasUser) return false;
-    if (!client.connect(MQTT_BROKER, MQTT_PORT, 50)) return false;
+    if (hasPass && !hasUser) {
+      ULOG("connect config error: password without user");
+      return false;
+    }
+    if (!client.connect(MQTT_BROKER, MQTT_PORT, 10000)) {
+      // 旧固件此处 50ms 超时几乎必失败且完全静默——本次埋点重点验证项
+      ULOG("TCP connect FAILED %s:%u -> silent retry in 5s", MQTT_BROKER,
+           static_cast<unsigned>(MQTT_PORT));
+      return false;
+    }
     const String clientId = String(DEVICE_ID) + "-uplink";
     uint8_t flags = 0x02 | (hasUser ? 0x80 : 0) | (hasPass ? 0x40 : 0);
     const uint32_t remaining = 10 + clientId.length() + 2 +
                                (hasUser ? strlen(MQTT_USERNAME) + 2 : 0) +
                                (hasPass ? strlen(MQTT_PASSWORD) + 2 : 0);
+    // keepalive=30s：遥测 ~2s 一帧足够续命；断链后 broker 才能及时清理会话
     const uint8_t variableHeader[] = {0x00, 0x04, 'M', 'Q', 'T', 'T',
-                                      0x04, flags, 0x00, 0x00};
+                                      0x04, flags, 0x00, 0x1E};
     if (!writePacketHeader(0x10, remaining) ||
         !writeAll(variableHeader, sizeof(variableHeader)) ||
         !writeMqttString(clientId.c_str()) ||
         (hasUser && !writeMqttString(MQTT_USERNAME)) ||
         (hasPass && !writeMqttString(MQTT_PASSWORD))) {
+      ULOG("CONNECT write failed");
       disconnect();
       return false;
     }
     state = State::WaitConnAck;
     deadline = millis() + 2000;
+    ULOG("CONNECT sent (clean=1 keepalive=30), waiting CONNACK 2s");
     return true;
   }
 
   void disconnect() {
+    ULOG("disconnect (state=%u tcp=%d)", static_cast<unsigned>(state),
+         isConnected ? 1 : 0);
     client.stop();
     state = State::Idle;
     isConnected = false;
@@ -722,7 +795,13 @@ class OfflineQueue {
 
   bool flush(Qos1Publisher &client) {
     if (meta.conflict) {
-      Serial.println("Queue halted: sequence conflict or corrupt record");
+      // 顺带修隐患：halt 时原来每 10ms 刷一行，节流到 5s 一行
+      static uint32_t lastHaltLogMs = 0;
+      const uint32_t nowMs = millis();
+      if (nowMs - lastHaltLogMs >= 5000) {
+        lastHaltLogMs = nowMs;
+        Serial.println("Queue halted: sequence conflict or corrupt record");
+      }
       return false;
     }
     if (client.busy()) {
@@ -745,9 +824,13 @@ class OfflineQueue {
       return false;
     }
     char envelope[QUEUE_PAYLOAD_CAPACITY + 160];
+    // 注意：record.payload 本身是自闭合 JSON（以 }} 结尾），去掉首字符 '{'
+    // 后拼进来已完整闭合，格式串结尾不能再补 '}'——2026-12-03 真机联调
+    // 定位：多出的 '}' 使整帧 JSON 非法，网关 transport 静默丢弃（PUBACK
+    // 正常但看板零入库）。证据 var/uplink_debug_20261203.log。
     const int written = snprintf(
         envelope, sizeof(envelope),
-        "{\"device_id\":\"%s\",\"seq\":%u,%s}",
+        "{\"device_id\":\"%s\",\"seq\":%u,%s",
         DEVICE_ID, record.seq, record.payload + 1);
     if (written <= 0 || static_cast<size_t>(written) >= sizeof(envelope)) {
       meta.conflict = 1;
@@ -1526,10 +1609,25 @@ void mqttTask(void *) {
 }
 
 void uplinkTask(void *) {
+  uint32_t lastSummaryMs = 0;
   for (;;) {
     if (WiFi.status() == WL_CONNECTED) {
       flushOfflineQueue();
     }
+#if UPLINK_DEBUG
+    // 15s 心跳摘要：静默期也能看到状态机卡在哪
+    const uint32_t nowMs = millis();
+    if (nowMs - lastSummaryMs >= 15000) {
+      lastSummaryMs = nowMs;
+      Serial.printf(
+          "[UPLINK][%ums] summary: state=%u tcp=%d queue=%u halted=%d "
+          "sent=%u ackOk=%u connTry=%u connOk=%u timeout=%u\n",
+          nowMs, uplink.dbgState(), uplink.connected() ? 1 : 0,
+          offlineQueue.pending(), offlineQueue.halted() ? 1 : 0,
+          uplink.dbgPublishSent, uplink.dbgPublishOk,
+          uplink.dbgConnAttempts, uplink.dbgConnOk, uplink.dbgTimeouts);
+    }
+#endif
     delay(10);
   }
 }
@@ -1744,8 +1842,8 @@ void setup() {
   mqtt.setBufferSize(1024);
   mqtt.setKeepAlive(30);
   mqtt.setSocketTimeout(10);
-  if (xTaskCreatePinnedToCore(mqttTask, "mqtt", 4096, nullptr, 1, nullptr, 1) != pdPASS ||
-      xTaskCreatePinnedToCore(uplinkTask, "uplink", 4096, nullptr, 1, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(mqttTask, "mqtt", 8192, nullptr, 1, nullptr, 1) != pdPASS ||
+      xTaskCreatePinnedToCore(uplinkTask, "uplink", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
     Serial.println("Network task creation failed; outputs remain safe");
     while (true) {
       delay(1000);

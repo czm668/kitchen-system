@@ -314,7 +314,11 @@ void publishTelemetry() {
   payload[used++] = '}';
   payload[used] = '\0';
 
-  if (mqtt.publish(telemetryTopic, payload, 1)) {
+  // 2026-12-03 拆雷：第三参原传 1 = retained=true，broker 上会残留 retained
+  // 毒丸；amqtt 0.12 对每个新连接无条件推 retained（无需订阅），曾导致
+  // 生产固件 Qos1Publisher"1 帧后永久静默"死循环（var/uplink_debug_20261203.log）。
+  // PubSubClient 第三参是 retained 不是 QoS，冒烟不需要 retain，直接去参。
+  if (mqtt.publish(telemetryTopic, payload)) {
     Serial.print("Telemetry: ");
     Serial.println(payload);
   } else {
@@ -343,7 +347,7 @@ void pollRfid() {
   snprintf(payload, sizeof(payload),
            "{\"kind\":\"rfid\",\"data\":{\"card_uid\":\"%s\",\"result\":\"unknown\"}}",
            uid);
-  if (mqtt.connected() && mqtt.publish(eventsTopic, payload, 1)) {
+  if (mqtt.connected() && mqtt.publish(eventsTopic, payload)) {
     Serial.printf("RFID event: %s\n", uid);
     lastRfidPublishMs = now;
   }
