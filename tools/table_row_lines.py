@@ -43,6 +43,10 @@
 
     python tools/table_row_lines.py --routes orders,tickets,recipes,finance,compliance \
         --widths 375,1024 --out-dir docs/ui-probe/table-rows
+
+    # control 的两张表只在专家模式渲染（第一张还要求 demoEnabled + demo_map）：
+    python tools/table_row_lines.py --routes control --widths 375,1024 \
+        --expert-routes control --out-dir docs/ui-probe/table-rows
 """
 from __future__ import annotations
 
@@ -112,8 +116,15 @@ PROBE_JS = r"""
         skipped.push({ index: i, reason: 'zero-height' });
         return;
       }
-      visible.push({ tr: tr, index: i });
+      visible.push({ tr: tr, index: i, height: r.height });
     });
+    // 每行高度最小值：§3 DataTable 要求行高 ≥44px（<768 ≥48px）。
+    // 平均值会掩盖个别矮行，故单独给出最小行高（仅统计可见行）。
+    const rowHeights = visible.map((v) => v.height);
+    const rowHeightMin = rowHeights.length
+      ? Math.round(Math.min(...rowHeights)) : null;
+    const rowHeightMax = rowHeights.length
+      ? Math.round(Math.max(...rowHeights)) : null;
 
     // --- 2) 行分隔线 ---
     // 关键：`.table { border-collapse: collapse }` —— 相邻单元格的 border-bottom
@@ -204,6 +215,8 @@ PROBE_JS = r"""
       headerRows: heads.length,
       totalRows: rows.length,
       visibleRows: visible.length,
+      rowHeightMin,
+      rowHeightMax,
       skippedRows: skipped,
       rowSeparators: separators,
       nonLineSeparators,
@@ -248,6 +261,10 @@ def main() -> int:
     ap.add_argument("--routes", default="orders,tickets,recipes,finance,compliance")
     ap.add_argument("--widths", default="375,1024")
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
+    ap.add_argument("--expert-routes", default="",
+                    help="以专家模式探针的路由（逗号分隔）：先置 localStorage "
+                         "kitchen.expert=1 再导航，并展开页面内折叠区（details）。"
+                         "control 的两张表只在专家模式渲染，故需此开关")
     ap.add_argument("--cdp-port", type=int, default=9600)
     ap.add_argument("--out-dir", default="docs/ui-probe/table-rows")
     ap.add_argument("--shot-dir", default="")
@@ -255,6 +272,7 @@ def main() -> int:
 
     routes = [x.strip() for x in args.routes.split(",") if x.strip()]
     widths = [int(x) for x in args.widths.split(",") if x.strip()]
+    expert_routes = {x.strip() for x in args.expert_routes.split(",") if x.strip()}
 
     out_dir = ROOT / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -300,9 +318,25 @@ def main() -> int:
                     cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
 
                 for route in routes:
+                    expert = route in expert_routes
+                    # control 的两张表都在专家模式下才渲染：这是产品自身的视图开关
+                    # （localStorage kitchen.expert），不是 DOM 注入。必须在导航前设置，
+                    # 组件挂载时才会读到。
+                    cdp.call("Runtime.evaluate", {
+                        "expression": "localStorage.setItem('kitchen.expert','"
+                                      + ("1" if expert else "0") + "')",
+                        "returnByValue": True})
                     cdp.call("Page.navigate", {
                         "url": f"{args.base}/?autologin&theme={args.theme}#/{route}"})
                     time.sleep(2.6)
+                    if expert:
+                        # 判据表在折叠的 <details> 里；展开是用户在页面上的正常操作，
+                        # 不展开则表格 rect=0、所有行被判 zero-height，等于没测。
+                        cdp.call("Runtime.evaluate", {
+                            "expression": "document.querySelectorAll('details')"
+                                          ".forEach((d) => { d.open = true; })",
+                            "returnByValue": True})
+                        time.sleep(0.4)
                     r = cdp.call("Runtime.evaluate", {"expression": PROBE_JS,
                                   "returnByValue": True})
                     tables = (r.get("result") or {}).get("value") or []
@@ -364,6 +398,9 @@ def main() -> int:
                             "nonLineSeparators": sum(t["nonLineSeparators"] for t in tables),
                             "groupStartRows": sum(t["groupStartRows"] for t in tables),
                             "raisedRows": sum(t["raisedRows"] for t in tables),
+                            "rowHeightMin": (min((t["rowHeightMin"] for t in tables
+                                                  if t["rowHeightMin"] is not None),
+                                                 default=None)),
                         },
                         "screenshot": shot_name,
                     }
@@ -373,12 +410,14 @@ def main() -> int:
                     summary.append((route, width, tt, len(tables)))
                     note = ""
                     if not tables:
-                        note = "  <-- 该宽度下**无表格渲染**（空态分支），本项未覆盖"
+                        note = ("  <-- 该宽度下**无表格渲染**"
+                                "（数据态/条件分支未满足），本项未覆盖")
                     print(f"  {route:<12} w={width:<5} 表数={len(tables)} "
                           f"(cards {shape.get('cards', 0)} / 非cards {shape.get('plain', 0)}) "
                           f"可见行数={tt['visibleRows']:<4} 行分隔线={tt['rowSeparators']:<4} "
                           f"非--line行线={tt['nonLineSeparators']:<3} "
-                          f"分组起始行={tt['groupStartRows']:<3} 背景抬升行={tt['raisedRows']}{note}")
+                          f"分组起始行={tt['groupStartRows']:<3} 背景抬升行={tt['raisedRows']} "
+                          f"最小行高={tt['rowHeightMin']}{note}")
         finally:
             cdp.close()
     finally:
