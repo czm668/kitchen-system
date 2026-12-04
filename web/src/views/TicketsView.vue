@@ -22,6 +22,7 @@
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
+import UndoToast from '../components/UndoToast.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
@@ -172,17 +173,51 @@ async function load({ silent = false } = {}) {
   }
 }
 
+/**
+ * 契约 §5 D1：接单 = 纯状态位写操作，乐观 UI + 5s 撤销。
+ * 后端 ack 会写审计并广播（非纯状态位），且无 unack 接口——因此采用
+ * 「本地立即改 state → 延迟 5s 才真正 POST」：5s 内撤销则直接取消 POST，
+ * 后端从未收到请求，撤销是真实的；5s 到期才提交。失败则回滚本地 state + inline 报错。
+ * （后端无 unack 的冲突已列入裁决项；此处不伪造「已撤销但后端已改」的假象。）
+ */
+const pendingAck = ref(null)   // { id, prevState, prevReviewer, timer }
+const undoAck = ref({ show: false, message: '' })
+
 async function ack(row) {
-  busy.value = String(row.id)
-  try {
-    await api.post(`/api/tickets/${row.id}/ack`, {})
-    toastOk(`工单 #${row.id} 已接单`)
-    await load()
-  } catch (err) {
-    toastError(err, '接单失败')
-  } finally {
-    busy.value = ''
-  }
+  if (busy.value || pendingAck.value) return
+  const prevState = row.state
+  const prevReviewer = row.reviewer
+  // 乐观更新本地 state
+  row.state = 'acknowledged'
+  row.reviewer = '我'
+  undoAck.value = { show: true, message: `工单 #${row.id} 已接单，5 秒内可撤销` }
+  const timer = setTimeout(async () => {
+    pendingAck.value = null
+    undoAck.value.show = false
+    busy.value = String(row.id)
+    try {
+      await api.post(`/api/tickets/${row.id}/ack`, {})
+      await load()
+    } catch (err) {
+      // 失败回滚 + inline 报错（不靠 toast 报表单错误；这里是操作失败，用 toastError 合理）
+      row.state = prevState
+      row.reviewer = prevReviewer
+      toastError(err, '接单失败，已回滚')
+    } finally {
+      busy.value = ''
+    }
+  }, 5000)
+  pendingAck.value = { id: row.id, row, prevState, prevReviewer, timer }
+}
+
+function cancelAck() {
+  const p = pendingAck.value
+  if (!p) return
+  clearTimeout(p.timer)
+  p.row.state = p.prevState
+  p.row.reviewer = p.prevReviewer
+  pendingAck.value = null
+  undoAck.value.show = false
 }
 
 async function confirmClose() {
@@ -231,22 +266,28 @@ onMounted(load)
       <span v-if="overdueCount" class="tag danger">
         <Icon name="alert" :size="11" />{{ overdueCount }} 张已超时，需升级
       </span>
-      <select v-model="sourceFilter" class="select sm" aria-label="按来源筛选工单">
-        <option value="all">全部来源</option>
-        <option value="sensor">传感器</option>
-        <option value="disinfection">消毒</option>
-        <option value="rule">规则告警</option>
-      </select>
-      <select v-model="severityFilter" class="select sm" aria-label="按紧急程度筛选工单">
-        <option value="all">全部紧急度</option>
-        <option value="overdue">仅看超时</option>
-        <option value="critical">警告及以上</option>
-      </select>
       <input v-model="keyword" class="input sm" type="search" placeholder="搜索指标或内容"
              aria-label="搜索工单" />
-      <label class="repeat-toggle">
-        <input v-model="collapseRepeated" type="checkbox" /> 折叠重复故障
-      </label>
+      <!-- 契约 §10 T10：5 筛选控件 → 分段 + 搜索 + 高级筛选抽屉（details，≤2 层） -->
+      <details class="advanced-filter">
+        <summary>高级筛选</summary>
+        <div class="adv-body">
+          <select v-model="sourceFilter" class="select sm" aria-label="按来源筛选工单">
+            <option value="all">全部来源</option>
+            <option value="sensor">传感器</option>
+            <option value="disinfection">消毒</option>
+            <option value="rule">规则告警</option>
+          </select>
+          <select v-model="severityFilter" class="select sm" aria-label="按紧急程度筛选工单">
+            <option value="all">全部紧急度</option>
+            <option value="overdue">仅看超时</option>
+            <option value="critical">警告及以上</option>
+          </select>
+          <label class="repeat-toggle">
+            <input v-model="collapseRepeated" type="checkbox" /> 折叠重复故障
+          </label>
+        </div>
+      </details>
       <span class="spacer"></span>
       <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
         <Icon name="refresh" :size="12" />刷新
@@ -359,7 +400,6 @@ onMounted(load)
       title="关闭工单"
       :target="closeTarget ? `#${closeTarget.id} ${closeTarget.message || ''}` : ''"
       description="关单表示现场已处置完毕。故障不会自动关单，因为「自动关了」会让记录里看不出这次故障发生过。已由他人接单处置的工单，须由另一人复核关单（处置与复核不得为同一人）。"
-      :phrase="closeTarget ? `关单 #${closeTarget.id}` : ''"
       confirm-text="确认关单"
       :busy="busy === String(closeTarget?.id)"
       @confirm="confirmClose"
@@ -372,6 +412,9 @@ onMounted(load)
         </div>
       </template>
     </ConfirmDialog>
+
+    <!-- 契约 §5 D1：接单撤销条（5s 内真撤销——POST 尚未发出） -->
+    <UndoToast :show="undoAck.show" :message="undoAck.message" @undo="cancelAck" @expired="undoAck.show = false" />
   </div>
 </template>
 
@@ -418,7 +461,27 @@ onMounted(load)
 .table td[data-label="级别"],
 .table td[data-label="已开"] { text-overflow: clip; white-space: nowrap; }
 tr.over td { background: var(--danger-soft); }
-/* 级别 ≥2 且未关闭：浅红底 + 3px 色条，与普通「待处理」拉开层级。 */
-tr.critical td { background: var(--danger-soft); box-shadow: inset 3px 0 0 var(--danger); }
-tr.critical td:first-child { padding-left: 14px; }
+/* 契约 §3 全站 0 色条：删 inset 3px 色条；级别 ≥2 靠已有 tag 文字 + 浅红底表达 */
+tr.critical td { background: var(--danger-soft); }
+
+/* 高级筛选抽屉（details）：契约 §10 T10，2 select + 1 checkbox 收进 ≤2 层 */
+.advanced-filter { position: relative; }
+.advanced-filter > summary {
+  display: inline-flex; align-items: center; min-height: 36px;
+  padding: 0 var(--sp-3); cursor: pointer;
+  font-size: var(--fs-1); color: var(--muted);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  list-style: none;
+}
+.advanced-filter > summary::-webkit-details-marker { display: none; }
+.adv-body {
+  position: absolute; z-index: var(--z-dialog); top: calc(100% + var(--sp-1)); right: 0;
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  min-width: 220px; padding: var(--sp-3);
+  background: var(--surface-1); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow-float);
+}
+@media (max-width: 767px) {
+  .advanced-filter > summary { min-height: 44px; }
+}
 </style>
