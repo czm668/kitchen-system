@@ -129,6 +129,8 @@
   --z-sticky: 10;
   --z-tabbar: 20;
   --z-toast: 30;
+  /* 普通提示层（ToastHost）：高于 toast、低于 dialog（契约 §2.7 补的一档） */
+  --z-toast-top: 35;
   --z-dialog: 40;
   --tabbar-h: 56px;
   --statusbar-h: 56px;
