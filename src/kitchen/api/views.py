@@ -217,11 +217,11 @@ def gantt_view(state, query: dict[str, Any]) -> dict[str, Any]:
                 "state": item.state.value,
             })
     reservations.sort(key=lambda row: (row["station_id"] or 0, row["item_id"]))
-    # 转派留痕：从订单事件里挑出「换了人」的那几条（detail.reassigned_to）
+    # 转派留痕：从订单事件里挑出「换了人」的那几条（detail.reassigned_from）
     handovers = []
     for order in state.orders.orders():
         for ev in state.orders.events(order.id):
-            reason = (ev.detail or {}).get("taken_over") or (ev.detail or {}).get("reassign_reason")
+            reason = (ev.detail or {}).get("reassigned_from")
             if reason:
                 handovers.append({
                     "order_no": order.order_no, "item_id": ev.item_id,
