@@ -21,6 +21,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { prefersReducedMotion } from '../utils/theme'
+import { shouldFlash, withBudget } from '../composables/useMotionBudget'
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -60,6 +61,15 @@ const display = ref(props.value)
 const flashing = ref(false)
 let flashTimer = null
 let raf = null
+let motionRelease = null
+/** 同一元素 10s 内最多 flash 一次（契约 §6）；key 用标签区分不同读数。 */
+const flashKey = `stat:${props.label}`
+
+function stopRaf() {
+  if (raf) { cancelAnimationFrame(raf); raf = null }
+  // 动画被新值打断时也要归还名额，否则预算会被“取消的动画”永久占住。
+  if (motionRelease) { motionRelease(); motionRelease = null }
+}
 
 function triggerFlash() {
   flashing.value = false
@@ -74,32 +84,42 @@ watch(() => props.value, (next, prev) => {
   const canTween = prev !== null && prev !== undefined && prev !== '' &&
     next !== null && next !== undefined && next !== '' &&
     !Number.isNaN(from) && !Number.isNaN(to) && next !== prev
+  const allowFlash = next !== prev && shouldFlash(flashKey)
 
-  if (raf) { cancelAnimationFrame(raf); raf = null }
+  stopRaf()
 
   if (!canTween || prefersReducedMotion()) {
     display.value = next
-    if (next !== prev) triggerFlash()
+    if (allowFlash) triggerFlash()
     return
   }
 
   const digits = (String(next).split('.')[1] || '').length
   const t0 = performance.now()
   const DURATION = 550
-  const step = (t) => {
-    const k = Math.min(1, (t - t0) / DURATION)
-    const eased = 1 - Math.pow(1 - k, 3)
-    display.value = (from + (to - from) * eased).toFixed(digits)
-    if (k < 1) raf = requestAnimationFrame(step)
-    else { display.value = next; raf = null }
-  }
-  raf = requestAnimationFrame(step)
-  triggerFlash()
+  // 拿不到预算就立刻落终值——不排队、不延迟显示（契约 §6）。
+  const started = withBudget((done) => {
+    motionRelease = done
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / DURATION)
+      const eased = 1 - Math.pow(1 - k, 3)
+      display.value = (from + (to - from) * eased).toFixed(digits)
+      if (k < 1) raf = requestAnimationFrame(step)
+      else {
+        display.value = next
+        raf = null
+        motionRelease?.()
+        motionRelease = null
+      }
+    }
+    raf = requestAnimationFrame(step)
+  }, () => { display.value = next })
+  if (started && allowFlash) triggerFlash()
 })
 
 onBeforeUnmount(() => {
   clearTimeout(flashTimer)
-  if (raf) cancelAnimationFrame(raf)
+  stopRaf()
 })
 </script>
 
