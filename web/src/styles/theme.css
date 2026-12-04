@@ -229,13 +229,14 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 
 /* ------------------------------------------------------------ 键盘可达性
    全站统一焦点环。`:focus-visible` 只在键盘触发时出现，鼠标点击不闪边框。
-   `:where()` 零特异性，业务组件想覆盖直接写自己的即可。 */
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+   `:where()` 零特异性，业务组件想覆盖直接写自己的即可。
+   summary 天然可聚焦（details 折叠头），漏掉会退化成浏览器默认 1px 环。 */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
-/* 表单控件的焦点环与自身圆角对齐，不再额外加圆角 */
-:where(input, select, textarea):focus-visible { border-radius: var(--radius); }
+/* 表单控件与折叠头的焦点环与自身圆角对齐 */
+:where(input, select, textarea, summary):focus-visible { border-radius: var(--radius); }
 
 /* 尊重系统「减少动态效果」：全站动画与过渡一次性关掉，而不是逐个组件声明 */
 @media (prefers-reduced-motion: reduce) {

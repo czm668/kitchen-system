@@ -148,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wait", type=float, default=3.0, help="每页渲染等待秒")
     parser.add_argument("--theme", choices=("light", "dark"), default="light",
                         help="页面主题（App.vue 仅本机支持 ?theme= 覆盖）")
+    parser.add_argument("--focus-tabs", type=int, default=0,
+                        help="截图前按 Tab 次数（0=不聚焦）。模糊 20px 焦点测试需要带焦点的截图")
+    parser.add_argument("--suffix", default="", help="输出文件名后缀")
     args = parser.parse_args(argv)
     out = (ROOT / args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -190,10 +193,39 @@ def main(argv: list[str] | None = None) -> int:
                 cdp.call("Page.navigate", {
                     "url": f"{args.base}/?autologin&theme={args.theme}#/{route}"})
                 time.sleep(args.wait)
+                focused = ""
+                if args.focus_tabs:
+                    # 键盘 Tab：只有键盘导航才会激活 :focus-visible，
+                    # 脚本 focus() 不会触发该伪类，所以必须走真实按键。
+                    for _ in range(args.focus_tabs):
+                        cdp.call("Input.dispatchKeyEvent", {
+                            "type": "rawKeyDown", "key": "Tab", "code": "Tab",
+                            "windowsVirtualKeyCode": 9, "nativeVirtualKeyCode": 9})
+                        cdp.call("Input.dispatchKeyEvent", {
+                            "type": "keyUp", "key": "Tab", "code": "Tab",
+                            "windowsVirtualKeyCode": 9, "nativeVirtualKeyCode": 9})
+                        time.sleep(0.06)
+                    time.sleep(0.25)
+                    ring_js = ("(()=>{const e=document.activeElement;if(!e)return null;"
+                               "const r=e.getBoundingClientRect();const s=getComputedStyle(e);"
+                               "return JSON.stringify({tag:e.tagName.toLowerCase(),"
+                               "cls:String(e.className).slice(0,40),"
+                               "text:(e.textContent||'').trim().slice(0,20),"
+                               "focusVisible:e.matches(':focus-visible'),"
+                               "outline:s.outlineStyle+' '+s.outlineWidth+' offset '+s.outlineOffset,"
+                               "rect:{x:Math.round(r.x),y:Math.round(r.y),"
+                               "w:Math.round(r.width),h:Math.round(r.height)}});})()")
+                    res = cdp.call("Runtime.evaluate", {
+                        "expression": ring_js, "returnByValue": True})
+                    focused = str((res.get("result") or {}).get("value"))
+                    print(f"  focused: {focused}")
                 shot = cdp.call("Page.captureScreenshot", {"format": "png"})
-                target = out / f"{route}.png"
+                target = out / f"{route}{args.suffix}.png"
                 target.write_bytes(base64.b64decode(shot["data"]))
                 print(f"  {route} -> {target.name} ({target.stat().st_size} B)")
+                if focused:
+                    (out / f"{route}{args.suffix}.focus.json").write_text(
+                        focused, encoding="utf-8")
         finally:
             cdp.close()
     finally:
