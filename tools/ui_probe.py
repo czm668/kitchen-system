@@ -115,6 +115,35 @@ PROBE_JS = r"""
       const s = getComputedStyle(el);
       return { outline: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset };
     })(),
+    // 固定底栏遮挡检测：Tab 聚焦到靠近视口底部的元素时，焦点环是否被固定层盖住
+    stickyOcclusion: (() => {
+      const layers = ['.tabbar', '.sidebar', '.topbar', '.sticky-head', 'header']
+        .map((s) => document.querySelector(s)).filter(Boolean);
+      const out = [];
+      for (const el of document.querySelectorAll('summary, a, button, input, select, textarea')) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.bottom > window.innerHeight + 4) continue; // 只看视口内
+        const cx = Math.round(r.x + r.width / 2);
+        const cy = Math.round(r.y + r.height / 2);
+        if (cx < 0 || cy < 0 || cx > window.innerWidth) continue;
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit) continue;
+        if (el.contains(hit) || hit === el) continue;
+        const coveredBy = layers.find((L) => L.contains(hit));
+        if (coveredBy) {
+          out.push({
+            tag: el.tagName.toLowerCase(),
+            cls: String(el.className).slice(0, 26),
+            text: (el.textContent || '').trim().slice(0, 16),
+            rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+            coveredBy: String(coveredBy.className).slice(0, 20) || coveredBy.tagName.toLowerCase(),
+            hitTag: hit.tagName.toLowerCase(),
+          });
+        }
+      }
+      return out;
+    })(),
   };
 })()
 """

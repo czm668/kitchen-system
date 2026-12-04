@@ -208,13 +208,19 @@ def main(argv: list[str] | None = None) -> int:
                     time.sleep(0.25)
                     ring_js = ("(()=>{const e=document.activeElement;if(!e)return null;"
                                "const r=e.getBoundingClientRect();const s=getComputedStyle(e);"
+                               "const cx=Math.round(r.x+r.width/2),cy=Math.round(r.y+r.height/2);"
+                               "const hit=document.elementFromPoint(cx,cy);"
+                               "const layers=['.tabbar','.sidebar','.topbar'].map(q=>document.querySelector(q)).filter(Boolean);"
+                               "const cov=layers.find(L=>hit&&(L===hit||L.contains(hit)));"
                                "return JSON.stringify({tag:e.tagName.toLowerCase(),"
                                "cls:String(e.className).slice(0,40),"
                                "text:(e.textContent||'').trim().slice(0,20),"
                                "focusVisible:e.matches(':focus-visible'),"
                                "outline:s.outlineStyle+' '+s.outlineWidth+' offset '+s.outlineOffset,"
                                "rect:{x:Math.round(r.x),y:Math.round(r.y),"
-                               "w:Math.round(r.width),h:Math.round(r.height)}});})()")
+                               "w:Math.round(r.width),h:Math.round(r.height)},"
+                               "occludedBy:cov?(String(cov.className).slice(0,20)||cov.tagName.toLowerCase()):null,"
+                               "hitTag:hit?hit.tagName.toLowerCase():null});})()")
                     res = cdp.call("Runtime.evaluate", {
                         "expression": ring_js, "returnByValue": True})
                     focused = str((res.get("result") or {}).get("value"))
