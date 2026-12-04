@@ -1,0 +1,294 @@
+{
+  "route": "orders",
+  "width": 375,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 311,
+        "w": 335,
+        "h": 3181
+      },
+      "headerRows": 1,
+      "totalRows": 11,
+      "visibleRows": 11,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 11,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table",
+      "cardsMode": false,
+      "tableRect": {
+        "x": 15,
+        "y": 3563,
+        "w": 325,
+        "h": 1761
+      },
+      "headerRows": 0,
+      "totalRows": 26,
+      "visibleRows": 26,
+      "skippedRows": [],
+      "rowSeparators": 25,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 0,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 3,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 4,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 5,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 6,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 7,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 8,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 9,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 10,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 11,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 12,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 13,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 14,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 15,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 16,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 17,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 18,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 19,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 20,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 21,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 22,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 23,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 24,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 1,
+    "plain": 1,
+    "plainTables": [
+      {
+        "aria": "表格：菜品与沽清状态",
+        "cls": "table",
+        "rows": 26
+      }
+    ]
+  },
+  "totals": {
+    "visibleRows": 37,
+    "rowSeparators": 25,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 11
+  },
+  "screenshot": "orders-w375-table.png"
+}

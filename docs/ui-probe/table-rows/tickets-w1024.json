@@ -1,0 +1,132 @@
+{
+  "route": "tickets",
+  "width": 1024,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 241,
+        "y": 187,
+        "w": 748,
+        "h": 1370
+      },
+      "headerRows": 1,
+      "totalRows": 11,
+      "visibleRows": 11,
+      "skippedRows": [],
+      "rowSeparators": 10,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 0,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 3,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 4,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 5,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 6,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 7,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 8,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 9,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 1,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 11,
+    "rowSeparators": 10,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 0
+  },
+  "screenshot": "tickets-w1024-table.png"
+}

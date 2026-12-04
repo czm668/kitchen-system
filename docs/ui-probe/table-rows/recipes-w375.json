@@ -1,0 +1,83 @@
+{
+  "route": "recipes",
+  "width": 375,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 780,
+        "w": 335,
+        "h": 1124
+      },
+      "headerRows": 1,
+      "totalRows": 4,
+      "visibleRows": 4,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 4,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 1999,
+        "w": 335,
+        "h": 2127
+      },
+      "headerRows": 1,
+      "totalRows": 6,
+      "visibleRows": 6,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 6,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 4361,
+        "w": 335,
+        "h": 164
+      },
+      "headerRows": 1,
+      "totalRows": 1,
+      "visibleRows": 1,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 1,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 3,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 11,
+    "rowSeparators": 0,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 11
+  },
+  "screenshot": "recipes-w375-table.png"
+}

@@ -1,0 +1,41 @@
+{
+  "route": "compliance",
+  "width": 375,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 832,
+        "w": 335,
+        "h": 406
+      },
+      "headerRows": 1,
+      "totalRows": 3,
+      "visibleRows": 3,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 3,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 1,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 3,
+    "rowSeparators": 0,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 3
+  },
+  "screenshot": "compliance-w375-table.png"
+}

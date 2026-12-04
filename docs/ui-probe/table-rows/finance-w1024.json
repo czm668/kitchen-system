@@ -1,0 +1,19 @@
+{
+  "route": "finance",
+  "width": 1024,
+  "theme": "light",
+  "tables": [],
+  "tableShape": {
+    "cards": 0,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 0,
+    "rowSeparators": 0,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 0
+  },
+  "screenshot": null
+}

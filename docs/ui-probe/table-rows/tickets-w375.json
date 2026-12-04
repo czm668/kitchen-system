@@ -1,0 +1,41 @@
+{
+  "route": "tickets",
+  "width": 375,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 15,
+        "y": 313,
+        "w": 335,
+        "h": 3776
+      },
+      "headerRows": 1,
+      "totalRows": 11,
+      "visibleRows": 11,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 11,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 1,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 11,
+    "rowSeparators": 0,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 11
+  },
+  "screenshot": "tickets-w375-table.png"
+}

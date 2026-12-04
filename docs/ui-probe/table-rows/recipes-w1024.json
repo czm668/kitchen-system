@@ -1,0 +1,157 @@
+{
+  "route": "recipes",
+  "width": 1024,
+  "theme": "light",
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 491,
+        "y": 205,
+        "w": 498,
+        "h": 275
+      },
+      "headerRows": 1,
+      "totalRows": 4,
+      "visibleRows": 4,
+      "skippedRows": [],
+      "rowSeparators": 3,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 0,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 491,
+        "y": 561,
+        "w": 498,
+        "h": 868
+      },
+      "headerRows": 1,
+      "totalRows": 6,
+      "visibleRows": 6,
+      "skippedRows": [],
+      "rowSeparators": 5,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 0,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "num mono tiny",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "num mono tiny",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "num mono tiny",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 3,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "num mono tiny",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 4,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "num mono tiny",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 491,
+        "y": 1581,
+        "w": 498,
+        "h": 85
+      },
+      "headerRows": 1,
+      "totalRows": 1,
+      "visibleRows": 1,
+      "skippedRows": [],
+      "rowSeparators": 0,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
+  "tableShape": {
+    "cards": 3,
+    "plain": 0,
+    "plainTables": []
+  },
+  "totals": {
+    "visibleRows": 11,
+    "rowSeparators": 8,
+    "nonLineSeparators": 0,
+    "groupStartRows": 0,
+    "raisedRows": 0
+  },
+  "screenshot": "recipes-w1024-table.png"
+}
