@@ -1,0 +1,36 @@
+{"question": "留样多少克才算达标？", "expected_source_id": "d04-L0400", "category": "留样"}
+{"question": "留样不足 125g 会提示什么？", "expected_source_id": "d04-L0392", "category": "留样"}
+{"question": "留样满多久生成销毁任务？", "expected_source_id": "d04-L0213", "category": "留样"}
+{"question": "留样销毁演示时压缩成多久？", "expected_source_id": "d04-L0214", "category": "留样"}
+{"question": "留样应留清单按什么日期生成？", "expected_source_id": "d04-L0398", "category": "留样"}
+{"question": "消毒达标的标准是什么？", "expected_source_id": "cmp-L0066", "category": "消毒"}
+{"question": "消毒不达标批次可以出库吗？", "expected_source_id": "d04-L0414", "category": "消毒"}
+{"question": "消毒不达标的记录算未闭环工单吗？", "expected_source_id": "d12-L0043", "category": "消毒"}
+{"question": "出库门禁在什么情况下禁止出库？", "expected_source_id": "d04-L0433", "category": "出库门禁"}
+{"question": "检查表出库门禁项具体检查什么？", "expected_source_id": "cmp-L0068", "category": "出库门禁"}
+{"question": "晨检体温超过多少度不合格？", "expected_source_id": "d04-L0280", "category": "晨检"}
+{"question": "晨检一次刷卡要过哪几道门？", "expected_source_id": "d04-L0263", "category": "晨检"}
+{"question": "晨检待复核算通过吗？", "expected_source_id": "d12-L0039", "category": "晨检"}
+{"question": "健康证多长时间内到期只是提醒？", "expected_source_id": "d04-L0296", "category": "健康证"}
+{"question": "健康证过期会拦截排班吗？", "expected_source_id": "d04-L0290", "category": "健康证"}
+{"question": "燃气泄漏联锁会触发哪些动作？", "expected_source_id": "d04-L0027", "category": "燃气"}
+{"question": "燃气泄漏时为什么不切断灶台电源？", "expected_source_id": "d04-L0012", "category": "燃气"}
+{"question": "绝对门限 absolute_threshold 是多少？", "expected_source_id": "d04-L0043", "category": "燃气"}
+{"question": "燃气泄漏阈值 0.55 是什么含义？", "expected_source_id": "d04-L0043", "category": "燃气"}
+{"question": "排烟备餐档超过多少度启动排风机？", "expected_source_id": "d04-L0067", "category": "排烟"}
+{"question": "排烟收档档超过多少度生成清理工单？", "expected_source_id": "d04-L0068", "category": "排烟"}
+{"question": "明火离人的判据在视觉和火焰上分别是什么？", "expected_source_id": "d04-L0098", "category": "明火离人"}
+{"question": "明火离人判定为什么用 AND？", "expected_source_id": "d04-L0099", "category": "明火离人"}
+{"question": "冷链冷藏和冷冻的真实阈值是多少？", "expected_source_id": "d04-L0169", "category": "冷链"}
+{"question": "配菜重量偏差超过多少会锁定下一步？", "expected_source_id": "d04-L0369", "category": "配菜称重"}
+{"question": "CCP 未确认可以出餐吗？", "expected_source_id": "d04-L0384", "category": "CCP"}
+{"question": "视觉违规哪些行为会切断工位电源？", "expected_source_id": "d04-L0448", "category": "视觉违规"}
+{"question": "视觉违规复核需要哪些条件？", "expected_source_id": "d04-L0466", "category": "视觉违规"}
+{"question": "工单处置闭环的判定标准是什么？", "expected_source_id": "d12-L0043", "category": "工单闭环"}
+{"question": "空数据为什么不算 100% 达标？", "expected_source_id": "d12-L0048", "category": "综合"}
+{"question": "批次追溯一页纸包含哪些环节？", "expected_source_id": "d12-L0026", "category": "综合"}
+{"question": "断网时燃气浓度突变会立即关阀吗？", "expected_source_id": "d04-L0488", "category": "断网保护"}
+{"question": "火焰长时间无人看管兜底多久关气源？", "expected_source_id": "d04-L0490", "category": "断网保护"}
+{"question": "排风扇什么时候关闭？", "expected_source_id": "d04-L0541", "category": "互锁"}
+{"question": "燃气电磁阀什么时候复位？", "expected_source_id": "d04-L0543", "category": "互锁"}
+{"question": "检查表里留样达标的判定依据是什么？", "expected_source_id": "cmp-L0065", "category": "检查表"}

@@ -1,0 +1,2280 @@
+{
+  "schema": "rag-eval-report-v1",
+  "generated_at": "2026-12-04T11:58:42+00:00",
+  "offline": true,
+  "corpus_entries": 430,
+  "cases": 36,
+  "k": 3,
+  "target": {
+    "hit_at_3": 0.9,
+    "fabrication_rate": 0.0
+  },
+  "metrics": {
+    "hit_at_1": 0.7222,
+    "hit_at_3": 1.0,
+    "mrr": 0.8426,
+    "fabrication_rate": 0.0,
+    "grounded": 36,
+    "no_evidence": 0
+  },
+  "details": [
+    {
+      "question": "留样多少克才算达标？",
+      "category": "留样",
+      "expected_source_id": "d04-L0400",
+      "retrieved": [
+        "d04-L0400",
+        "d04-L0401",
+        "cmp-L0065"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0400",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "| 达标门限 | `weight_g >= 125` | 124g 被拒（提示差多少克）、126g 通过，边界含 125 |",
+          "score": 14.5568,
+          "matched_terms": [
+            "少克",
+            "留样",
+            "达标"
+          ],
+          "coverage": 0.4286
+        },
+        {
+          "source_id": "d04-L0401",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "| 落库时机 | **只有达标才写** `retention_samples` | 不达标的也写进去，日报「留样合格率」会变成 100%，而实际没留够 |",
+          "score": 8.7005,
+          "matched_terms": [
+            "留样",
+            "达标"
+          ],
+          "coverage": 0.2857
+        },
+        {
+          "source_id": "cmp-L0065",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"retention\", \"留样达标\", \"#14 当日生产批次须有 ≥125g 的达标留样记录\"),",
+          "score": 7.9428,
+          "matched_terms": [
+            "留样",
+            "达标"
+          ],
+          "coverage": 0.2857
+        }
+      ]
+    },
+    {
+      "question": "留样不足 125g 会提示什么？",
+      "category": "留样",
+      "expected_source_id": "d04-L0392",
+      "retrieved": [
+        "d04-L0392",
+        "d04-L0404",
+        "d12-L0041"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0392",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "按批次品种生成应留样品清单 → 扫码确认并称重 → 不足 **125g** 提示补足 → 达标后记录留痕。",
+          "score": 18.8653,
+          "matched_terms": [
+            "125g",
+            "不足",
+            "提示",
+            "留样"
+          ],
+          "coverage": 0.5714
+        },
+        {
+          "source_id": "d04-L0404",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "| 负读数 | 直接拒绝并提示查去皮 | 判成「少了 125g」会把人引到配菜上 |",
+          "score": 13.7305,
+          "matched_terms": [
+            "125g",
+            "提示",
+            "留样"
+          ],
+          "coverage": 0.4286
+        },
+        {
+          "source_id": "d12-L0041",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "二 · 六项检查的硬口径（写错就是伪造合格）",
+          "scope": "合规凭证",
+          "snippet": "| 留样达标 | `retention.samples` + `dish_batches` | 当日**生产批次**各有 ≥125g 达标留样 | 清单按 `produced_at` 日期，不按 `state='produced'`（否则昨",
+          "score": 11.3083,
+          "matched_terms": [
+            "125g",
+            "不足",
+            "留样"
+          ],
+          "coverage": 0.4286
+        }
+      ]
+    },
+    {
+      "question": "留样满多久生成销毁任务？",
+      "category": "留样",
+      "expected_source_id": "d04-L0213",
+      "retrieved": [
+        "d04-L0213",
+        "d04-L0227",
+        "d04-L0221"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0213",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "| 销毁 | 留样满 **48 小时**生成销毁任务并推送小程序 |",
+          "score": 37.762,
+          "matched_terms": [
+            "任务",
+            "成销",
+            "样满",
+            "毁任",
+            "生成",
+            "留样",
+            "销毁",
+            "销毁任务"
+          ],
+          "coverage": 0.7273
+        },
+        {
+          "source_id": "d04-L0227",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "- 销毁任务对应 `work_orders.type='retention_destroy'`，同时生成一条 `miniapp` 推送；",
+          "score": 25.8686,
+          "matched_terms": [
+            "任务",
+            "毁任",
+            "生成",
+            "留样",
+            "销毁",
+            "销毁任务"
+          ],
+          "coverage": 0.5455
+        },
+        {
+          "source_id": "d04-L0221",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "- 48h 销毁任务属业务动作（不在 9 个执行器动作里），落在 A4 的工单模块。",
+          "score": 21.0131,
+          "matched_terms": [
+            "任务",
+            "毁任",
+            "留样",
+            "销毁",
+            "销毁任务"
+          ],
+          "coverage": 0.4545
+        }
+      ]
+    },
+    {
+      "question": "留样销毁演示时压缩成多久？",
+      "category": "留样",
+      "expected_source_id": "d04-L0214",
+      "retrieved": [
+        "d04-L0214",
+        "d04-L0626",
+        "d04-L0225"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0214",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "| 演示加速 | 时钟加速：48 小时压缩为 **1 分钟**；真实运行按自然时间 |",
+          "score": 21.9887,
+          "matched_terms": [
+            "压缩",
+            "时压",
+            "演示",
+            "留样",
+            "销毁"
+          ],
+          "coverage": 0.4545
+        },
+        {
+          "source_id": "d04-L0626",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "七、演示参数换算（答辩现场）",
+          "scope": "演示参数",
+          "snippet": "| 留样销毁 | 48 小时 | **1 分钟** | 加速因子 |",
+          "score": 17.6184,
+          "matched_terms": [
+            "样销",
+            "演示",
+            "留样",
+            "销毁"
+          ],
+          "coverage": 0.3636
+        },
+        {
+          "source_id": "d04-L0225",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "- `destroy_due_at = sampled_at + 48h / time_scale`；演示 `time_scale=2880`（48h→60s），",
+          "score": 12.8631,
+          "matched_terms": [
+            "演示",
+            "留样",
+            "销毁"
+          ],
+          "coverage": 0.2727
+        }
+      ]
+    },
+    {
+      "question": "留样应留清单按什么日期生成？",
+      "category": "留样",
+      "expected_source_id": "d04-L0398",
+      "retrieved": [
+        "d04-L0392",
+        "d04-L0398",
+        "d12-L0041"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0392",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "按批次品种生成应留样品清单 → 扫码确认并称重 → 不足 **125g** 提示补足 → 达标后记录留痕。",
+          "score": 18.655,
+          "matched_terms": [
+            "应留",
+            "清单",
+            "生成",
+            "留样"
+          ],
+          "coverage": 0.3636
+        },
+        {
+          "source_id": "d04-L0398",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "| 应留样清单 | 按**当日生产**的批次（`dish_batches.produced_at`） | 按 `state='produced'` 取会把昨天的活儿天天重列，现场直接关掉页面 |",
+          "score": 13.7465,
+          "matched_terms": [
+            "应留",
+            "清单",
+            "留样"
+          ],
+          "coverage": 0.2727
+        },
+        {
+          "source_id": "d12-L0041",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "二 · 六项检查的硬口径（写错就是伪造合格）",
+          "scope": "合规凭证",
+          "snippet": "| 留样达标 | `retention.samples` + `dish_batches` | 当日**生产批次**各有 ≥125g 达标留样 | 清单按 `produced_at` 日期，不按 `state='produced'`（否则昨",
+          "score": 12.5533,
+          "matched_terms": [
+            "单按",
+            "日期",
+            "清单",
+            "留样"
+          ],
+          "coverage": 0.3636
+        }
+      ]
+    },
+    {
+      "question": "消毒达标的标准是什么？",
+      "category": "消毒",
+      "expected_source_id": "cmp-L0066",
+      "retrieved": [
+        "cmp-L0066",
+        "cmp-L0020",
+        "d04-L0628"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0066",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"disinfection\", \"消毒达标\", \"#15 已结束会话须达标，运行中不计入判定\"),",
+          "score": 16.9518,
+          "matched_terms": [
+            "毒达",
+            "消毒",
+            "消毒达标",
+            "达标"
+          ],
+          "coverage": 0.4
+        },
+        {
+          "source_id": "cmp-L0020",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "- **只信域层结论，不重算判据**：消毒达标认 `DisinfectionRecord.state == 'passed'`，",
+          "score": 16.2444,
+          "matched_terms": [
+            "毒达",
+            "消毒",
+            "消毒达标",
+            "达标"
+          ],
+          "coverage": 0.4
+        },
+        {
+          "source_id": "d04-L0628",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "七、演示参数换算（答辩现场）",
+          "scope": "演示参数",
+          "snippet": "| 消毒达标 | 100℃ 累计 10 分钟 | 信号注入 120℃ 保持 10 分钟 | 全程约 30 秒，自动关单 |",
+          "score": 13.9613,
+          "matched_terms": [
+            "毒达",
+            "消毒",
+            "消毒达标",
+            "达标"
+          ],
+          "coverage": 0.4
+        }
+      ]
+    },
+    {
+      "question": "消毒不达标批次可以出库吗？",
+      "category": "消毒",
+      "expected_source_id": "d04-L0414",
+      "retrieved": [
+        "cmp-L0068",
+        "d04-L0414",
+        "d04-L0426"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0068",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"outbound\", \"出库门禁\", \"#15 消毒不达标批次当前不得处于禁止出库状态\"),",
+          "score": 35.3671,
+          "matched_terms": [
+            "不达",
+            "出库",
+            "批次",
+            "标批",
+            "毒不",
+            "消毒",
+            "消毒不达",
+            "达标"
+          ],
+          "coverage": 0.7273
+        },
+        {
+          "source_id": "d04-L0414",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 消毒曲线与复消闭环",
+          "scope": "过程执行",
+          "snippet": "| 不达标 | 生成**复消工单** + 该批餐具**禁止出库** + 语音提示；复消达标后关闭工单 |",
+          "score": 15.3027,
+          "matched_terms": [
+            "不达",
+            "出库",
+            "消毒",
+            "达标"
+          ],
+          "coverage": 0.3636
+        },
+        {
+          "source_id": "d04-L0426",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 消毒曲线与复消闭环",
+          "scope": "过程执行",
+          "snippet": "| 禁出库 | 不达标 → `forbid_outbound=1` + 复消工单**成对出现** | 只禁不开单没人处理；只开单不禁，餐具照样出库 |",
+          "score": 15.0543,
+          "matched_terms": [
+            "不达",
+            "出库",
+            "消毒",
+            "达标"
+          ],
+          "coverage": 0.3636
+        }
+      ]
+    },
+    {
+      "question": "消毒不达标的记录算未闭环工单吗？",
+      "category": "消毒",
+      "expected_source_id": "d12-L0043",
+      "retrieved": [
+        "d12-L0043",
+        "cmp-L0068",
+        "d04-L0414"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d12-L0043",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "二 · 六项检查的硬口径（写错就是伪造合格）",
+          "scope": "合规凭证",
+          "snippet": "| 工单处置闭环 | `health.tickets` + `disinfection.tickets` + failed 记录 | `state == 'closed'` | 消毒不达标的记录本身也是一张未闭环工单 |",
+          "score": 42.2823,
+          "matched_terms": [
+            "不达",
+            "工单",
+            "未闭",
+            "标的",
+            "毒不",
+            "消毒",
+            "消毒不达",
+            "环工",
+            "的记",
+            "记录",
+            "达标",
+            "闭环"
+          ],
+          "coverage": 0.8
+        },
+        {
+          "source_id": "cmp-L0068",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"outbound\", \"出库门禁\", \"#15 消毒不达标批次当前不得处于禁止出库状态\"),",
+          "score": 20.5126,
+          "matched_terms": [
+            "不达",
+            "毒不",
+            "消毒",
+            "消毒不达",
+            "达标"
+          ],
+          "coverage": 0.3333
+        },
+        {
+          "source_id": "d04-L0414",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 消毒曲线与复消闭环",
+          "scope": "过程执行",
+          "snippet": "| 不达标 | 生成**复消工单** + 该批餐具**禁止出库** + 语音提示；复消达标后关闭工单 |",
+          "score": 20.392,
+          "matched_terms": [
+            "不达",
+            "工单",
+            "消毒",
+            "达标",
+            "闭环"
+          ],
+          "coverage": 0.3333
+        }
+      ]
+    },
+    {
+      "question": "出库门禁在什么情况下禁止出库？",
+      "category": "出库门禁",
+      "expected_source_id": "d04-L0433",
+      "retrieved": [
+        "d04-L0433",
+        "d04-L0434",
+        "cmp-L0068"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0433",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 关联：出库门禁",
+          "scope": "过程执行",
+          "snippet": "`TraceService.outbound_blockers()` 把「过期」与「#15 禁出库」并到一处判定。",
+          "score": 35.8786,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "门禁"
+          ],
+          "coverage": 0.3077
+        },
+        {
+          "source_id": "d04-L0434",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 关联：出库门禁",
+          "scope": "过程执行",
+          "snippet": "出库这个动作同时要看食品安全与合规，分两处判迟早有一处漏。",
+          "score": 33.8927,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "门禁"
+          ],
+          "coverage": 0.3077
+        },
+        {
+          "source_id": "cmp-L0068",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"outbound\", \"出库门禁\", \"#15 消毒不达标批次当前不得处于禁止出库状态\"),",
+          "score": 32.2662,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "止出",
+            "禁止",
+            "门禁"
+          ],
+          "coverage": 0.4615
+        }
+      ]
+    },
+    {
+      "question": "检查表出库门禁项具体检查什么？",
+      "category": "出库门禁",
+      "expected_source_id": "cmp-L0068",
+      "retrieved": [
+        "cmp-L0373",
+        "cmp-L0013",
+        "cmp-L0068"
+      ],
+      "rank": 3,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0373",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "missing.append(\"出库门禁校验\")",
+          "score": 34.1697,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "查表",
+            "检查",
+            "门禁"
+          ],
+          "coverage": 0.4615
+        },
+        {
+          "source_id": "cmp-L0013",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "2. `dossier()`    批次追溯一页纸（原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计）",
+          "score": 31.3172,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "查表",
+            "检查",
+            "门禁"
+          ],
+          "coverage": 0.4615
+        },
+        {
+          "source_id": "cmp-L0068",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"outbound\", \"出库门禁\", \"#15 消毒不达标批次当前不得处于禁止出库状态\"),",
+          "score": 31.1404,
+          "matched_terms": [
+            "出库",
+            "出库门禁",
+            "库门",
+            "查表",
+            "检查",
+            "门禁"
+          ],
+          "coverage": 0.4615
+        }
+      ]
+    },
+    {
+      "question": "晨检体温超过多少度不合格？",
+      "category": "晨检",
+      "expected_source_id": "d04-L0280",
+      "retrieved": [
+        "d04-L0280",
+        "d04-L0286",
+        "d04-L0281"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0280",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#8 晨检准入",
+          "scope": "人员准入",
+          "snippet": "**体温门限 37.3℃**（`MORNING_TEMP_LIMIT_C`），四项中任一项不合格即锁定当日权限。缺项（未填体温）",
+          "score": 25.3161,
+          "matched_terms": [
+            "不合",
+            "不合格",
+            "体温",
+            "合格",
+            "晨检"
+          ],
+          "coverage": 0.4545
+        },
+        {
+          "source_id": "d04-L0286",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#8 晨检准入",
+          "scope": "人员准入",
+          "snippet": "原始不合格项仍保留在 `failures` 里供追溯。",
+          "score": 20.2234,
+          "matched_terms": [
+            "不合",
+            "不合格",
+            "合格",
+            "晨检"
+          ],
+          "coverage": 0.3636
+        },
+        {
+          "source_id": "d04-L0281",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#8 晨检准入",
+          "scope": "人员准入",
+          "snippet": "按不合格处理——与环境侧「缺数据宁可不判」方向相反，理由见 `staff/models.py` 的",
+          "score": 18.3485,
+          "matched_terms": [
+            "不合",
+            "不合格",
+            "合格",
+            "晨检"
+          ],
+          "coverage": 0.3636
+        }
+      ]
+    },
+    {
+      "question": "晨检一次刷卡要过哪几道门？",
+      "category": "晨检",
+      "expected_source_id": "d04-L0263",
+      "retrieved": [
+        "d04-L0263",
+        "d04-L0284"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0263",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#8 晨检准入",
+          "scope": "人员准入",
+          "snippet": "一次刷卡要过**五道门，顺序即拒绝原因的优先级**：工牌 → 人员 → 健康证 → 当日排班 → 晨检 → 工位资质。",
+          "score": 35.4169,
+          "matched_terms": [
+            "一次",
+            "刷卡",
+            "卡要",
+            "晨检",
+            "次刷",
+            "要过",
+            "道门"
+          ],
+          "coverage": 0.6364
+        },
+        {
+          "source_id": "d04-L0284",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#8 晨检准入",
+          "scope": "人员准入",
+          "snippet": "**复核**要求三件事同时成立：复核人持 `lead` 资质、**不能是本人**、TFT 刷卡 **且** Web 二次确认。",
+          "score": 8.4324,
+          "matched_terms": [
+            "刷卡",
+            "晨检"
+          ],
+          "coverage": 0.1818
+        }
+      ]
+    },
+    {
+      "question": "晨检待复核算通过吗？",
+      "category": "晨检",
+      "expected_source_id": "d12-L0039",
+      "retrieved": [
+        "d12-L0039",
+        "cmp-L0063",
+        "d12-L0050"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d12-L0039",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "二 · 六项检查的硬口径（写错就是伪造合格）",
+          "scope": "合规凭证",
+          "snippet": "| 晨检准入 | `staff_repo.morning_check` | 全员有记录且未被 `locked` 卡住 | 待复核 ≠ 放行；`admitted` 与无需复核都算通过 |",
+          "score": 24.5943,
+          "matched_terms": [
+            "复核",
+            "待复",
+            "待复核",
+            "晨检",
+            "算通",
+            "算通过",
+            "通过"
+          ],
+          "coverage": 0.7
+        },
+        {
+          "source_id": "cmp-L0063",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"morning\", \"晨检准入\", \"#8 当日全员晨检，待复核与未提交均不算放行\"),",
+          "score": 19.082,
+          "matched_terms": [
+            "复核",
+            "待复",
+            "待复核",
+            "晨检"
+          ],
+          "coverage": 0.4
+        },
+        {
+          "source_id": "d12-L0050",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "三条不可让",
+          "scope": "合规凭证",
+          "snippet": "把这些算通过就是一张假合格证。",
+          "score": 17.4689,
+          "matched_terms": [
+            "算通",
+            "算通过",
+            "通过"
+          ],
+          "coverage": 0.3
+        }
+      ]
+    },
+    {
+      "question": "健康证多长时间内到期只是提醒？",
+      "category": "健康证",
+      "expected_source_id": "d04-L0296",
+      "retrieved": [
+        "cmp-L0064",
+        "d04-L0296",
+        "d04-L0290"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0064",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"certificate\", \"健康证有效期\", \"#9 在册健康证当日有效，30 天内到期仅提醒\"),",
+          "score": 27.2162,
+          "matched_terms": [
+            "健康",
+            "健康证",
+            "内到",
+            "到期",
+            "康证",
+            "提醒"
+          ],
+          "coverage": 0.4
+        },
+        {
+          "source_id": "d04-L0296",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#9 健康证到期拦截",
+          "scope": "人员准入",
+          "snippet": "`warn_days=30` 提前给出临期提醒（办证要时间，到期当天才提醒等于逼人无证上岗）。",
+          "score": 25.8245,
+          "matched_terms": [
+            "健康",
+            "到期",
+            "康证",
+            "提醒",
+            "时间"
+          ],
+          "coverage": 0.3333
+        },
+        {
+          "source_id": "d04-L0290",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#9 健康证到期拦截",
+          "scope": "人员准入",
+          "snippet": "健康证台账到期 → 自动拦截排班 + 拒绝该工牌刷卡。APScheduler 每日扫描到期。",
+          "score": 23.8596,
+          "matched_terms": [
+            "健康",
+            "健康证",
+            "到期",
+            "康证"
+          ],
+          "coverage": 0.2667
+        }
+      ]
+    },
+    {
+      "question": "健康证过期会拦截排班吗？",
+      "category": "健康证",
+      "expected_source_id": "d04-L0290",
+      "retrieved": [
+        "d04-L0290",
+        "d04-L0295",
+        "d04-L0299"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0290",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#9 健康证到期拦截",
+          "scope": "人员准入",
+          "snippet": "健康证台账到期 → 自动拦截排班 + 拒绝该工牌刷卡。APScheduler 每日扫描到期。",
+          "score": 34.2424,
+          "matched_terms": [
+            "健康",
+            "健康证",
+            "康证",
+            "截排",
+            "拦截",
+            "排班"
+          ],
+          "coverage": 0.5455
+        },
+        {
+          "source_id": "d04-L0295",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#9 健康证到期拦截",
+          "scope": "人员准入",
+          "snippet": "当天及以后的排班置 `blocked` 并把原因写进 `shifts.assignment.blocked_reason`、",
+          "score": 23.8297,
+          "matched_terms": [
+            "健康",
+            "康证",
+            "拦截",
+            "排班"
+          ],
+          "coverage": 0.3636
+        },
+        {
+          "source_id": "d04-L0299",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#9 健康证到期拦截",
+          "scope": "人员准入",
+          "snippet": "`state` 就会漂移，「state=valid 但 6 月已过期」是真实会发生的形态。`state` 只用于列表筛选。",
+          "score": 22.2869,
+          "matched_terms": [
+            "健康",
+            "康证",
+            "拦截",
+            "过期"
+          ],
+          "coverage": 0.3636
+        }
+      ]
+    },
+    {
+      "question": "燃气泄漏联锁会触发哪些动作？",
+      "category": "燃气",
+      "expected_source_id": "d04-L0027",
+      "retrieved": [
+        "d04-L0044",
+        "d04-L0030",
+        "d04-L0027"
+      ],
+      "rank": 3,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0044",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| `warn_ratio` / `alarm_ratio` | 2.0 / 4.0 | 相对基线的增量：3 倍浓度算预警、5 倍算联锁 |",
+          "score": 24.0953,
+          "matched_terms": [
+            "气泄",
+            "泄漏",
+            "漏联",
+            "燃气",
+            "燃气泄漏",
+            "联锁"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0030",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 用到的动作 | `gas_valve_close`(CH1)、`fan_on`(CH2)、`alarm_light_on`、`voice_play` |",
+          "score": 24.081,
+          "matched_terms": [
+            "动作",
+            "气泄",
+            "泄漏",
+            "漏联",
+            "燃气",
+            "燃气泄漏"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0027",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 🔴 联锁 | 超过泄漏阈值 → 关燃气电磁阀 + 启动排风扇 + 声光语音报警 + 推送负责人 + 生成处置工单 |",
+          "score": 23.8494,
+          "matched_terms": [
+            "气泄",
+            "泄漏",
+            "漏联",
+            "燃气",
+            "燃气泄漏",
+            "联锁"
+          ],
+          "coverage": 0.5
+        }
+      ]
+    },
+    {
+      "question": "燃气泄漏时为什么不切断灶台电源？",
+      "category": "燃气",
+      "expected_source_id": "d04-L0012",
+      "retrieved": [
+        "d04-L0012",
+        "d04-L0114",
+        "d04-L0047"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0012",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "0. 全局规则",
+          "scope": "全局规则",
+          "snippet": "4. **燃气泄漏时不主动切断灶台电源**——继电器动作可能产生火花。",
+          "score": 49.1558,
+          "matched_terms": [
+            "切断",
+            "切断灶台",
+            "台电",
+            "断灶",
+            "气泄",
+            "泄漏",
+            "漏时",
+            "灶台",
+            "燃气",
+            "燃气泄漏",
+            "电源"
+          ],
+          "coverage": 0.7333
+        },
+        {
+          "source_id": "d04-L0114",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "| **失联时的取值** | 喂 `0`（有人），**不是 `1`（无人）** | 默认「无人」意味着一次网络抖动就关掉全店燃气阀、切断灶台电源——误停业的代价远大于它挡住的收益，于是没人敢开这个功能。降级的同时由 `vision_heal",
+          "score": 20.828,
+          "matched_terms": [
+            "切断",
+            "切断灶台",
+            "台电",
+            "断灶",
+            "灶台",
+            "燃气",
+            "电源"
+          ],
+          "coverage": 0.4667
+        },
+        {
+          "source_id": "d04-L0047",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| `boot_grace_sec` | 300 s | 上电时灶台附近本就有残留气味，直接判定必误报 |",
+          "score": 18.7715,
+          "matched_terms": [
+            "气泄",
+            "泄漏",
+            "灶台",
+            "燃气",
+            "燃气泄漏"
+          ],
+          "coverage": 0.3333
+        }
+      ]
+    },
+    {
+      "question": "绝对门限 absolute_threshold 是多少？",
+      "category": "燃气",
+      "expected_source_id": "d04-L0043",
+      "retrieved": [
+        "d04-L0053",
+        "d04-L0045",
+        "d04-L0043"
+      ],
+      "rank": 3,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0053",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "2. **明火期放宽绝对门限是禁止的**。真到泄漏浓度跟有没有明火无关。",
+          "score": 15.4078,
+          "matched_terms": [
+            "对门",
+            "绝对",
+            "绝对门限",
+            "门限"
+          ],
+          "coverage": 0.5714
+        },
+        {
+          "source_id": "d04-L0045",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| `warn_ratio_flame` / `alarm_ratio_flame` | 3.5 / 5.0 | 明火期上调。**上限受绝对门限约束**：基线 0.08 时 6 倍会落到 0.56 > 0.55，该分支永远不生效，等于把明火",
+          "score": 13.4933,
+          "matched_terms": [
+            "对门",
+            "绝对",
+            "绝对门限",
+            "门限"
+          ],
+          "coverage": 0.5714
+        },
+        {
+          "source_id": "d04-L0043",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| `absolute_threshold` | 0.55 🔧 | 现场标定。到了这个浓度就不是「油烟有点大」 |",
+          "score": 10.0531,
+          "matched_terms": [
+            "absolute",
+            "threshold"
+          ],
+          "coverage": 0.2857
+        }
+      ]
+    },
+    {
+      "question": "燃气泄漏阈值 0.55 是什么含义？",
+      "category": "燃气",
+      "expected_source_id": "d04-L0043",
+      "retrieved": [
+        "d04-L0026",
+        "d04-L0027",
+        "d04-L0043"
+      ],
+      "rank": 3,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0026",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 🟡 预警 | 浓度呈上升趋势但未超泄漏阈值 → 语音 + 小程序提示，**不动作** |",
+          "score": 22.7884,
+          "matched_terms": [
+            "气泄",
+            "泄漏",
+            "漏阈",
+            "燃气",
+            "燃气泄漏",
+            "阈值"
+          ],
+          "coverage": 0.5455
+        },
+        {
+          "source_id": "d04-L0027",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 🔴 联锁 | 超过泄漏阈值 → 关燃气电磁阀 + 启动排风扇 + 声光语音报警 + 推送负责人 + 生成处置工单 |",
+          "score": 22.307,
+          "matched_terms": [
+            "气泄",
+            "泄漏",
+            "漏阈",
+            "燃气",
+            "燃气泄漏",
+            "阈值"
+          ],
+          "coverage": 0.5455
+        },
+        {
+          "source_id": "d04-L0043",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| `absolute_threshold` | 0.55 🔧 | 现场标定。到了这个浓度就不是「油烟有点大」 |",
+          "score": 20.6701,
+          "matched_terms": [
+            "0.55",
+            "气泄",
+            "泄漏",
+            "燃气",
+            "燃气泄漏"
+          ],
+          "coverage": 0.4545
+        }
+      ]
+    },
+    {
+      "question": "排烟备餐档超过多少度启动排风机？",
+      "category": "排烟",
+      "expected_source_id": "d04-L0067",
+      "retrieved": [
+        "d04-L0067",
+        "d04-L0068",
+        "d04-L0027"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0067",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 备餐（低峰） | > 250℃ | > 80℃ | 启动排风机 + 关闭燃气电磁阀 |",
+          "score": 34.9214,
+          "matched_terms": [
+            "动排",
+            "启动",
+            "启动排风",
+            "备餐",
+            "排烟",
+            "排风",
+            "风机"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0068",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 收档（无人） | > 200℃ | > 50℃ | 启动排风机 + 关闭燃气电磁阀 + 生成清理工单 |",
+          "score": 28.2862,
+          "matched_terms": [
+            "动排",
+            "启动",
+            "启动排风",
+            "排烟",
+            "排风",
+            "风机"
+          ],
+          "coverage": 0.4286
+        },
+        {
+          "source_id": "d04-L0027",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 🔴 联锁 | 超过泄漏阈值 → 关燃气电磁阀 + 启动排风扇 + 声光语音报警 + 推送负责人 + 生成处置工单 |",
+          "score": 18.1149,
+          "matched_terms": [
+            "动排",
+            "启动",
+            "启动排风",
+            "排风",
+            "超过"
+          ],
+          "coverage": 0.3571
+        }
+      ]
+    },
+    {
+      "question": "排烟收档档超过多少度生成清理工单？",
+      "category": "排烟",
+      "expected_source_id": "d04-L0068",
+      "retrieved": [
+        "d04-L0068",
+        "d04-L0091",
+        "d04-L0083"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0068",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 收档（无人） | > 200℃ | > 50℃ | 启动排风机 + 关闭燃气电磁阀 + 生成清理工单 |",
+          "score": 33.909,
+          "matched_terms": [
+            "工单",
+            "成清",
+            "排烟",
+            "收档",
+            "清理",
+            "理工",
+            "生成"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0091",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 工单去重 | `(metric, ticket)` 一次事故只开一张 | 闩锁每 60 s 重报，不去重会开出几十张清理单，值班表被刷满 |",
+          "score": 11.5763,
+          "matched_terms": [
+            "工单",
+            "排烟",
+            "清理"
+          ],
+          "coverage": 0.2143
+        },
+        {
+          "source_id": "d04-L0083",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 下发内容 | **时段表**（哪个时段是什么档），不是「当前档位」 | 下发当前档位的话，断网那一刻档位就冻结：19:00 断网、22:00 该收档了，端侧还停在营业档（只播语音不联动），收档后无人时段的积热完全没人管 |",
+          "score": 9.148,
+          "matched_terms": [
+            "排烟",
+            "收档"
+          ],
+          "coverage": 0.1429
+        }
+      ]
+    },
+    {
+      "question": "明火离人的判据在视觉和火焰上分别是什么？",
+      "category": "明火离人",
+      "expected_source_id": "d04-L0098",
+      "retrieved": [
+        "d04-L0098",
+        "d04-L0099",
+        "d04-L0106"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0098",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "| 判据（AND） | ① 视觉连续 **10~15 秒**（可配）判定该工位无人 ② 该工位火焰传感器检测到明火 |",
+          "score": 28.5552,
+          "matched_terms": [
+            "判据",
+            "明火",
+            "明火离人",
+            "火焰",
+            "火离",
+            "离人",
+            "视觉"
+          ],
+          "coverage": 0.3684
+        },
+        {
+          "source_id": "d04-L0099",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "| 为什么 AND | 单靠视觉会误判（转身、遮挡）；单靠火焰会把正常炒菜当离人。**离人是必要条件** |",
+          "score": 26.792,
+          "matched_terms": [
+            "明火",
+            "明火离人",
+            "火焰",
+            "火离",
+            "离人",
+            "视觉"
+          ],
+          "coverage": 0.3158
+        },
+        {
+          "source_id": "d04-L0106",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "判据拆两处，各管一件事：**主判据**在 `env_thresholds`（`flame_b > 0.5` 持续 12 秒），",
+          "score": 24.0872,
+          "matched_terms": [
+            "判据",
+            "明火",
+            "明火离人",
+            "火离",
+            "离人"
+          ],
+          "coverage": 0.2632
+        }
+      ]
+    },
+    {
+      "question": "明火离人判定为什么用 AND？",
+      "category": "明火离人",
+      "expected_source_id": "d04-L0099",
+      "retrieved": [
+        "d04-L0099",
+        "d04-L0107",
+        "d04-L0098"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0099",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "| 为什么 AND | 单靠视觉会误判（转身、遮挡）；单靠火焰会把正常炒菜当离人。**离人是必要条件** |",
+          "score": 34.6797,
+          "matched_terms": [
+            "and",
+            "为什",
+            "人判",
+            "判定",
+            "明火",
+            "明火离人",
+            "火离",
+            "离人"
+          ],
+          "coverage": 0.8
+        },
+        {
+          "source_id": "d04-L0107",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "**「无人」**由 `kitchen_rules.json` 的 `requires` 做 AND。框架（去抖/闩锁/复位）仍走 `kitchen.rules`。",
+          "score": 33.0453,
+          "matched_terms": [
+            "and",
+            "人判",
+            "判定",
+            "明火",
+            "明火离人",
+            "火离",
+            "离人"
+          ],
+          "coverage": 0.7
+        },
+        {
+          "source_id": "d04-L0098",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#3 明火离人判定",
+          "scope": "环境安全",
+          "snippet": "| 判据（AND） | ① 视觉连续 **10~15 秒**（可配）判定该工位无人 ② 该工位火焰传感器检测到明火 |",
+          "score": 30.6181,
+          "matched_terms": [
+            "and",
+            "人判",
+            "判定",
+            "明火",
+            "明火离人",
+            "火离",
+            "离人"
+          ],
+          "coverage": 0.7
+        }
+      ]
+    },
+    {
+      "question": "冷链冷藏和冷冻的真实阈值是多少？",
+      "category": "冷链",
+      "expected_source_id": "d04-L0169",
+      "retrieved": [
+        "d04-L0169",
+        "d04-L0211",
+        "d04-L0555"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0169",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#5 冷链温度监测",
+          "scope": "环境安全",
+          "snippet": "| 真实阈值 | 冷藏 **0~8℃**、冷冻 **≤ -18℃** |",
+          "score": 36.4945,
+          "matched_terms": [
+            "冷冻",
+            "冷藏",
+            "冷链",
+            "实阈",
+            "真实",
+            "真实阈值",
+            "阈值"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0211",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#6 留样柜温度与销毁提醒",
+          "scope": "环境安全",
+          "snippet": "| 真实阈值 | 留样柜 **0~8℃** |",
+          "score": 16.9808,
+          "matched_terms": [
+            "实阈",
+            "真实",
+            "真实阈值",
+            "阈值"
+          ],
+          "coverage": 0.2857
+        },
+        {
+          "source_id": "d04-L0555",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "6.2 优先级",
+          "scope": "互锁与共用末端",
+          "snippet": "| P4 设备类异常 | `PRIORITY_EQUIPMENT=4` | #5 冷藏/冷冻、#6 留样柜、#15 消毒柜 | 只共用 CH2 与声光，不驱动 CH1/CH3 |",
+          "score": 10.6659,
+          "matched_terms": [
+            "冷冻",
+            "冷藏"
+          ],
+          "coverage": 0.1429
+        }
+      ]
+    },
+    {
+      "question": "配菜重量偏差超过多少会锁定下一步？",
+      "category": "配菜称重",
+      "expected_source_id": "d04-L0369",
+      "retrieved": [
+        "d04-L0369",
+        "d04-L0368"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0369",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#12 配菜称重防错",
+          "scope": "过程执行",
+          "snippet": "| 锁定范围 | 只锁**下一步**，不锁整单 | 已称完的项保留结论；全单锁死会逼人取消重下，留一堆废单 |",
+          "score": 20.9038,
+          "matched_terms": [
+            "一步",
+            "下一",
+            "配菜",
+            "锁定"
+          ],
+          "coverage": 0.2857
+        },
+        {
+          "source_id": "d04-L0368",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#12 配菜称重防错",
+          "scope": "过程执行",
+          "snippet": "| 边界 | 偏差 **> 5%** 才锁（正好 157.5 g 合格） | 文档写的是「超过 ±5%」 |",
+          "score": 18.5272,
+          "matched_terms": [
+            "偏差",
+            "超过",
+            "配菜"
+          ],
+          "coverage": 0.2143
+        }
+      ]
+    },
+    {
+      "question": "CCP 未确认可以出餐吗？",
+      "category": "CCP",
+      "expected_source_id": "d04-L0384",
+      "retrieved": [
+        "d04-L0384",
+        "d04-L0377",
+        "d04-L0376"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0384",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#13 工序 SOP 分步确认",
+          "scope": "过程执行",
+          "snippet": "| CCP 门禁 | 任一 `ccp=1` 未确认 → **拒绝出餐** | 不是提示，是门禁 |",
+          "score": 29.9049,
+          "matched_terms": [
+            "ccp",
+            "出餐",
+            "未确",
+            "未确认",
+            "确认"
+          ],
+          "coverage": 0.625
+        },
+        {
+          "source_id": "d04-L0377",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#13 工序 SOP 分步确认",
+          "scope": "过程执行",
+          "snippet": "**关键步骤未确认不允许出餐。**",
+          "score": 22.5541,
+          "matched_terms": [
+            "出餐",
+            "未确",
+            "未确认",
+            "确认"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0376",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#13 工序 SOP 分步确认",
+          "scope": "过程执行",
+          "snippet": "TFT 按工序分步显示下锅顺序、火候、时间与**关键控制点（CCP）**；厨师逐步刷卡确认。",
+          "score": 10.3726,
+          "matched_terms": [
+            "ccp",
+            "确认"
+          ],
+          "coverage": 0.25
+        }
+      ]
+    },
+    {
+      "question": "视觉违规哪些行为会切断工位电源？",
+      "category": "视觉违规",
+      "expected_source_id": "d04-L0448",
+      "retrieved": [
+        "d04-L0448",
+        "d04-L0471",
+        "d04-L0547"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0448",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#16 着装与行为违规",
+          "scope": "视觉识别",
+          "snippet": "| 注意 | 这是**切断工位插座**，不是锁门——原电磁锁方案已按消防要求取消 |",
+          "score": 22.9118,
+          "matched_terms": [
+            "切断",
+            "工位",
+            "断工",
+            "行为",
+            "违规"
+          ],
+          "coverage": 0.3846
+        },
+        {
+          "source_id": "d04-L0471",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#16 着装与行为违规",
+          "scope": "视觉识别",
+          "snippet": "| 视觉被遮挡 | 连续 20 空帧 + 工位仍有占用 → 单独报 `blind` | 离岗与「镜头被转开」在数据上都是 0 人，但处置完全不同 |",
+          "score": 14.6056,
+          "matched_terms": [
+            "工位",
+            "行为",
+            "视觉",
+            "违规"
+          ],
+          "coverage": 0.3077
+        },
+        {
+          "source_id": "d04-L0547",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "6.2 优先级",
+          "scope": "互锁与共用末端",
+          "snippet": "1. 燃气泄漏（#1）> 明火离人（#3）> 排烟积热（#2）> 视觉违规（#16）",
+          "score": 14.1489,
+          "matched_terms": [
+            "视觉",
+            "觉违",
+            "违规"
+          ],
+          "coverage": 0.2308
+        }
+      ]
+    },
+    {
+      "question": "视觉违规复核需要哪些条件？",
+      "category": "视觉违规",
+      "expected_source_id": "d04-L0466",
+      "retrieved": [
+        "d04-L0547",
+        "d04-L0466",
+        "d04-L0447"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0547",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "6.2 优先级",
+          "scope": "互锁与共用末端",
+          "snippet": "1. 燃气泄漏（#1）> 明火离人（#3）> 排烟积热（#2）> 视觉违规（#16）",
+          "score": 14.1489,
+          "matched_terms": [
+            "视觉",
+            "觉违",
+            "违规"
+          ],
+          "coverage": 0.3333
+        },
+        {
+          "source_id": "d04-L0466",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#16 着装与行为违规",
+          "scope": "视觉识别",
+          "snippet": "| 复核 | TFT + Web **双通道**，缺一不恢复；复核人须组长且**不能是本工位在岗人** | 视觉不知道画面里是谁，靠工位刷卡人判断——这条挡的是「自己刷卡把电送回来」 |",
+          "score": 10.6902,
+          "matched_terms": [
+            "复核",
+            "视觉",
+            "违规"
+          ],
+          "coverage": 0.3333
+        },
+        {
+          "source_id": "d04-L0447",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#16 着装与行为违规",
+          "scope": "视觉识别",
+          "snippet": "| 复核 | 拍照复核通过后恢复供电：TFT 刷组长工牌 + 管理端二次确认，**双通道留痕** |",
+          "score": 9.1979,
+          "matched_terms": [
+            "复核",
+            "违规"
+          ],
+          "coverage": 0.2222
+        }
+      ]
+    },
+    {
+      "question": "工单处置闭环的判定标准是什么？",
+      "category": "工单闭环",
+      "expected_source_id": "d12-L0043",
+      "retrieved": [
+        "cmp-L0067",
+        "d12-L0043",
+        "d04-L0414"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0067",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"ticket\", \"工单处置闭环\", \"传感器故障 / 复消 / 规则告警工单须关闭\"),",
+          "score": 27.4962,
+          "matched_terms": [
+            "单处",
+            "处置",
+            "工单",
+            "工单处置",
+            "置闭",
+            "闭环"
+          ],
+          "coverage": 0.4286
+        },
+        {
+          "source_id": "d12-L0043",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "二 · 六项检查的硬口径（写错就是伪造合格）",
+          "scope": "合规凭证",
+          "snippet": "| 工单处置闭环 | `health.tickets` + `disinfection.tickets` + failed 记录 | `state == 'closed'` | 消毒不达标的记录本身也是一张未闭环工单 |",
+          "score": 20.3835,
+          "matched_terms": [
+            "单处",
+            "处置",
+            "工单",
+            "工单处置",
+            "置闭",
+            "闭环"
+          ],
+          "coverage": 0.4286
+        },
+        {
+          "source_id": "d04-L0414",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#15 消毒曲线与复消闭环",
+          "scope": "过程执行",
+          "snippet": "| 不达标 | 生成**复消工单** + 该批餐具**禁止出库** + 语音提示；复消达标后关闭工单 |",
+          "score": 8.5742,
+          "matched_terms": [
+            "工单",
+            "闭环"
+          ],
+          "coverage": 0.1429
+        }
+      ]
+    },
+    {
+      "question": "空数据为什么不算 100% 达标？",
+      "category": "综合",
+      "expected_source_id": "d12-L0048",
+      "retrieved": [
+        "d12-L0048",
+        "d04-L0401",
+        "d12-L0025"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d12-L0048",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "三条不可让",
+          "scope": "合规凭证",
+          "snippet": "1. **空数据不是 100% 达标**：`checked == 0` 一律标 `na`、`rate = None`，",
+          "score": 21.1647,
+          "matched_terms": [
+            "100%",
+            "数据",
+            "空数",
+            "达标"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0401",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#14 留样称重",
+          "scope": "过程执行",
+          "snippet": "| 落库时机 | **只有达标才写** `retention_samples` | 不达标的也写进去，日报「留样合格率」会变成 100%，而实际没留够 |",
+          "score": 9.4088,
+          "matched_terms": [
+            "100%",
+            "达标"
+          ],
+          "coverage": 0.25
+        },
+        {
+          "source_id": "d12-L0025",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "一 · 为什么这是「必须有」而不是第 18 条功能",
+          "scope": "合规凭证",
+          "snippet": "| 每日合规检查表 | 6 项逐项给「事实数 / 达标数 / 缺口明细」，可导出 CSV 存档 |",
+          "score": 7.1967,
+          "matched_terms": [
+            "为什",
+            "达标"
+          ],
+          "coverage": 0.25
+        }
+      ]
+    },
+    {
+      "question": "批次追溯一页纸包含哪些环节？",
+      "category": "综合",
+      "expected_source_id": "d12-L0026",
+      "retrieved": [
+        "cmp-L0013",
+        "d12-L0026",
+        "d12-L0063"
+      ],
+      "rank": 2,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0013",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "2. `dossier()`    批次追溯一页纸（原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计）",
+          "score": 38.1155,
+          "matched_terms": [
+            "一页",
+            "一页纸",
+            "批次",
+            "批次追溯",
+            "次追",
+            "溯一",
+            "追溯",
+            "页纸"
+          ],
+          "coverage": 0.6154
+        },
+        {
+          "source_id": "d12-L0026",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "一 · 为什么这是「必须有」而不是第 18 条功能",
+          "scope": "合规凭证",
+          "snippet": "| 批次追溯一页纸 | 原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计的合并证据链 |",
+          "score": 29.1444,
+          "matched_terms": [
+            "一页",
+            "一页纸",
+            "批次",
+            "批次追溯",
+            "次追",
+            "溯一",
+            "追溯",
+            "页纸"
+          ],
+          "coverage": 0.6154
+        },
+        {
+          "source_id": "d12-L0063",
+          "source_path": "docs/12_食安合规凭证扩展设计.md",
+          "title": "三 · 一页纸追溯",
+          "scope": "合规凭证",
+          "snippet": "关键设计：**取不到数据的环节进 `missing` 并如实列出，不静默省略**。",
+          "score": 24.8614,
+          "matched_terms": [
+            "一页",
+            "环节",
+            "追溯",
+            "页纸"
+          ],
+          "coverage": 0.3077
+        }
+      ]
+    },
+    {
+      "question": "断网时燃气浓度突变会立即关阀吗？",
+      "category": "断网保护",
+      "expected_source_id": "d04-L0488",
+      "retrieved": [
+        "d04-L0488",
+        "d04-L0025",
+        "d04-L0512"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0488",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#17 断网本地闭环与补传",
+          "scope": "异常兜底",
+          "snippet": "| ① | 燃气浓度突变 → 立即关阀 | 不等网络 |",
+          "score": 49.8672,
+          "matched_terms": [
+            "关阀",
+            "即关",
+            "度突",
+            "断网",
+            "气浓",
+            "浓度",
+            "浓度突变",
+            "燃气",
+            "突变",
+            "立即",
+            "立即关阀"
+          ],
+          "coverage": 0.6875
+        },
+        {
+          "source_id": "d04-L0025",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 判定 | 按基线计算**浓度突变率**，不按绝对浓度 |",
+          "score": 26.24,
+          "matched_terms": [
+            "关阀",
+            "度突",
+            "浓度",
+            "浓度突变",
+            "燃气",
+            "突变"
+          ],
+          "coverage": 0.375
+        },
+        {
+          "source_id": "d04-L0512",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#17 实现落点（11/12）",
+          "scope": "异常兜底",
+          "snippet": "| 保护①燃气突变立即关阀 | 绝压 0.55 或基线 2 倍，连续 2 采样点 | `resilience/guards.py` |",
+          "score": 24.4273,
+          "matched_terms": [
+            "关阀",
+            "即关",
+            "燃气",
+            "突变",
+            "立即",
+            "立即关阀"
+          ],
+          "coverage": 0.375
+        }
+      ]
+    },
+    {
+      "question": "火焰长时间无人看管兜底多久关气源？",
+      "category": "断网保护",
+      "expected_source_id": "d04-L0490",
+      "retrieved": [
+        "d04-L0490",
+        "d04-L0514",
+        "d04-L0627"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0490",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#17 断网本地闭环与补传",
+          "scope": "异常兜底",
+          "snippet": "| ③ | 火焰持续超设定时长（真实 **60 分钟**，可配；演示压缩为 **60 秒**）且期间无任何刷卡/按键/工序确认 → 关气源 + 语音「疑似长时间无人看管」 | 无人看管的最后兜底 |",
+          "score": 49.6853,
+          "matched_terms": [
+            "人看",
+            "兜底",
+            "关气",
+            "关气源",
+            "无人",
+            "时间",
+            "气源",
+            "火焰",
+            "看管",
+            "长时",
+            "间无"
+          ],
+          "coverage": 0.6875
+        },
+        {
+          "source_id": "d04-L0514",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#17 实现落点（11/12）",
+          "scope": "异常兜底",
+          "snippet": "| 保护③长烧无人关气源 | 火焰 3600s ÷ `time_scale`，与最后人工活动取晚者 | `guards.py`（`time_scale=60` → 演示 60 秒） |",
+          "score": 23.2449,
+          "matched_terms": [
+            "关气",
+            "关气源",
+            "无人",
+            "气源",
+            "火焰"
+          ],
+          "coverage": 0.3125
+        },
+        {
+          "source_id": "d04-L0627",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "七、演示参数换算（答辩现场）",
+          "scope": "演示参数",
+          "snippet": "| 火焰持续兜底 | 60 分钟 | **60 秒** | 加速因子 |",
+          "score": 8.7793,
+          "matched_terms": [
+            "兜底",
+            "火焰"
+          ],
+          "coverage": 0.125
+        }
+      ]
+    },
+    {
+      "question": "排风扇什么时候关闭？",
+      "category": "互锁",
+      "expected_source_id": "d04-L0541",
+      "retrieved": [
+        "d04-L0541",
+        "d04-L0067",
+        "d04-L0068"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0541",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "6.1 三条共用规则",
+          "scope": "互锁与共用末端",
+          "snippet": "| 排风扇（CH2） | #1、#2、#7 | 任一触发即开 | **全部恢复才关** |",
+          "score": 16.1462,
+          "matched_terms": [
+            "排风",
+            "排风扇",
+            "风扇"
+          ],
+          "coverage": 0.375
+        },
+        {
+          "source_id": "d04-L0067",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 备餐（低峰） | > 250℃ | > 80℃ | 启动排风机 + 关闭燃气电磁阀 |",
+          "score": 8.9322,
+          "matched_terms": [
+            "关闭",
+            "排风"
+          ],
+          "coverage": 0.25
+        },
+        {
+          "source_id": "d04-L0068",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 收档（无人） | > 200℃ | > 50℃ | 启动排风机 + 关闭燃气电磁阀 + 生成清理工单 |",
+          "score": 8.5223,
+          "matched_terms": [
+            "关闭",
+            "排风"
+          ],
+          "coverage": 0.25
+        }
+      ]
+    },
+    {
+      "question": "燃气电磁阀什么时候复位？",
+      "category": "互锁",
+      "expected_source_id": "d04-L0543",
+      "retrieved": [
+        "d04-L0543",
+        "d04-L0027",
+        "d04-L0067"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "d04-L0543",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "6.1 三条共用规则",
+          "scope": "互锁与共用末端",
+          "snippet": "| 燃气电磁阀（CH1） | #1、#2、#3 | 任一危险成立即关 | **人工确认后**复位 |",
+          "score": 26.5955,
+          "matched_terms": [
+            "复位",
+            "气电",
+            "燃气",
+            "燃气电磁",
+            "电磁",
+            "磁阀"
+          ],
+          "coverage": 0.6
+        },
+        {
+          "source_id": "d04-L0027",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#1 燃气泄漏联动关阀与分级处置",
+          "scope": "环境安全",
+          "snippet": "| 🔴 联锁 | 超过泄漏阈值 → 关燃气电磁阀 + 启动排风扇 + 声光语音报警 + 推送负责人 + 生成处置工单 |",
+          "score": 18.8934,
+          "matched_terms": [
+            "气电",
+            "燃气",
+            "燃气电磁",
+            "电磁",
+            "磁阀"
+          ],
+          "coverage": 0.5
+        },
+        {
+          "source_id": "d04-L0067",
+          "source_path": "docs/04_功能规格与联动阈值.md",
+          "title": "#2 排烟积热预警",
+          "scope": "环境安全",
+          "snippet": "| 备餐（低峰） | > 250℃ | > 80℃ | 启动排风机 + 关闭燃气电磁阀 |",
+          "score": 17.7029,
+          "matched_terms": [
+            "气电",
+            "燃气",
+            "电磁",
+            "磁阀"
+          ],
+          "coverage": 0.4
+        }
+      ]
+    },
+    {
+      "question": "检查表里留样达标的判定依据是什么？",
+      "category": "检查表",
+      "expected_source_id": "cmp-L0065",
+      "retrieved": [
+        "cmp-L0065",
+        "cmp-L0021",
+        "cmp-L0052"
+      ],
+      "rank": 1,
+      "grounded": true,
+      "fabricated": false,
+      "citation_issues": [],
+      "citations": [
+        {
+          "source_id": "cmp-L0065",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "(\"retention\", \"留样达标\", \"#14 当日生产批次须有 ≥125g 的达标留样记录\"),",
+          "score": 27.5011,
+          "matched_terms": [
+            "查表",
+            "样达",
+            "检查",
+            "留样",
+            "留样达标",
+            "达标"
+          ],
+          "coverage": 0.3529
+        },
+        {
+          "source_id": "cmp-L0021",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "留样达标认 `weight_g >= 125` 且已被 `RetentionService` 落库。",
+          "score": 27.375,
+          "matched_terms": [
+            "查表",
+            "样达",
+            "检查",
+            "留样",
+            "留样达标",
+            "达标"
+          ],
+          "coverage": 0.3529
+        },
+        {
+          "source_id": "cmp-L0052",
+          "source_path": "src/kitchen/compliance/service.py",
+          "title": "检查表定义（CHECK_META）",
+          "scope": "检查表定义",
+          "snippet": "#: #14 硬口径：留样达标门限（含 125）",
+          "score": 27.375,
+          "matched_terms": [
+            "查表",
+            "样达",
+            "检查",
+            "留样",
+            "留样达标",
+            "达标"
+          ],
+          "coverage": 0.3529
+        }
+      ]
+    }
+  ]
+}
