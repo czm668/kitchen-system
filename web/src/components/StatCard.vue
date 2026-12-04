@@ -106,6 +106,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="stat" :class="[tone, { ledger }]">
     <div class="top">
+      <!-- 契约 §3：语义色必须配文字。8px 圆点承载颜色，label 文字承载语义，二者缺一不可。
+           替代原左侧 3px 色条（AI Slop 指纹）。 -->
+      <span v-if="tone !== 'plain'" class="tone-dot" :class="tone" aria-hidden="true"></span>
       <span class="label">{{ label }}</span>
       <Icon v-if="icon" :name="icon" :size="15" class="mark" />
     </div>
@@ -124,37 +127,31 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 契约 §10 T7：ledger 推广为默认——去卡片化，数字直接坐在画布上，
+   分隔交给父级发丝线。零卡片圆角、零阴影、零左侧色条。 */
 .stat {
-  background: var(--surface-1);
-  border: 1px solid rgba(0, 0, 0, 0.05);
-  border-radius: var(--radius);
-  /* 阴影与 .panel 同源（--shadow），浮起感和外层面板一致 */
-  box-shadow: var(--shadow-float);
-  padding: 15px 18px 14px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   position: relative;
-  overflow: hidden;
-  transition: border-color var(--dur-1) var(--ease-out);
+  overflow: visible;
 }
-:root[data-theme="dark"] .stat { border-color: var(--line); }
-
-/* 左侧色条：一眼分辨「这格是不是出事了」，比只改数字颜色更容易扫到 */
-.stat::before {
-  content: '';
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 3px;
-  background: var(--line);
-  opacity: 0.7;
+/* 契约 §3 状态标记：8px 语义圆点 + label 文字（色+文双重，取消色条） */
+.tone-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  flex: none; background: var(--muted);
 }
-.stat.ok::before { background: var(--ok); opacity: 1; }
-.stat.warn::before { background: var(--warn); opacity: 1; }
-.stat.danger::before { background: var(--danger); opacity: 1; }
-.stat.info::before { background: var(--accent); opacity: 1; }
+.tone-dot.ok { background: var(--ok); }
+.tone-dot.warn { background: var(--warn); }
+.tone-dot.danger { background: var(--danger); }
+.tone-dot.info { background: var(--accent); }
 
-.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.top { display: flex; align-items: center; gap: var(--sp-2); }
 .label {
   font-size: var(--fs-1);
   color: var(--muted);
@@ -162,17 +159,19 @@ onBeforeUnmount(() => {
   font-weight: 500;
   line-height: 1.4;
 }
-.mark { color: var(--muted); opacity: 0.75; flex: none; }
+.mark { color: var(--muted); opacity: 0.75; flex: none; margin-left: auto; }
 
+/* 字号 5 档：结论数字用 --fs-4(40px)，文字态用 --fs-3(21px)。num 已带 tabular-nums。 */
 .value {
-  font-size: 34px;
-  font-weight: 640;
-  line-height: 1.1;
-  letter-spacing: -0.035em;
+  font-size: var(--fs-4);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
-.value.text { font-size: 21px; letter-spacing: -0.01em; font-weight: 600; }
-.value-skeleton { height: 38px; width: 58%; }
+.value.text { font-size: var(--fs-3); letter-spacing: -0.01em; font-weight: 600; }
+.value-skeleton { height: 44px; width: 58%; }
 .unit {
   font-size: var(--fs-2);
   font-weight: 450;
@@ -189,17 +188,8 @@ onBeforeUnmount(() => {
 .note { font-size: var(--fs-1); color: var(--muted); line-height: 1.5; }
 .samples { margin-left: auto; }
 
-/* ---- ledger 台账形态：去卡片化，数字直接坐在画布上 ---- */
-.stat.ledger {
-  background: none;
-  border: none;
-  box-shadow: none;
-  border-radius: 0;
-  padding: 0;
-  overflow: visible;
-}
-.stat.ledger::before { content: none; }
-.stat.ledger .value { margin-top: 0; }
+/* ledger prop 保留为兼容入口：默认已是去卡片化形态，无需额外样式。
+   .stat.ledger .value { margin-top: 0; } 由调用方按需覆盖。 */
 
 /* 数值刷新脉冲：一次透明度呼吸（纯 opacity，合成层）。
    keyframes 引用 theme.css 的全站 value-flash（KpiView 读数同款）。 */
