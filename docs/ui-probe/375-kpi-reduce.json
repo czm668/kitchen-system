@@ -15,7 +15,7 @@
   "horizontalOverflow": false,
   "bodyFontSize": 16,
   "bodyLineHeight": "25.6px",
-  "interactiveInFirstScreen": 6,
+  "interactiveInFirstScreen": 7,
   "interactiveDetail": [
     {
       "tag": "button",
@@ -39,7 +39,15 @@
       "text": "去处置工单",
       "aria": "",
       "h": 48,
-      "top": 481
+      "top": 338
+    },
+    {
+      "tag": "a",
+      "cls": "channel-action",
+      "text": "现场核验后复位 →",
+      "aria": "",
+      "h": 32,
+      "top": 654
     },
     {
       "tag": "button",
@@ -83,6 +91,11 @@
       "h": 48
     },
     {
+      "tag": "a",
+      "cls": "channel-action",
+      "h": 32
+    },
+    {
       "tag": "button",
       "cls": "tab-item active",
       "h": 55
@@ -106,20 +119,122 @@
   },
   "sidebar": false,
   "mediaOverflow": 0,
-  "borderCount": 39,
   "colorBars": [],
+  "structuralLines": {
+    "total": 9,
+    "byTag": {
+      "section": 1,
+      "li": 2,
+      "div": 6
+    },
+    "detail": [
+      {
+        "tag": "section",
+        "cls": "safety-band danger incident",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "li",
+        "cls": "chain-node node-ticket",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "li",
+        "cls": "chain-node node-act",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "value num",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "stat plain ledger",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "value num text",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "value num",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "stat plain ledger",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "value num",
+        "bt": "0px",
+        "bl": "1px",
+        "br": "0px",
+        "bb": "0px"
+      }
+    ]
+  },
   "flexGridChildrenNoMin0": 7,
   "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
   "toast": {
     "bottom": 20,
     "h": 0
   },
-  "outlineNoneCount": 26,
+  "outlineNoneCount": 22,
   "focusRing": {
     "outline": "none",
     "width": "3px",
     "offset": "0px"
   },
+  "stickyOcclusion": [],
+  "occludedFocusRings": {
+    "count": 1,
+    "items": [
+      {
+        "tag": "a",
+        "cls": "channel-action",
+        "text": "现场核验后复位 →",
+        "rect": {
+          "x": 31,
+          "y": 654,
+          "w": 303,
+          "h": 32
+        },
+        "ringBottom": 690,
+        "tabbarTop": 611,
+        "hitTag": null
+      }
+    ]
+  },
+  "route": "kpi",
   "focusKeyboard": {
     "tag": "button",
     "cls": "head",

@@ -9,6 +9,56 @@
     "fine": false
   },
   "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "grid grid-3",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "mini-stat",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "mini-stat",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "mini-stat",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "section",
+      "cls": "panel",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    }
+  ],
   "scrollWidth": 375,
   "clientWidth": 375,
   "horizontalOverflow": false,
@@ -209,8 +259,12 @@
   },
   "sidebar": false,
   "mediaOverflow": 0,
-  "borderCount": 18,
   "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
   "flexGridChildrenNoMin0": 5,
   "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
   "toast": {
@@ -223,6 +277,68 @@
     "width": "3px",
     "offset": "0px"
   },
+  "stickyOcclusion": [
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "text": "不指定工位ST-A A 工位（演",
+      "rect": {
+        "x": 15,
+        "y": 606,
+        "w": 165,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "模拟刷卡",
+      "rect": {
+        "x": 188,
+        "y": 606,
+        "w": 72,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "select",
+        "cls": "select mini",
+        "text": "不指定工位ST-A A 工位（演",
+        "rect": {
+          "x": 15,
+          "y": 606,
+          "w": 165,
+          "h": 44
+        },
+        "ringBottom": 654,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      },
+      {
+        "tag": "button",
+        "cls": "btn ghost sm",
+        "text": "模拟刷卡",
+        "rect": {
+          "x": 188,
+          "y": 606,
+          "w": 72,
+          "h": 44
+        },
+        "ringBottom": 654,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      }
+    ]
+  },
+  "route": "compliance",
   "focusKeyboard": {
     "tag": "button",
     "cls": "head",

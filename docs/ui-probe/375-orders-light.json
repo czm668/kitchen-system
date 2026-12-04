@@ -9,6 +9,56 @@
     "fine": false
   },
   "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "toolbar",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    }
+  ],
   "scrollWidth": 375,
   "clientWidth": 375,
   "horizontalOverflow": false,
@@ -183,8 +233,23 @@
   },
   "sidebar": false,
   "mediaOverflow": 0,
-  "borderCount": 96,
   "colorBars": [],
+  "structuralLines": {
+    "total": 1,
+    "byTag": {
+      "div": 1
+    },
+    "detail": [
+      {
+        "tag": "div",
+        "cls": "panel-foot tiny muted",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      }
+    ]
+  },
   "flexGridChildrenNoMin0": 0,
   "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
   "toast": {
@@ -197,6 +262,12 @@
     "width": "3px",
     "offset": "0px"
   },
+  "stickyOcclusion": [],
+  "occludedFocusRings": {
+    "count": 0,
+    "items": []
+  },
+  "route": "orders",
   "focusKeyboard": {
     "tag": "button",
     "cls": "head",

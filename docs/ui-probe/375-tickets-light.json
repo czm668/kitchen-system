@@ -9,6 +9,56 @@
     "fine": false
   },
   "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "div",
+      "cls": "toolbar",
+      "anim": "rise-in",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    }
+  ],
   "scrollWidth": 375,
   "clientWidth": 375,
   "horizontalOverflow": false,
@@ -35,7 +85,7 @@
     {
       "tag": "button",
       "cls": "seg-btn active",
-      "text": "待处理 13",
+      "text": "待处理 10",
       "aria": "",
       "h": 44,
       "top": 140
@@ -43,7 +93,7 @@
     {
       "tag": "button",
       "cls": "seg-btn",
-      "text": "全部 13",
+      "text": "全部 10",
       "aria": "",
       "h": 44,
       "top": 140
@@ -86,7 +136,7 @@
       "text": "接单",
       "aria": "",
       "h": 44,
-      "top": 616
+      "top": 597
     },
     {
       "tag": "button",
@@ -94,7 +144,7 @@
       "text": "关单",
       "aria": "",
       "h": 44,
-      "top": 616
+      "top": 597
     },
     {
       "tag": "button",
@@ -196,20 +246,86 @@
   },
   "sidebar": false,
   "mediaOverflow": 0,
-  "borderCount": 76,
   "colorBars": [],
-  "flexGridChildrenNoMin0": 26,
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 20,
   "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
   "toast": {
     "bottom": 20,
     "h": 0
   },
-  "outlineNoneCount": 39,
+  "outlineNoneCount": 33,
   "focusRing": {
     "outline": "none",
     "width": "3px",
     "offset": "0px"
   },
+  "stickyOcclusion": [
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "text": "接单",
+      "rect": {
+        "x": 236,
+        "y": 597,
+        "w": 48,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "关单",
+      "rect": {
+        "x": 289,
+        "y": 597,
+        "w": 48,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "button",
+        "cls": "btn sm",
+        "text": "接单",
+        "rect": {
+          "x": 236,
+          "y": 597,
+          "w": 48,
+          "h": 44
+        },
+        "ringBottom": 645,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      },
+      {
+        "tag": "button",
+        "cls": "btn ghost sm",
+        "text": "关单",
+        "rect": {
+          "x": 289,
+          "y": 597,
+          "w": 48,
+          "h": 44
+        },
+        "ringBottom": 645,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      }
+    ]
+  },
+  "route": "tickets",
   "focusKeyboard": {
     "tag": "button",
     "cls": "head",
