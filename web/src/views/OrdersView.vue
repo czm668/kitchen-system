@@ -47,6 +47,8 @@ const seeding = ref(false)
 const scope = createRequestScope()
 
 const cancelTarget = ref(null)
+// 行尾「⋯」溢出菜单：只保留一个展开态，避免多行菜单互相顶开；0 = 全部收起
+const openMenuId = ref(0)
 
 const writable = computed(() => can('order.write'))
 const demoEnabled = computed(() => live.overview?.environment?.demo_enabled === true)
@@ -222,9 +224,29 @@ function nextActions(item) {
   return list
 }
 
+// 每行只留 1 个「下一步」主按钮：nextActions 单状态只推进 1 步。
+// 催菜 / 退菜是低频与破坏性动作，收进行尾 ⋯ 菜单，避免一行多个并列按钮。
+const NEXT_LABEL = { dispatch: '派单', cooking: '上灶', ready: '出餐', served: '上桌' }
+function primaryLabel(item) { return NEXT_LABEL[nextActions(item)[0]] || '' }
+function canUrge(item) { return item.state !== 'served' && item.state !== 'cancelled' }
+function canCancel(item) { return ['pending', 'dispatched', 'cooking'].includes(item.state) }
+function toggleMenu(item) { openMenuId.value = openMenuId.value === item.id ? 0 : item.id }
+/** 点菜单外任意处收起（⋯ 按钮/菜单项自带 data-item-menu，不会被这里关掉）。 */
+function onDocPointerDown(event) {
+  if (!openMenuId.value) return
+  if (event.target instanceof Element && event.target.closest('[data-item-menu]')) return
+  openMenuId.value = 0
+}
+
 useLiveRefresh(load, { events: ['order', 'cooking', 'station', 'dish', 'customer', 'complaint'] })
-onMounted(load)
-onBeforeUnmount(() => scope.invalidate())
+onMounted(() => {
+  load()
+  document.addEventListener('pointerdown', onDocPointerDown)
+})
+onBeforeUnmount(() => {
+  scope.invalidate()
+  document.removeEventListener('pointerdown', onDocPointerDown)
+})
 </script>
 
 <template>
@@ -307,41 +329,45 @@ onBeforeUnmount(() => scope.invalidate())
                     </div>
                     <div class="item-actions">
                       <template v-if="writable">
-                        <template v-for="action in nextActions(item)" :key="action">
-                          <select
-                            v-if="action === 'dispatch'"
-                            v-model="stationChoice[item.id]"
-                            class="select mini"
-                          >
-                            <option
-                              v-for="station in stations.filter((s) => s.state === 'idle' || s.id === item.station_id)"
-                              :key="station.id" :value="station.id"
-                            >{{ station.code }}</option>
-                          </select>
-                          <button
-                            v-if="action === 'dispatch'" class="btn sm"
-                            :disabled="busyItem === item.id"
-                            @click="dispatchItem(item)"
-                          >派单</button>
-                          <button
-                            v-else class="btn sm"
-                            :disabled="busyItem === item.id"
-                            @click="move(item, action)"
-                          >
-                            {{ { cooking: '上灶', ready: '出餐', served: '上桌' }[action] }}
-                          </button>
-                        </template>
+                        <!-- 派单工位是选择控件不是按钮：默认已选第一个空闲工位，不增加点击数 -->
+                        <select
+                          v-if="nextActions(item)[0] === 'dispatch'"
+                          v-model="stationChoice[item.id]"
+                          class="select mini"
+                          :aria-label="`为 ${item.dish_name} 选择工位`"
+                        >
+                          <option
+                            v-for="station in stations.filter((s) => s.state === 'idle' || s.id === item.station_id)"
+                            :key="station.id" :value="station.id"
+                          >{{ station.code }}</option>
+                        </select>
+                        <!-- 每行唯一主按钮：只做「下一步」， destroys/低频收进 ⋯ -->
                         <button
-                          v-if="item.state !== 'served' && item.state !== 'cancelled'"
-                          class="btn ghost sm" :disabled="busyItem === item.id"
-                          @click="urge(item)"
-                        >催菜</button>
-                        <button
-                          v-if="['pending', 'dispatched', 'cooking'].includes(item.state)"
-                          class="btn ghost sm danger-text"
+                          v-if="primaryLabel(item)" class="btn sm next-btn"
                           :disabled="busyItem === item.id"
-                          @click="cancelTarget = item"
-                        >退菜</button>
+                          @click="nextActions(item)[0] === 'dispatch' ? dispatchItem(item) : move(item, nextActions(item)[0])"
+                        >{{ busyItem === item.id ? '处理中…' : primaryLabel(item) }}</button>
+                        <!-- ⋯ 溢出菜单：催菜（低频）/ 退菜（破坏性，二次确认） -->
+                        <div v-if="canUrge(item) || canCancel(item)" class="more-wrap" data-item-menu>
+                          <button
+                            class="more-btn" type="button"
+                            :aria-expanded="openMenuId === item.id"
+                            :aria-label="`${item.dish_name} 的更多操作`"
+                            @click="toggleMenu(item)"
+                          >⋯</button>
+                          <div v-if="openMenuId === item.id" class="more-menu" role="menu">
+                            <button
+                              v-if="canUrge(item)" type="button" role="menuitem"
+                              :disabled="busyItem === item.id"
+                              @click="urge(item); openMenuId = 0"
+                            >催菜</button>
+                            <button
+                              v-if="canCancel(item)" type="button" role="menuitem" class="danger-text"
+                              :disabled="busyItem === item.id"
+                              @click="cancelTarget = item; openMenuId = 0"
+                            >退菜</button>
+                          </div>
+                        </div>
                       </template>
                     </div>
                   </div>
@@ -439,9 +465,41 @@ onBeforeUnmount(() => scope.invalidate())
 }
 .item-main { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
 .dish { font-weight: 500; }
-.item-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
-.select.mini { height: 32px; width: 80px; padding: 0 6px; font-size: var(--fs-1); }
+.item-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.select.mini { min-height: 44px; width: 84px; padding: 0 6px; font-size: var(--fs-1); }
+.next-btn { min-height: 44px; }
 .danger-text { color: var(--danger-ink); }
+
+/* 行尾 ⋯：菜单层级高于 tabbar(20)、低于 toast(30)，避免遮通知与底部导航 */
+.more-wrap { position: relative; display: inline-flex; flex: none; }
+.more-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 48px; min-height: 48px; flex: none;
+  border: 1px solid var(--line); background: var(--surface-1);
+  color: var(--text); font-size: var(--fs-3); line-height: 1;
+  cursor: pointer; border-radius: var(--radius);
+}
+.more-btn:hover { background: var(--surface-2); }
+.more-btn:active { opacity: 0.78; }
+.more-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.more-menu {
+  position: absolute; right: 0; top: calc(100% + 4px);
+  z-index: calc(var(--z-tabbar) + 5);
+  min-width: 116px; max-width: calc(100vw - var(--sp-8));
+  display: flex; flex-direction: column;
+  padding: var(--sp-1);
+  background: var(--surface-1); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow-float);
+}
+.more-menu button {
+  min-height: 48px; padding: 0 var(--sp-3);
+  border: none; background: none; color: var(--text);
+  font-size: var(--fs-2); text-align: left; cursor: pointer;
+  border-radius: var(--radius);
+}
+.more-menu button:hover { background: var(--surface-2); }
+.more-menu button:active { opacity: 0.78; }
+.more-menu button[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 
 /* 沽清表不再框死 420px：字号上调后 6 个菜品会溢出，最后一行被裁一半。
    菜品总数有限，让它自然展开比固定高度更稳。 */
