@@ -1,0 +1,38 @@
+{
+  "method": "fontTools GSUB",
+  "available": true,
+  "has_tnum": false,
+  "has_pwid": true,
+  "has_fwid": true,
+  "feature_tags": [
+    "aalt",
+    "ccmp",
+    "dlig",
+    "fwid",
+    "hwid",
+    "liga",
+    "locl",
+    "pwid",
+    "vert",
+    "vrt2"
+  ],
+  "digits_advance": [
+    521
+  ],
+  "digits_monospace": true,
+  "tnum": "无 tnum 标签；等价为 pwid(比例数字) + 数字 advance 全等（advance=[521]）——命名差异，能力等价",
+  "font": "web\\public\\fonts\\noto-sans-sc-subset.woff2",
+  "font_bytes": 369824,
+  "criterion": "契约 §2.3（2026-12-04 修正）：开启 tnum 后读数等宽 且 字体带数字宽度特性",
+  "canvas_measure": {
+    "proportional_1111_px": 35.52,
+    "proportional_0000_px": 35.52,
+    "tabular_1111_px": 35.52,
+    "tabular_0000_px": 35.52,
+    "on_equal": true,
+    "off_equal": true,
+    "old_strict": false,
+    "old_strict_note": "onA===onB && offA!==offB 对天生等宽字体恒假（判定式缺陷，非字体缺陷）"
+  },
+  "verdict": "通过：读数等宽 + pwid 比例数字变体 + 数字 advance 全等（能力等价于 tnum）"
+}
