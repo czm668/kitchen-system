@@ -363,11 +363,12 @@ onMounted(load)
 .date-input { width: 168px; }
 .gap-8 { gap: 8px; }
 .overall { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; }
-/* 结论卡按结论染色：达标绿 / 提醒橙 / 未达标红，左侧色条承载语义 */
-.overall.ok { border-left: 3px solid var(--ok); }
-.overall.warn { border-left: 3px solid var(--warn); }
-.overall.bad { border-left: 3px solid var(--danger); }
-.overall.muted { border-left: 3px solid var(--line); }
+/* 契约 §3 全站 0 色条：结论卡的语义由文字结论 + 8px 圆点承载 */
+.overall { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.overall::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
+.overall.ok::before { background: var(--ok); }
+.overall.warn::before { background: var(--warn); }
+.overall.bad::before { background: var(--danger); }
 .overall__nums { display: flex; gap: 26px; }
 .overall__nums div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .overall__nums b { font-size: 24px; font-variant-numeric: tabular-nums; font-weight: 640; letter-spacing: -0.02em; }
@@ -381,12 +382,12 @@ onMounted(load)
   border-radius: var(--radius);
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line);
 }
-.item.pass { border-left-color: var(--ok); }
-.item.warn { border-left-color: var(--warn); }
-.item.fail { border-left-color: var(--danger); }
-.item.na { border-left-color: var(--line); }
+/* 8px 语义圆点 + item__head 已有文字标签 */
+.item::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
+.item.pass::before { background: var(--ok); }
+.item.warn::before { background: var(--warn); }
+.item.fail::before { background: var(--danger); }
 .item__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .item__num { font-size: 25px; margin-top: 8px; font-variant-numeric: tabular-nums; font-weight: 620; letter-spacing: -0.02em; }
 .gaps { margin: 8px 0 0; padding-left: 17px; font-size: var(--fs-1); line-height: 1.65; color: var(--warn-ink); }

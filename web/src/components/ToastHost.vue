@@ -44,18 +44,17 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   min-width: 240px;
   max-width: 400px;
   padding: 11px 12px 11px 13px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line);
   background: var(--surface-1);
   box-shadow: var(--shadow-float);
   font-size: var(--fs-2);
   pointer-events: auto;
 }
-.toast.ok { border-left-color: var(--ok); }
-.toast.warn { border-left-color: var(--warn); }
-.toast.danger { border-left-color: var(--danger); }
-.toast.info { border-left-color: var(--accent); }
+
+
+
+
 .ico { flex: none; margin-top: 1px; }
 .toast.ok .ico { color: var(--ok-ink); }
 .toast.warn .ico { color: var(--warn-ink); }

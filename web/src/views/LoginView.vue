@@ -468,7 +468,6 @@ onMounted(() => {
   padding: 10px 12px;
   border-radius: 9px;
   background: var(--danger-soft);
-  border-left: 3px solid var(--danger);
   color: var(--danger-ink);
   font-size: var(--fs-2);
   line-height: 1.5;

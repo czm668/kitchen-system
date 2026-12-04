@@ -364,7 +364,8 @@ onUnmounted(() => {
 <style scoped>
 .ai-view { display: grid; gap: 14px; }
 .panel { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--shadow-float); }
-.frontline { border-left: 3px solid var(--accent); }
+/* 契约 §3 全站 0 色条：删左侧色条，语义由内部状态标签文字承载 */
+.frontline { border-top: 1px solid var(--line); padding-top: var(--sp-2); }
 .head, .line, .actions, .metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .head { justify-content: space-between; }
 h2 { margin: 0; font-size: var(--fs-2); }

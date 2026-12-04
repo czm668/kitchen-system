@@ -381,11 +381,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 占用态用左侧色条表示，不整圈染边框：两张工位卡并排时，
-   整圈红/橙边会显得像两条警告横幅，而这里只是「有人在用」。 */
-.station { border-left: 3px solid var(--line); transition: border-color var(--dur-1) var(--ease-out); }
-.station.busy { border-left-color: var(--warn); }
-.station.reserved { border-left-color: var(--accent); }
+/* 契约 §3 全站 0 色条：占用态改 8px 语义圆点 + 工位卡已有文字状态标签 */
+.station { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.station::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
+.station.busy::before { background: var(--warn); }
+.station.reserved::before { background: var(--accent); }
 
 .occ { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .occ-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

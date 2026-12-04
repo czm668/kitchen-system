@@ -659,8 +659,9 @@ onMounted(load)
 .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
 .text { font-size: 13px; line-height: 1.7; margin: 10px 0; }
 .label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+/* 契约 §3 全站 0 色条：删左侧色条，AI 归因文本自带语义 */
 .ai-card { padding: 10px 12px; border-radius: var(--radius);
-  background: var(--surface-2); border-left: 3px solid var(--accent); }
+  background: var(--surface-2); border-top: 1px solid var(--line); }
 .ev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
 .ev-photo { flex: none; width: 44px; height: 44px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
 .ev-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
