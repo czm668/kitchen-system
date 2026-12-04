@@ -116,7 +116,7 @@ const hasCustomSkeleton = computed(() => !!slots.skeleton)
   margin: 0;
   color: var(--muted);
   font-weight: 550;
-  font-size: var(--fs-base);
+  font-size: var(--fs-2);
 }
 .state-hint { margin: 0; max-width: 46ch; }
 
