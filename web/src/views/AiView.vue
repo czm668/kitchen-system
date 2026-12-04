@@ -2,8 +2,10 @@
 /** AI 中枢：L1 只读，L2 按价签裁决；首屏零点击闭环。 */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api/client'
+import AiStateBar from '../components/AiStateBar.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
+import { aiReasonText, normalizeAiState } from '../utils/aiState'
 import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
@@ -47,6 +49,9 @@ const canExport = computed(() => can('ai.audit.export'))
 const execution = computed(() => receipt.value?.execution || {})
 const frontline = computed(() => receipt.value?.frontline || {})
 const providerState = computed(() => overview.value.provider?.state || 'OFFLINE_RULE')
+/** T20：5 态可视化。后端 OFFLINE_RULE 映射为 UNCONFIGURED（正常兜底）。 */
+const aiState = computed(() => normalizeAiState(overview.value.provider?.state))
+const aiReason = computed(() => aiReasonText(overview.value.provider?.state, overview.value.provider || {}))
 const needsHuman = computed(() => execution.value.pending_confirmation === true)
 const canUndo = computed(() => execution.value.rollback_of && !rolledBack.value &&
   !needsHuman.value && canRollback.value && rollbackLeft.value > 0)
@@ -287,6 +292,7 @@ onUnmounted(() => {
   <div class="ai-view">
     <StateBlock v-if="loading" title="正在取数并完成本轮处置" />
     <template v-else>
+      <AiStateBar :state="aiState" :reason="aiReason" />
       <section class="panel frontline" aria-live="polite">
         <div class="head"><h2>本次处置</h2><span class="tag ok">本页本次 0 次点击</span></div>
         <template v-if="receipt">
