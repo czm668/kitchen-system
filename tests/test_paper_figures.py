@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -14,16 +16,65 @@ from types import SimpleNamespace
 
 import pytest
 
-# paper_figures 依赖 matplotlib（论文图可选依赖）：本机未装时不让它把
-# 整套测试的收集阶段拖崩，模块级跳过。
-pytest.importorskip("matplotlib", reason="matplotlib 未安装（论文图可选依赖），跳过论文图回归")
+ROOT = Path(__file__).resolve().parents[1]
 
-from tools import paper_figures as pf  # noqa: E402
 
-ROOT = pf.ROOT
-HAS_DATA = all(p.exists() for p in (pf.RESULTS_CSV, pf.TRAIN_LOG,
-                                    pf.BOM_XLSX, pf.EXPERIMENT_MD))
-requires_data = pytest.mark.skipif(not HAS_DATA, reason="训练/实验/BOM 素材不在本机")
+class _LazyPaperFigures:
+    """用例级才导入 `tools.paper_figures`。
+
+    原先模块级 `pytest.importorskip("matplotlib")` 会让**整文件在收集期跳过**：
+    缺 matplotlib 的解释器少收集 26 例，`consistency_check` 的 pytest 数字随
+    解释器漂移。改成惰性导入后，每个用例都能被收集，运行时才按需跳过——
+    收集数只取决于代码，不取决于可选依赖。
+    """
+
+    # 无实例 `__dict__`：否则 monkeypatch 会按「实例字典」记录旧值，undo 时
+    # 试图 delattr 代理对象。没有实例字典，monkeypatch 才会走 getattr 分支，
+    # 把旧值记录成真实模块里的值。
+    __slots__ = ()
+
+    _module = None
+
+    @classmethod
+    def _real(cls):
+        pytest.importorskip(
+            "matplotlib",
+            reason="matplotlib 未安装（论文图可选依赖），跳过论文图回归",
+        )
+        if cls._module is None:
+            cls._module = importlib.import_module("tools.paper_figures")
+        return cls._module
+
+    def __getattr__(self, name):
+        # pytest 收集期会对模块里的每个对象探 `__test__` 等 dunder；这里必须
+        # 直接抛 AttributeError，不能触发惰性导入——否则缺 matplotlib 时
+        # importorskip 在收集阶段就把整文件跳过，收集数又漂了。
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        return getattr(type(self)._real(), name)
+
+    def __setattr__(self, name, value):
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(type(self)._real(), name, value)
+
+
+pf = _LazyPaperFigures()
+
+
+def requires_data(func):
+    """数据源缺失时**运行时**跳过（收集期不跳过，保持收集数稳定）。"""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        module = _LazyPaperFigures._real()
+        if not all(p.exists() for p in (module.RESULTS_CSV, module.TRAIN_LOG,
+                                        module.BOM_XLSX, module.EXPERIMENT_MD)):
+            pytest.skip("训练/实验/BOM 素材不在本机")
+        return func(*args, **kwargs)
+
+    return wrapper
 
 
 @pytest.mark.parametrize("binding", [
