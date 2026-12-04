@@ -31,6 +31,7 @@ import { live, startLive, stopLive, connectionText, trippedGuards, injecting, la
 import { fmtInt } from './utils/format'
 import { confirmDirtyLeave, hasDirtyDraft } from './utils/dirtyDraft'
 import { withViewTransition, applyThemeAttr } from './utils/theme'
+import { HOTKEY_LIST, installHotkeys } from './composables/useHotkeys'
 
 /**
  * 路由表。`group` 只影响侧栏归组，不参与路由匹配。
@@ -244,6 +245,18 @@ function go(path) {
   window.location.hash = path
 }
 
+/* T23 固定快捷键：g+k/t/e/c、/、Esc、?。不做命令面板。 */
+const hotkeyHelpOpen = ref(false)
+function focusSearch() {
+  const el = document.querySelector('input[type="search"], input[placeholder*="搜索"], input[placeholder*="搜"]')
+  if (el) { el.focus(); el.select?.() }
+}
+function onHotkeyEscape() {
+  hotkeyHelpOpen.value = false
+  userMenuOpen.value = false
+}
+let uninstallHotkeys = null
+
 function onHashChange() {
   const raw = window.location.hash || ''
   /**
@@ -302,6 +315,12 @@ onMounted(async () => {
   window.addEventListener('hashchange', onHashChange)
   window.addEventListener('beforeunload', onBeforeUnload)
   mqNarrow.addEventListener('change', onNarrowChange)
+  uninstallHotkeys = installHotkeys({
+    navigate: go,
+    focusSearch,
+    onEscape: onHotkeyEscape,
+    onHelp: () => { hotkeyHelpOpen.value = !hotkeyHelpOpen.value },
+  })
   clockTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
   // 开发/演示口子：主题覆盖仍仅限本机；自动登录必须由构建开关显式开启。
   const params = new URLSearchParams(window.location.search)
@@ -335,6 +354,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onHashChange)
   window.removeEventListener('beforeunload', onBeforeUnload)
   mqNarrow.removeEventListener('change', onNarrowChange)
+  if (uninstallHotkeys) uninstallHotkeys()
   if (clockTimer) clearInterval(clockTimer)
   stopLive()
 })
@@ -525,6 +545,24 @@ watch(signedIn, (signed) => {
         </div>
       </div>
     </nav>
+
+    <!-- T23 快捷键列表（? 打开 / Esc 关闭） -->
+    <div v-if="hotkeyHelpOpen" class="hotkey-scrim" @click.self="hotkeyHelpOpen = false">
+      <section class="hotkey-dialog" role="dialog" aria-modal="true" aria-label="键盘快捷键">
+        <div class="hotkey-head">
+          <span class="panel-title">键盘快捷键</span>
+          <button class="btn ghost sm" type="button" aria-label="关闭快捷键列表" @click="hotkeyHelpOpen = false">
+            <Icon name="close" :size="14" />
+          </button>
+        </div>
+        <dl class="hotkey-list">
+          <template v-for="item in HOTKEY_LIST" :key="item.keys">
+            <dt><kbd>{{ item.keys }}</kbd></dt>
+            <dd>{{ item.label }}</dd>
+          </template>
+        </dl>
+      </section>
+    </div>
 
     <ToastHost />
   </div>
@@ -833,6 +871,30 @@ watch(signedIn, (signed) => {
 .cred-word.delayed { color: var(--warn-ink); }
 .cred-word.offline { color: var(--danger-ink); }
 .cred-word.simulated { color: var(--warn-ink); }
+/* T23 快捷键列表弹窗 */
+.hotkey-scrim {
+  position: fixed; inset: 0; z-index: var(--z-dialog);
+  display: grid; place-items: center; padding: var(--sp-4);
+  background: rgba(0, 0, 0, 0.32);
+}
+.hotkey-dialog {
+  width: min(420px, 100%);
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow-float);
+  padding: var(--sp-3) var(--sp-4);
+}
+.hotkey-head { display: flex; align-items: center; justify-content: space-between; }
+.hotkey-list {
+  display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-3);
+  margin: var(--sp-3) 0 0;
+}
+.hotkey-list dt { margin: 0; }
+.hotkey-list dd { margin: 0; color: var(--muted); font-size: var(--fs-2); align-self: center; }
+.hotkey-list kbd {
+  display: inline-block; min-width: 32px; text-align: center;
+  padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); font-family: var(--font-mono, monospace); font-size: var(--fs-1);
+}
 /* 保护告警：不再是分散 tag，用 8px 圆点 + 文字（语义色必须配文字） */
 .topbar-alert {
   display: inline-flex; align-items: center; gap: 6px;
