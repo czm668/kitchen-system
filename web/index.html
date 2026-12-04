@@ -44,20 +44,29 @@
       .boot {
         height: 100vh; display: flex; flex-direction: column;
         align-items: center; justify-content: center; gap: 18px;
-        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        /* 契约 §2.3：启动屏与主题同字体（--font-body），避免首屏字体跳动。
+           theme.css 由 main.js 异步 import，此刻变量可能未定义，带 fallback 保证可用。 */
+        font-family: var(--font-body, "Noto Sans SC", sans-serif);
         /* 跟随主题：颜色与 theme.css 的 --bg/--muted 对齐（暖灰底），避免"先深后浅"的闪屏 */
-        background: #f7f6f3; color: #6e6c64; font-size: 13px; letter-spacing: .08em;
+        background: #f7f6f3; color: #6e6c64; font-size: 12px; letter-spacing: .08em;
       }
       :root[data-theme="dark"] .boot { background: #1b1a18; color: #b1afa8; }
       .boot-mark {
         width: 34px; height: 34px; border-radius: 8px;
         border: 2px solid #d5d2c9; border-top-color: #6e6c64;
-        animation: boot-spin 900ms linear infinite;
       }
       :root[data-theme="dark"] .boot-mark {
         border-color: #3f3f3c; border-top-color: #b1afa8;
       }
       @keyframes boot-spin { to { transform: rotate(360deg); } }
+      /* 契约 §4：reduced-motion 下无动画残留（启动屏 CSS 早于 theme.css 加载，需自带） */
+      @media (prefers-reduced-motion: reduce) {
+        .boot-mark { animation: none; }
+      }
+      /* 契约 §6：动画仅在 no-preference 下启用 */
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-mark { animation: boot-spin 900ms var(--ease-inout, cubic-bezier(.2,0,0,1)) infinite; }
+      }
     </style>
     <script type="module" src="/src/main.js"></script>
   </body>
