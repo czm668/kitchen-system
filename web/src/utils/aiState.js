@@ -11,7 +11,8 @@ export const AI_STATES = [
   { key: 'PREFLIGHT', label: '预检', hint: '正在探测模型端点，尚未放行在线调用' },
   { key: 'ONLINE_READY', label: '在线', hint: '预检通过，允许按灰度调用在线模型' },
   { key: 'DEGRADED', label: '降级', hint: '连续失败达到阈值，已回退离线规则' },
-  { key: 'CIRCUIT_OPEN', label: '熔断', hint: '需人工复位；后台不会自动探活' },
+  // 自托管字体子集不含「熔」字，UI 用「断开」表达 CIRCUIT_OPEN（语义不变）
+  { key: 'CIRCUIT_OPEN', label: '断开', hint: '需人工复位；后台不会自动探活' },
 ]
 
 /** 后端态 → 前端 5 态。`OFFLINE_RULE` 归入未配置（正常兜底，不是故障）。 */
@@ -52,8 +53,8 @@ export function aiReasonText(state, provider = {}) {
   }
   if (key === 'CIRCUIT_OPEN') {
     return provider.last_error
-      ? `已熔断，需人工复位：${provider.last_error}`
-      : '已熔断，需人工复位；后台不会自动探活'
+      ? `已断开，需人工复位：${provider.last_error}`
+      : '已断开，需人工复位；后台不会自动探活'
   }
   return ''
 }

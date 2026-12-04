@@ -423,7 +423,7 @@ onMounted(load)
         <div class="field">
           <label for="ticket-close-note">处置说明（必填，会写进工单备注与审计）</label>
           <!-- T17 处置快捷片：首次为空不渲染；最多 4 个；点击即填入 -->
-          <div v-if="recentNotes.length" class="chips" role="group" aria-label="快捷处置说明">
+          <div v-if="recentNotes.length" class="chips" role="group" aria-label="常用处置说明">
             <button
               v-for="note in recentNotes" :key="note" type="button" class="chip"
               :disabled="busy === String(closeTarget?.id)"

@@ -1,0 +1,14 @@
+﻿python : The WOFF2 decoder requires the Brotli Python extension, available at: https://github.com/google/brotli
+所在位置 行:15 字符: 1684
++ ... 026-12-04"; python tools/check_font_coverage.py *> "$out\positive.txt ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (The WOFF2 decod...m/google/brotli:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The WOFF2 decoder requires the Brotli Python extension, available at: https://github.com/google/brotli
+[WARN] cmap 不可读，回退 charset.txt 口径：No module named brotli
+[WARN] Heading cmap 不可读，跳过：No module named brotli
+源码汉字数: 753
+charset.txt 覆盖: 1292，缺字: 0
+[OK] 全部源码汉字均在字体覆盖范围内
+exit=0

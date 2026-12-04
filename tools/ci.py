@@ -24,10 +24,11 @@ Python 版本与依赖安装）。
 7. `tools/migrate.py check`（52 表迁移校验，SQLite 真跑两遍）
 8. `npm run build`（管理端真实构建，临时文件隔离到工程 `var/` 下的独立构建目录）
 9. `tools/web_check.py`（构建产物与接口冒烟）
-10. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言与顾客全链路）
-11. `node tests/test_miniapp_runtime.js`（mock wx 验证 401 恢复、写请求不重试、
+10. `tools/check_font_coverage.py`（缺字检测：web 源码汉字必须全部落在自托管字体 cmap 内）
+11. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言与顾客全链路）
+12. `node tests/test_miniapp_runtime.js`（mock wx 验证 401 恢复、写请求不重试、
     订单详情失效会话只读态、地址自愈与购物车事件到 API 的真实调用顺序）
-12. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
+13. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
    默认含未提交工作区，只看已提交加 `--committed-only`）
 
 用法：
@@ -71,6 +72,7 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("迁移校验", [sys.executable, "tools/migrate.py", "check"], False),
     ("管理端 npm 构建", ["npm", "run", "build"], False),
     ("管理端 web_check", [sys.executable, "tools/web_check.py"], False),
+    ("字体缺字检测", [sys.executable, "tools/check_font_coverage.py"], False),
     ("小程序 miniapp_check", [sys.executable, "tools/miniapp_check.py"], False),
     ("小程序运行时回归", ["node", "tests/test_miniapp_runtime.js"], False),
     ("PR 体积提示", [sys.executable, "tools/pr_size.py"], True),

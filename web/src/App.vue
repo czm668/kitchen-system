@@ -546,12 +546,12 @@ watch(signedIn, (signed) => {
       </div>
     </nav>
 
-    <!-- T23 快捷键列表（? 打开 / Esc 关闭） -->
+    <!-- T23 按键列表（? 打开 / Esc 关闭） -->
     <div v-if="hotkeyHelpOpen" class="hotkey-scrim" @click.self="hotkeyHelpOpen = false">
-      <section class="hotkey-dialog" role="dialog" aria-modal="true" aria-label="键盘快捷键">
+      <section class="hotkey-dialog" role="dialog" aria-modal="true" aria-label="键盘操作">
         <div class="hotkey-head">
-          <span class="panel-title">键盘快捷键</span>
-          <button class="btn ghost sm" type="button" aria-label="关闭快捷键列表" @click="hotkeyHelpOpen = false">
+          <span class="panel-title">键盘操作</span>
+          <button class="btn ghost sm" type="button" aria-label="关闭按键列表" @click="hotkeyHelpOpen = false">
             <Icon name="close" :size="14" />
           </button>
         </div>
