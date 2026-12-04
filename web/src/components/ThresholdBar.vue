@@ -46,6 +46,12 @@ const props = defineProps({
 /* 阈值线 2px，color-mix 派生，不新增 token */
 .tick {
   position: absolute; top: 0; bottom: 0; width: 2px;
+  /* fallback：不支持 color-mix 的浏览器会**丢弃整条声明**，
+     background 回到初始值 transparent -> 阈值刻度线完全消失。
+     先给一条普通色，旧浏览器退化成可见的灰色刻度线，
+     支持 color-mix 的浏览器用后一条覆盖它（CSS 层叠，后者胜）。
+     选 --muted：浅色 #6e6c64 / 深色 #b1afa8，两个主题下都能看清。 */
+  background: var(--muted);
   background: color-mix(in srgb, var(--text) 55%, transparent);
   z-index: 1;
 }

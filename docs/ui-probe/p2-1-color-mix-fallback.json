@@ -1,0 +1,40 @@
+{
+  "normal": {
+    "computedBackground": "color(srgb 0.129412 0.121569 0.105882 / 0.55)",
+    "supportsColorMix": true,
+    "domRules": [
+      {
+        "selector": ".tick[data-v-f1a46180]",
+        "cssText": "position: absolute; top: 0px; bottom: 0px; width: 2px; background: color-mix(in srgb,var(--text) 55%,transparent); z-index: 1;"
+      }
+    ],
+    "tickRect": {
+      "x": 92,
+      "y": 356,
+      "w": 2,
+      "h": 4
+    },
+    "mutedToken": "#6e6c64",
+    "textToken": "#211f1b"
+  },
+  "builtCssRule": ".tick[data-v-f1a46180]{position:absolute;top:0;bottom:0;width:2px;background:var(--muted);background:color-mix(in srgb,var(--text) 55%,transparent);z-index:1}",
+  "builtCssHasFallback": true,
+  "builtCssHasColorMix": true,
+  "degraded": {
+    "changedCount": 1,
+    "details": [
+      {
+        "before": "position: absolute; top: 0px; bottom: 0px; width: 2px; background: color-mix(in srgb,var(--text) 55%,transparent); z-index: 1;",
+        "after": "position: absolute; top: 0px; bottom: 0px; width: 2px; background:var(--muted); z-index: 1;"
+      }
+    ],
+    "computedBackground": "rgb(110, 108, 100)"
+  },
+  "tickZoomShots": {
+    "normal": "docs/ui-probe/color-mix-fallback/p2-1-tick-normal-zoom.png",
+    "degraded": "docs/ui-probe/color-mix-fallback/p2-1-tick-degraded-zoom.png"
+  },
+  "verdict": "通过",
+  "criterion": "① dist CSS 含两条 background 声明；② 支持 color-mix 时最终值是 color-mix 结果；③ 丢弃 color-mix 后最终值是 var(--muted) 而非 transparent（刻度线不消失）",
+  "route": "kpi"
+}
