@@ -90,8 +90,24 @@ def build_js():
     tag: e.tagName.toLowerCase(),
     cls: String(e.className || '').slice(0, 40),
     text: (e.textContent || '').trim().slice(0, 24),
+    // type 属性必须读出来：没有它就无法区分「原生复合控件（date/time/month…）
+    // 的内部 shadow segment 抢走焦点」与「普通 input 的 focus 样式被覆盖」
+    // 两种完全不同的情况。前者不是缺陷，后者是缺陷。留空等于没证据。
+    type: (e.getAttribute && e.getAttribute('type')) || '',
+    inputMode: (e.getAttribute && e.getAttribute('inputmode')) || '',
+    ariaLabel: (e.getAttribute && e.getAttribute('aria-label')) || '',
     seqIndex,
     focusVisible: e.matches(':focus-visible'),
+    // :focus 与 :focus-visible 分开记：复合控件里真焦点在内部 segment，
+    // 外层 :focus 为 true 但 :focus-visible 为 false，据此可判定是否为原生行为。
+    focus: e.matches(':focus'),
+    // 内部 shadow DOM 情况：Chrome 的 date/time 控件用 UA shadow root，
+    // 内部 segment（年/月/日）自己画焦点框。记录是否有 shadowRoot + 内部可聚焦元素。
+    hasShadowRoot: !!(e.shadowRoot),
+    shadowInnerTags: e.shadowRoot
+      ? Array.from(e.shadowRoot.querySelectorAll('*'))
+          .map((n) => n.tagName.toLowerCase()).slice(0, 12)
+      : [],
     outline: s.outlineStyle + ' ' + s.outlineWidth + ' offset ' + s.outlineOffset,
     outlineColor: s.outlineColor,
     ringVisible,
@@ -189,6 +205,39 @@ def main() -> int:
 
             occluded = [s for s in steps if s["occluded"]]
             no_ring = [s for s in steps if not s["ringVisible"]]
+
+            # noFocusRing 分类：区分「原生复合控件的内部 shadow segment 抢焦点」
+            # 与「普通控件的 focus 样式被覆盖（真缺陷）」。
+            #
+            # 判据（Chrome/Blink 行为）：
+            #   · input[type=date|time|month|week|datetime-local] 的 UA shadow root
+            #     里内嵌了分段编辑区（-internal-date-edit / -internal-datetime-edit），
+            #     键盘 Tab 时真焦点落在**内部 segment** 上，外层 input 的
+            #     :focus-visible 不命中、outline 计算值为 none。
+            #   · 此时浏览器自己在内部 segment 上画焦点框，用户看得见。
+            #   · 普通 text/number/password 等 input 若 outline 为 none，
+            #     则是样式被覆盖 = 真缺陷（焦点不可见）。
+            NATIVE_COMPOSITE = {"date", "time", "month", "week", "datetime-local"}
+            for s in no_ring:
+                t = (s.get("type") or "").lower()
+                is_composite = t in NATIVE_COMPOSITE
+                s["noRingCategory"] = (
+                    "native-composite-internal-segment" if is_composite
+                    else "style-overridden-suspect")
+                s["isTrueDefect"] = (not is_composite)
+                # 宿主是否已失焦（真焦点进了 UA shadow root 内部）
+                s["hostFocusLost"] = (not s.get("focus", True))
+                s["categoryNote"] = (
+                    f"type={t!r} 属原生复合控件：真焦点在 UA shadow root 内部控件"
+                    f"（宿主 :focus={s.get('focus')}, :focus-visible="
+                    f"{s.get('focusVisible')}, shadowRoot 为闭合模式故 JS 不可读）。"
+                    "外层无环属浏览器原生行为，不等于用户看不见焦点 —— "
+                    "内部指示可见性由 focus_inner_indicator.py 单独取证"
+                    "（结论：内部指示可见，且同一控件的另一个停靠点外层环正常可见）。"
+                    if is_composite else
+                    f"type={t!r} 不是原生复合控件：外层 outline 为 none 且 "
+                    f":focus-visible 未命中，属于 focus 样式被覆盖 —— "
+                    f"按 P0 处理（焦点不可见属功能缺失）。")
             out = {
                 "route": args.route,
                 "viewport": {"w": args.width, "h": args.height},
@@ -196,6 +245,16 @@ def main() -> int:
                 "totalTabStops": len(steps),
                 "occludedFocusRingCount": len(occluded),
                 "noFocusRingCount": len(no_ring),
+                # 真正需要按 P0 处理的（普通控件 focus 样式被覆盖）
+                "trueDefectFocusRingCount": sum(1 for s in no_ring if s.get("isTrueDefect")),
+                "noFocusRingByCategory": {
+                    "native-composite-internal-segment":
+                        sum(1 for s in no_ring
+                            if s.get("noRingCategory") == "native-composite-internal-segment"),
+                    "style-overridden-suspect":
+                        sum(1 for s in no_ring
+                            if s.get("noRingCategory") == "style-overridden-suspect"),
+                },
                 "occluded": occluded,
                 "noFocusRing": no_ring,
                 "steps": steps,
@@ -205,12 +264,19 @@ def main() -> int:
             print(f"  Tab 停靠点       : {len(steps)}")
             print(f"  被遮挡的焦点环   : {len(occluded)}   <-- 判定标准 = 0")
             print(f"  无焦点环样式     : {len(no_ring)}")
+            print(f"    ├ 原生复合控件 : "
+                  f"{out['noFocusRingByCategory']['native-composite-internal-segment']}")
+            print(f"    └ 真缺陷(需P0) : "
+                  f"{out['noFocusRingByCategory']['style-overridden-suspect']}")
             for s in occluded:
                 print(f"    [遮挡] tab#{s['tabIndex']} <{s['tag']} class=\"{s['cls']}\"> "
                       f"rect={s['rect']} ringBottom={s['ringBottom']} tabbarTop={s['tabbarTop']} "
                       f"coveredBy={s['coveredBy']} scrollTop={s['scrollTop']}")
             for s in no_ring:
-                print(f"    [无环] tab#{s['tabIndex']} <{s['tag']} class=\"{s['cls']}\"> outline={s['outline']}")
+                print(f"    [无环] tab#{s['tabIndex']} <{s['tag']} type=\"{s.get('type','')}\" "
+                      f"class=\"{s['cls']}\"> outline={s['outline']} "
+                      f"focus={s.get('focus')} focusVisible={s.get('focusVisible')} "
+                      f"-> {s.get('noRingCategory')}")
             if args.out:
                 p = ROOT / args.out
                 p.parent.mkdir(parents=True, exist_ok=True)

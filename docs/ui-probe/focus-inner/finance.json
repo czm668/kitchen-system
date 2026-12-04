@@ -1,0 +1,1020 @@
+{
+  "route": "finance",
+  "viewport": {
+    "w": 375,
+    "h": 667
+  },
+  "theme": "light",
+  "totalTabStops": 16,
+  "probedStops": 16,
+  "trueDefectCount": 0,
+  "method": "真键盘 Tab 遍历（CDP Input.dispatchKeyEvent）+ 逐停靠点截图，与「无焦点基线」截图逐像素比对；分别统计控件外部（outline 区，判外层焦点环）与控件内部（判 Chrome 自绘指示）的变化像素数与最大色差。变化像素 > 0 且 maxDelta >= 30 判为可见。截图同时输出 4x 最近邻放大裁图供人工确认。",
+  "stops": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 0,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 8,
+        "y": 8,
+        "w": 108,
+        "h": 42
+      },
+      "tabIndex": 1,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 2656,
+          "changed": 1444,
+          "ratio": 0.5437,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": -5,
+            "y": -4,
+            "w": 118,
+            "h": 54
+          }
+        },
+        "innerRegion": {
+          "w": 4536,
+          "changed": 4459,
+          "ratio": 0.983,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 108,
+            "h": 42
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "0f5e8c",
+            "count": 3660
+          },
+          {
+            "hex": "f2f7f9",
+            "count": 61
+          },
+          {
+            "hex": "e5eef3",
+            "count": 60
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 1444 像素、最大色差 236 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "type": "button",
+      "ariaLabel": "用户菜单",
+      "seqIndex": 1,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 313,
+        "y": 10,
+        "w": 48,
+        "h": 48
+      },
+      "tabIndex": 2,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1792,
+          "changed": 448,
+          "ratio": 0.25,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 56,
+            "h": 56
+          }
+        },
+        "innerRegion": {
+          "w": 2304,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "topColorsInsideAfter": []
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": false,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 448 像素、最大色差 236 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "type": "button",
+      "ariaLabel": "",
+      "seqIndex": 2,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 0,
+        "y": 69,
+        "w": 375,
+        "h": 52
+      },
+      "tabIndex": 3,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 6000,
+          "changed": 750,
+          "ratio": 0.125,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": 0,
+            "y": -4,
+            "w": 375,
+            "h": 2
+          }
+        },
+        "innerRegion": {
+          "w": 19500,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "topColorsInsideAfter": []
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": false,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 750 像素、最大色差 236 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 3,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 18,
+        "y": 140,
+        "w": 48,
+        "h": 32
+      },
+      "tabIndex": 4,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1536,
+          "changed": 334,
+          "ratio": 0.2174,
+          "maxDelta": 225,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 56,
+            "h": 40
+          }
+        },
+        "innerRegion": {
+          "w": 1536,
+          "changed": 4,
+          "ratio": 0.0026,
+          "maxDelta": 49,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 48,
+            "h": 32
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "c2d0d4",
+            "count": 1
+          },
+          {
+            "hex": "bdcbd0",
+            "count": 1
+          },
+          {
+            "hex": "c0cfd5",
+            "count": 1
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 334 像素、最大色差 225 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 4,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 68,
+        "y": 140,
+        "w": 60,
+        "h": 32
+      },
+      "tabIndex": 5,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1728,
+          "changed": 428,
+          "ratio": 0.2477,
+          "maxDelta": 221,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 68,
+            "h": 40
+          }
+        },
+        "innerRegion": {
+          "w": 1920,
+          "changed": 4,
+          "ratio": 0.0021,
+          "maxDelta": 48,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 60,
+            "h": 32
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "beccd0",
+            "count": 1
+          },
+          {
+            "hex": "bdcbd1",
+            "count": 1
+          },
+          {
+            "hex": "b7c7cc",
+            "count": 1
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 428 像素、最大色差 221 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 5,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 130,
+        "y": 140,
+        "w": 67,
+        "h": 32
+      },
+      "tabIndex": 6,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1840,
+          "changed": 457,
+          "ratio": 0.2484,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 75,
+            "h": 40
+          }
+        },
+        "innerRegion": {
+          "w": 2144,
+          "changed": 4,
+          "ratio": 0.0019,
+          "maxDelta": 46,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 67,
+            "h": 32
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "c5d2d6",
+            "count": 2
+          },
+          {
+            "hex": "bfcdd1",
+            "count": 1
+          },
+          {
+            "hex": "b9c8cd",
+            "count": 1
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 457 像素、最大色差 236 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "type": "date",
+      "ariaLabel": "起始日期",
+      "seqIndex": 6,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 14,
+        "y": 186,
+        "w": 140,
+        "h": 44
+      },
+      "tabIndex": 7,
+      "isNativeComposite": true,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 3200,
+          "changed": 1496,
+          "ratio": 0.4675,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 148,
+            "h": 52
+          }
+        },
+        "innerRegion": {
+          "w": 6160,
+          "changed": 1294,
+          "ratio": 0.2101,
+          "maxDelta": 228,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 140,
+            "h": 44
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "3277d6",
+            "count": 649
+          },
+          {
+            "hex": "0f5e8c",
+            "count": 336
+          },
+          {
+            "hex": "3c7dd8",
+            "count": 13
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 1496 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "type": "date",
+      "ariaLabel": "起始日期",
+      "seqIndex": 6,
+      "focus": false,
+      "focusVisible": false,
+      "shadowRootClosed": true,
+      "outlineStyle": "none",
+      "outlineWidth": "3px",
+      "outlineOffset": "0px",
+      "outlineColor": "rgb(33, 31, 27)",
+      "outline": "none 3px offset 0px",
+      "ringVisible": false,
+      "rect": {
+        "x": 14,
+        "y": 186,
+        "w": 140,
+        "h": 44
+      },
+      "tabIndex": 8,
+      "isNativeComposite": true,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 3200,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "innerRegion": {
+          "w": 6160,
+          "changed": 144,
+          "ratio": 0.0234,
+          "maxDelta": 235,
+          "changedBBox": {
+            "x": 108,
+            "y": 12,
+            "w": 20,
+            "h": 20
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "101010",
+            "count": 144
+          }
+        ]
+      },
+      "outerRingVisible": false,
+      "innerIndicatorVisible": true,
+      "verdict": "native-composite-internal-indicator-visible-host-focus-lost",
+      "isTrueDefect": false,
+      "note": "原生复合控件（type='date'）的内部停靠点：宿主 input 的 :focus 为 false（真焦点已交给 UA shadow root 内部的 picker 控件），外层 :focus-visible 不命中（无外层环），但控件内部变化 144 像素、最大色差 235，内部主色 [{'hex': '101010', 'count': 144}] —— Chrome 在内部控件上画了自己的焦点指示，用户看得见焦点。注意：同一控件的另一个停靠点（:focus-visible 命中）外层环正常可见，焦点并未丢失。"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "type": "date",
+      "ariaLabel": "结束日期",
+      "seqIndex": 7,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 182,
+        "y": 186,
+        "w": 140,
+        "h": 44
+      },
+      "tabIndex": 9,
+      "isNativeComposite": true,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 3200,
+          "changed": 1496,
+          "ratio": 0.4675,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 148,
+            "h": 52
+          }
+        },
+        "innerRegion": {
+          "w": 6160,
+          "changed": 1294,
+          "ratio": 0.2101,
+          "maxDelta": 228,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 140,
+            "h": 44
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "3277d6",
+            "count": 649
+          },
+          {
+            "hex": "0f5e8c",
+            "count": 336
+          },
+          {
+            "hex": "3c7dd8",
+            "count": 13
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 1496 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "type": "date",
+      "ariaLabel": "结束日期",
+      "seqIndex": 7,
+      "focus": false,
+      "focusVisible": false,
+      "shadowRootClosed": true,
+      "outlineStyle": "none",
+      "outlineWidth": "3px",
+      "outlineOffset": "0px",
+      "outlineColor": "rgb(33, 31, 27)",
+      "outline": "none 3px offset 0px",
+      "ringVisible": false,
+      "rect": {
+        "x": 182,
+        "y": 186,
+        "w": 140,
+        "h": 44
+      },
+      "tabIndex": 10,
+      "isNativeComposite": true,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 3200,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "innerRegion": {
+          "w": 6160,
+          "changed": 144,
+          "ratio": 0.0234,
+          "maxDelta": 235,
+          "changedBBox": {
+            "x": 108,
+            "y": 12,
+            "w": 20,
+            "h": 20
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "101010",
+            "count": 144
+          }
+        ]
+      },
+      "outerRingVisible": false,
+      "innerIndicatorVisible": true,
+      "verdict": "native-composite-internal-indicator-visible-host-focus-lost",
+      "isTrueDefect": false,
+      "note": "原生复合控件（type='date'）的内部停靠点：宿主 input 的 :focus 为 false（真焦点已交给 UA shadow root 内部的 picker 控件），外层 :focus-visible 不命中（无外层环），但控件内部变化 144 像素、最大色差 235，内部主色 [{'hex': '101010', 'count': 144}] —— Chrome 在内部控件上画了自己的焦点指示，用户看得见焦点。注意：同一控件的另一个停靠点（:focus-visible 命中）外层环正常可见，焦点并未丢失。"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 8,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 14,
+        "y": 238,
+        "w": 48,
+        "h": 44
+      },
+      "tabIndex": 11,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1728,
+          "changed": 432,
+          "ratio": 0.25,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 56,
+            "h": 52
+          }
+        },
+        "innerRegion": {
+          "w": 2112,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "topColorsInsideAfter": []
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": false,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 432 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 9,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 70,
+        "y": 238,
+        "w": 97,
+        "h": 44
+      },
+      "tabIndex": 12,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 2512,
+          "changed": 628,
+          "ratio": 0.25,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -4,
+            "y": -4,
+            "w": 105,
+            "h": 52
+          }
+        },
+        "innerRegion": {
+          "w": 4268,
+          "changed": 0,
+          "ratio": 0.0,
+          "maxDelta": 0,
+          "changedBBox": null
+        },
+        "topColorsInsideAfter": []
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": false,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 628 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 10,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 252,
+        "y": 336,
+        "w": 82,
+        "h": 44
+      },
+      "tabIndex": 13,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 2272,
+          "changed": 791,
+          "ratio": 0.3482,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -8,
+            "y": -8,
+            "w": 98,
+            "h": 56
+          }
+        },
+        "innerRegion": {
+          "w": 3608,
+          "changed": 850,
+          "ratio": 0.2356,
+          "maxDelta": 147,
+          "changedBBox": {
+            "x": 0,
+            "y": 8,
+            "w": 82,
+            "h": 22
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "fbfaf7",
+            "count": 429
+          },
+          {
+            "hex": "eae9e6",
+            "count": 29
+          },
+          {
+            "hex": "9a9892",
+            "count": 21
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 791 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "summary",
+      "cls": "panel-head",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 11,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 15,
+        "y": 316,
+        "w": 335,
+        "h": 84
+      },
+      "tabIndex": 14,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 6960,
+          "changed": 4417,
+          "ratio": 0.6346,
+          "maxDelta": 232,
+          "changedBBox": {
+            "x": -4,
+            "y": -8,
+            "w": 343,
+            "h": 100
+          }
+        },
+        "innerRegion": {
+          "w": 28140,
+          "changed": 7396,
+          "ratio": 0.2628,
+          "maxDelta": 216,
+          "changedBBox": {
+            "x": 0,
+            "y": 6,
+            "w": 334,
+            "h": 78
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "fbfaf7",
+            "count": 4726
+          },
+          {
+            "hex": "e4e1d8",
+            "count": 327
+          },
+          {
+            "hex": "211f1b",
+            "count": 230
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 4417 像素、最大色差 232 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "summary",
+      "cls": "panel-head",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 20,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 15,
+        "y": 418,
+        "w": 335,
+        "h": 53
+      },
+      "tabIndex": 15,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 6464,
+          "changed": 3247,
+          "ratio": 0.5023,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": -7,
+            "y": -8,
+            "w": 349,
+            "h": 69
+          }
+        },
+        "innerRegion": {
+          "w": 17755,
+          "changed": 4449,
+          "ratio": 0.2506,
+          "maxDelta": 220,
+          "changedBBox": {
+            "x": 0,
+            "y": 1,
+            "w": 335,
+            "h": 52
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "fbfaf7",
+            "count": 2022
+          },
+          {
+            "hex": "e4e1d8",
+            "count": 323
+          },
+          {
+            "hex": "211f1b",
+            "count": 315
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 3247 像素、最大色差 236 —— 用户看得见焦点。"
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "type": "",
+      "ariaLabel": "",
+      "seqIndex": 26,
+      "focus": true,
+      "focusVisible": true,
+      "shadowRootClosed": true,
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineOffset": "2px",
+      "outlineColor": "rgb(15, 94, 140)",
+      "outline": "solid 2px offset 2px",
+      "ringVisible": true,
+      "rect": {
+        "x": 35,
+        "y": 543,
+        "w": 40,
+        "h": 42
+      },
+      "tabIndex": 16,
+      "isNativeComposite": false,
+      "pixelDiff": {
+        "outerRegion": {
+          "w": 1568,
+          "changed": 1154,
+          "ratio": 0.736,
+          "maxDelta": 236,
+          "changedBBox": {
+            "x": -8,
+            "y": -8,
+            "w": 56,
+            "h": 58
+          }
+        },
+        "innerRegion": {
+          "w": 1680,
+          "changed": 706,
+          "ratio": 0.4202,
+          "maxDelta": 218,
+          "changedBBox": {
+            "x": 0,
+            "y": 0,
+            "w": 40,
+            "h": 42
+          }
+        },
+        "topColorsInsideAfter": [
+          {
+            "hex": "fbfaf7",
+            "count": 469
+          },
+          {
+            "hex": "b2b1ad",
+            "count": 15
+          },
+          {
+            "hex": "3a3833",
+            "count": 14
+          }
+        ]
+      },
+      "outerRingVisible": true,
+      "innerIndicatorVisible": true,
+      "verdict": "outer-ring-visible",
+      "isTrueDefect": false,
+      "note": "外层全局 :focus-visible 焦点环已画出（outline 计算值 solid 2px offset 2px），外部区域变化 1154 像素、最大色差 236 —— 用户看得见焦点。"
+    }
+  ]
+}
