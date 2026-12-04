@@ -29,6 +29,7 @@ import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
+import { CLOSE_NOTE_CHIPS, pushCloseNote, readCloseNotes } from '../utils/closeNotes'
 import { TICKET_STATE, describe, fmtDuration } from '../utils/format'
 import { useLiveRefresh } from '../composables/useLiveRefresh'
 
@@ -221,6 +222,9 @@ function cancelAck() {
   undoAck.value.show = false
 }
 
+/** 处置快捷片：最近 5 条去重说明，弹窗内最多渲染 4 个（T17）。 */
+const recentNotes = ref([])
+
 async function confirmClose() {
   const row = closeTarget.value
   if (!row || busy.value) return
@@ -230,6 +234,8 @@ async function confirmClose() {
   try {
     await api.post(`/api/tickets/${row.id}/close`, { note })
     toastOk(`工单 #${row.id} 已关闭`)
+    // 关单成功后才写快捷片（失败的说明不应被复用）
+    recentNotes.value = pushCloseNote(note).slice(0, CLOSE_NOTE_CHIPS)
     closeTarget.value = null
     closeNote.value = ''
     await load()
@@ -243,6 +249,12 @@ async function confirmClose() {
 function openClose(row) {
   closeTarget.value = row
   closeNote.value = ''
+  recentNotes.value = readCloseNotes().slice(0, CLOSE_NOTE_CHIPS)
+}
+
+/** 点击快捷片 = 填入处置说明，不额外占一次主任务步骤（M 仍为 3）。 */
+function useRecentNote(text) {
+  closeNote.value = text
 }
 
 function resetFilters() {
@@ -410,7 +422,18 @@ onMounted(load)
       <template #extra>
         <div class="field">
           <label for="ticket-close-note">处置说明（必填，会写进工单备注与审计）</label>
-          <input id="ticket-close-note" v-model="closeNote" class="input" placeholder="例：更换 DS18B20 探头后恢复" />
+          <!-- T17 处置快捷片：首次为空不渲染；最多 4 个；点击即填入 -->
+          <div v-if="recentNotes.length" class="chips" role="group" aria-label="快捷处置说明">
+            <button
+              v-for="note in recentNotes" :key="note" type="button" class="chip"
+              :disabled="busy === String(closeTarget?.id)"
+              @click="useRecentNote(note)"
+            >{{ note }}</button>
+          </div>
+          <textarea
+            id="ticket-close-note" v-model="closeNote" class="input"
+            rows="3" placeholder="例：更换 DS18B20 探头后恢复"
+          ></textarea>
         </div>
       </template>
     </ConfirmDialog>
@@ -422,6 +445,17 @@ onMounted(load)
 
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 处置快捷片（T17）：高 ≥32px（<768 ≥44px），与输入框同圆角 */
+.chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.chip {
+  max-width: 100%; min-height: 32px; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--text);
+  font-size: var(--fs-1); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chip:active { opacity: 0.78; }
+@media (max-width: 767px) { .chip { min-height: 44px; } }
 .seg {
   display: inline-flex;
   flex-wrap: wrap;
