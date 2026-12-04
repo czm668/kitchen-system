@@ -216,7 +216,7 @@ body {
 }
 
 a { color: var(--accent-ink); text-decoration: none; }
-a:hover { text-decoration: underline; }
+
 
 h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -0.015em; }
 /* 标题均衡换行：多行时每行长度接近，不会最后一行孤零零挂一个词 */
@@ -473,7 +473,7 @@ body:not([data-nav]) .content .chans > * {
   inset: -5px;
   border-radius: var(--radius);
 }
-.btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+
 .btn:active { transform: translateY(0.5px) scale(0.99); }
 .btn[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 
@@ -483,7 +483,7 @@ body:not([data-nav]) .content .chans > * {
   color: #fff;
   box-shadow: 0 1px 2px rgba(15, 94, 140, 0.24);
 }
-.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
 
 .btn.danger {
   background: var(--danger-soft);
@@ -491,10 +491,10 @@ body:not([data-nav]) .content .chans > * {
   color: var(--danger-ink);
   font-weight: 600;
 }
-.btn.danger:hover { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+
 
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
-.btn.ghost:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+
 
 .btn.sm { height: 30px; padding: 0 11px; font-size: var(--fs-1); }
 .btn.block { width: 100%; }
@@ -545,7 +545,7 @@ body:not([data-nav]) .content .chans > * {
   width: 100%;
 }
 .input::placeholder { color: var(--muted); }
-.input:hover, .select:hover { border-color: var(--line); background: var(--surface-1); }
+
 .input:focus, .select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -624,7 +624,7 @@ body:not([data-nav]) .content .chans > * {
   font-size: var(--fs-2);
 }
 .table tbody tr { transition: background var(--dur-1) var(--ease-out); }
-.table tbody tr:hover { background: var(--surface-2); }
+
 .table tbody tr:last-child td { border-bottom: none; }
 .table td.num, .table th.num { text-align: right; }
 /* 数值列统一等宽数字：读数刷新时小数点不左右抖 */
@@ -672,8 +672,7 @@ body:not([data-nav]) .content .chans > * {
     background: var(--surface-1);
   }
   .table.cards tr:last-child { margin-bottom: 0; }
-  /* 卡片上不再有 hover 变色：整块变色会让人以为「整张卡可点」 */
-  .table.cards tbody tr:hover { background: var(--surface-1); }
+
   .table.cards td {
     /* 用 block + 绝对定位的标签，而不是 grid：一个格子里常有多个子元素
        （内容 + 指标名、状态 + 「超时」、金额 + 备注），grid 会把它们挤进
@@ -752,7 +751,7 @@ body:not([data-nav]) .content .chans > * {
   background: var(--line); border-radius: 6px;
   border: 3px solid transparent; background-clip: padding-box;
 }
-.scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+
 .scroll::-webkit-scrollbar-track { background: transparent; }
 
 /* ---------------------------------------------------------------- 骨架 */
@@ -1032,4 +1031,54 @@ body:not([data-nav]) .content .chans > * {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/* ============================================================================
+   指针能力分层（契约 §9.1 第 12 项 / §13-3）
+   ----------------------------------------------------------------------------
+   契约原文：「所有 :hover 样式必须包在 @media (hover:hover) 内，否则不通过」。
+   原因不是洁癖：移动端浏览器在点按后会给元素补一个「粘滞 hover」，
+   用户点完一个按钮，那个按钮会一直保持 hover 样式，看起来像被选中了。
+
+   但只包 hover 是不够的——触摸设备没有 hover，控件就彻底没有反馈了
+   （等于把问题从桌面挪到手机）。所以每条 hover 规则都配一条
+   @media (pointer: coarse) 下的 :active 等价规则：按下时给同样的视觉，
+   松手即消失，正好是触摸端该有的「按压反馈」。
+
+   :active 与原来零散写在各处的 `opacity: .78` 按压提示并存不打架：
+   opacity 是叠加层，颜色/边框是状态层。
+   ========================================================================== */
+
+/* --- 悬停（仅真实指针设备）--- */
+@media (hover: hover) {
+  a:hover { text-decoration: underline; }
+
+  .btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn.danger:hover { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+  .btn.ghost:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+
+  .input:hover, .select:hover { border-color: var(--line); background: var(--surface-1); }
+
+  .table tbody tr:hover { background: var(--surface-2); }
+  .table.cards tbody tr:hover { background: var(--surface-1); }
+
+  .scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+}
+
+/* --- 按压（仅触摸设备）：与上面同款视觉，替代触摸端不存在的 hover --- */
+@media (pointer: coarse) {
+  a:active { text-decoration: underline; }
+
+  .btn:active {
+    background: var(--surface-2); border-color: var(--line); color: var(--text);
+    transform: translateY(0.5px) scale(0.99);
+  }
+  .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+  .btn.danger:active { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+  .btn.ghost:active { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+
+  .input:active, .select:active { border-color: var(--line); background: var(--surface-1); }
+
+  .table tbody tr:active { background: var(--surface-2); }
 }

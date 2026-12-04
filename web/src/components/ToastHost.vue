@@ -33,7 +33,7 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   display: flex;
   flex-direction: column;
   gap: 9px;
-  z-index: 95;
+  z-index: var(--z-toast-top);
   pointer-events: none;
 }
 /* 左侧 3px 色条 + 中性卡片底：一排三条 toast 同时出现时，只有色条在竞争注意力 */
@@ -70,8 +70,13 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   display: flex;
   border-radius: 4px;
   flex: none;
+}@media (hover: hover) {
+  .close:hover { color: var(--text); background: var(--surface-2); }
 }
-.close:hover { color: var(--text); background: var(--surface-2); }
+@media (pointer: coarse) {
+  .close:active { color: var(--text); background: var(--surface-2); }
+}
+
 
 /* 显式列出属性，不写 `transition: all`：all 会把后续任何一次样式改动（哪怕
    是无关的 color）都挂上 220ms 的过渡，调试时很难判断"为什么这里也在动" */

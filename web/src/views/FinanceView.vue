@@ -578,8 +578,13 @@ onMounted(load)
   display: flex; flex-direction: column; gap: 6px;
   transition: box-shadow var(--dur-1) var(--ease-out);
 }
-:root[data-theme="dark"] .kpi { border-color: var(--line); }
-.kpi:hover { box-shadow: var(--shadow-float); }
+:root[data-theme="dark"] .kpi { border-color: var(--line); }@media (hover: hover) {
+  .kpi:hover { box-shadow: var(--shadow-float); }
+}
+@media (pointer: coarse) {
+  .kpi:active { box-shadow: var(--shadow-float); }
+}
+
 .kpi.negative .kpi-num { color: var(--danger-ink); }
 .kpi-num {
   font-size: 26px; font-weight: 640; letter-spacing: -0.03em;
@@ -618,8 +623,13 @@ onMounted(load)
   border: none; background: none; color: var(--muted); cursor: pointer;
   min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-1); font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .segmented button:hover { color: var(--text); }
 }
-.segmented button:hover { color: var(--text); }
+@media (pointer: coarse) {
+  .segmented button:active { color: var(--text); }
+}
+
 .segmented button.active {
   background: var(--surface-1); color: var(--text);
   box-shadow: var(--shadow-float); font-weight: 600;

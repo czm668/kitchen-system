@@ -392,8 +392,13 @@ onMounted(() => {
   color: var(--muted);
   cursor: pointer;
   transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .theme-toggle:hover { color: var(--text); border-color: var(--line); }
 }
-.theme-toggle:hover { color: var(--text); border-color: var(--line); }
+@media (pointer: coarse) {
+  .theme-toggle:active { color: var(--text); border-color: var(--line); }
+}
+
 
 .demo-banner {
   display: flex;
@@ -456,8 +461,13 @@ onMounted(() => {
   color: var(--muted);
   cursor: pointer;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .pwd-toggle:hover { background: var(--surface-2); color: var(--muted); }
 }
-.pwd-toggle:hover { background: var(--surface-2); color: var(--muted); }
+@media (pointer: coarse) {
+  .pwd-toggle:active { background: var(--surface-2); color: var(--muted); }
+}
+
 .pwd-toggle[disabled] { opacity: 0.4; cursor: not-allowed; }
 
 .error {
@@ -531,13 +541,23 @@ onMounted(() => {
   text-align: left;
   transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
-.demo-row + .demo-row { border-top: 1px solid var(--line); }
-/* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
+.demo-row + .demo-row { border-top: 1px solid var(--line); }@media (hover: hover) {
+  /* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
    一根 2px 竖条，键盘用户看不出自己在哪一行。 */
 .demo-row:hover {
   background: var(--surface-1);
   box-shadow: var(--shadow-float), inset 2px 0 0 var(--accent);
 }
+}
+@media (pointer: coarse) {
+  /* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
+   一根 2px 竖条，键盘用户看不出自己在哪一行。 */
+.demo-row:active {
+  background: var(--surface-1);
+  box-shadow: var(--shadow-float), inset 2px 0 0 var(--accent);
+}
+}
+
 .demo-row:focus-visible {
   background: var(--surface-1);
   box-shadow: inset 2px 0 0 var(--accent);

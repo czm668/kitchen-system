@@ -90,6 +90,13 @@ function toLocalTime(v) {
 const fieldErrors = reactive({ inspect: '', test: '' })
 function clearFieldErrors() { fieldErrors.inspect = ''; fieldErrors.test = '' }
 
+/* 契约 §13-9 + 复审 P1-2 裁决：「未选卡号就点复核」属**字段级缺值**，
+   不是服务端拒绝，必须 inline 挂在对应控件下——toast 只能告诉用户
+   「出事了」，说不出是哪个控件缺值，用户只能猜。
+   toast 保留给服务端拒绝（权限不足 / 状态冲突 / 复核未通过）。 */
+const cardErrors = reactive({ reviewer: '', scan: '' })
+function clearCardErrors() { cardErrors.reviewer = ''; cardErrors.scan = '' }
+
 /** 契约 §7.2：建议值用本地日期 + 序号，避免手输；并发重号由后端 inline 报错。 */
 function suggestNo(prefix) {
   const d = new Date()
@@ -196,9 +203,11 @@ async function load({ silent = false } = {}) {
 
 async function review(row) {
   if (!reviewerCard.value) {
-    toastWarn('请先选择复核组长的卡号')
+    // inline 字段级报错（挂在复核人卡号 select 下），不用 toast
+    cardErrors.reviewer = '请先选择复核组长的卡号'
     return
   }
+  cardErrors.reviewer = ''
   busy.value = row.staff_id
   try {
     const data = await api.post('/api/morning/review', {
@@ -218,9 +227,11 @@ async function review(row) {
 
 async function scan() {
   if (!scanCard.value) {
-    toastWarn('请先选择要自检的卡号')
+    // 同上：inline 挂在自检卡号 select 下
+    cardErrors.scan = '请先选择要自检的卡号'
     return
   }
+  cardErrors.scan = ''
   scanning.value = true
   try {
     const data = await api.post('/api/admission/scan', {
@@ -413,11 +424,13 @@ onBeforeUnmount(() => scope.invalidate())
           >{{ item.label }}</button>
         </div>
         <div class="row">
-          <select v-if="leads.length" v-model="reviewerCard" class="select mini">
+          <select v-if="leads.length" v-model="reviewerCard" class="select mini"
+                  @change="cardErrors.reviewer = ''">
             <option v-for="lead in leads" :key="lead.id" :value="lead.card_uid">
               复核人：{{ lead.name }}
             </option>
           </select>
+          <span v-if="cardErrors.reviewer" class="field-error card-err">{{ cardErrors.reviewer }}</span>
           <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
             <Icon name="refresh" :size="12" />刷新
           </button>
@@ -434,13 +447,14 @@ onBeforeUnmount(() => scope.invalidate())
           <!-- 刷卡准入自检：与 TFT 走同一个 scan()，可以把现场那句话复现出来 -->
           <div class="scan">
             <span class="tiny muted">刷卡准入自检</span>
-            <select v-model="scanCard" class="select mini">
+            <select v-model="scanCard" class="select mini" @change="cardErrors.scan = ''">
               <option value="">选择要自检的卡</option>
               <option v-for="person in staff" :key="person.id" :value="person.card_uid || ''"
                       :disabled="!person.card_uid">
                 {{ person.name }}{{ person.card_uid ? '' : '（未绑卡）' }}
               </option>
             </select>
+            <span v-if="cardErrors.scan" class="field-error card-err">{{ cardErrors.scan }}</span>
             <select v-model="scanStation" class="select mini">
               <option value="">不指定工位</option>
               <option v-for="st in stationOptions" :key="st.id" :value="String(st.id)">
@@ -850,8 +864,13 @@ onBeforeUnmount(() => scope.invalidate())
 .linkbtn {
   border: none; background: none; color: var(--accent-ink); cursor: pointer;
   font-size: 12px; padding: 2px 4px;
+}@media (hover: hover) {
+  .linkbtn:hover { text-decoration: underline; }
 }
-.linkbtn:hover { text-decoration: underline; }
+@media (pointer: coarse) {
+  .linkbtn:active { text-decoration: underline; }
+}
+
 .trace-form {
   margin-top: 8px; padding: 12px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--surface-1);
@@ -872,6 +891,14 @@ onBeforeUnmount(() => scope.invalidate())
   font-size: var(--fs-1); cursor: pointer;
 }
 .field-error { display: block; margin-top: var(--sp-1); font-size: var(--fs-1); color: var(--danger-ink); }
+/* 卡号缺失提示：紧贴对应的 select 右侧（inline，契约 §13-9）。
+   用 --sp-2 间距和 select 分开，不叠在一起读。 */
+.card-err {
+  margin-top: 0;
+  align-self: center;
+  white-space: nowrap;
+  color: var(--danger-ink);
+}
 .qual-group { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); margin: 0; }
 .qual-group legend { font-size: var(--fs-1); color: var(--muted); padding: 0 var(--sp-1); }
 .qual-item { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 44px; margin-right: var(--sp-3); font-size: var(--fs-2); cursor: pointer; }

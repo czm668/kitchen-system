@@ -448,8 +448,13 @@ onBeforeUnmount(() => {
   font-size: var(--fs-1);
   font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .seg-btn:hover { color: var(--text); }
 }
-.seg-btn:hover { color: var(--text); }
+@media (pointer: coarse) {
+  .seg-btn:active { color: var(--text); }
+}
+
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 
 /* 右栏 268px 装不下「菜名 + 编码 + 时长 + 沽清按钮」，字号上调后必须放量 */
@@ -478,8 +483,13 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line); background: var(--surface-1);
   color: var(--text); font-size: var(--fs-3); line-height: 1;
   cursor: pointer; border-radius: var(--radius);
+}@media (hover: hover) {
+  .more-btn:hover { background: var(--surface-2); }
 }
-.more-btn:hover { background: var(--surface-2); }
+@media (pointer: coarse) {
+  .more-btn:active { background: var(--surface-2); }
+}
+
 .more-btn:active { opacity: 0.78; }
 .more-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
 .more-menu {
@@ -496,8 +506,13 @@ onBeforeUnmount(() => {
   border: none; background: none; color: var(--text);
   font-size: var(--fs-2); text-align: left; cursor: pointer;
   border-radius: var(--radius);
+}@media (hover: hover) {
+  .more-menu button:hover { background: var(--surface-2); }
 }
-.more-menu button:hover { background: var(--surface-2); }
+@media (pointer: coarse) {
+  .more-menu button:active { background: var(--surface-2); }
+}
+
 .more-menu button:active { opacity: 0.78; }
 .more-menu button[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 

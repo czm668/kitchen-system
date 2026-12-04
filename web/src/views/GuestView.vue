@@ -652,8 +652,13 @@ onMounted(load)
 @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 
 .row-item { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
-.row-item:last-child { border-bottom: none; }
-.row-item:hover { background: var(--surface-2); }
+.row-item:last-child { border-bottom: none; }@media (hover: hover) {
+  .row-item:hover { background: var(--surface-2); }
+}
+@media (pointer: coarse) {
+  .row-item:active { background: var(--surface-2); }
+}
+
 .row-item.active { background: var(--accent-soft); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }

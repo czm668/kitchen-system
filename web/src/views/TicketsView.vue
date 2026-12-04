@@ -440,8 +440,13 @@ onMounted(load)
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .seg-btn:hover { color: var(--text); }
 }
-.seg-btn:hover { color: var(--text); }
+@media (pointer: coarse) {
+  .seg-btn:active { color: var(--text); }
+}
+
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .toolbar .input.sm { width: 180px; }
 .repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }

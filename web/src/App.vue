@@ -592,8 +592,13 @@ watch(signedIn, (signed) => {
   font-size: var(--fs-2);
   font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .nav-item:hover { background: var(--surface-2); color: var(--text); }
 }
-.nav-item:hover { background: var(--surface-2); color: var(--text); }
+@media (pointer: coarse) {
+  .nav-item:active { background: var(--surface-2); color: var(--text); }
+}
+
 /* 选中态：浅蓝底 + 左侧 2.5px 竖条。竖条比整块染色更容易在余光里定位。 */
 .nav-item.active {
   background: var(--accent-soft);

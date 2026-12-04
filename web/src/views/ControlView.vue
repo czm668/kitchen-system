@@ -1666,8 +1666,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 .threshold-table .input.xs.short { width: 58px; }
-.threshold-table .input.xs.lv { width: 44px; text-align: center; }
-.threshold-table .input.xs:hover { border-color: var(--line); background: var(--surface-1); }
+.threshold-table .input.xs.lv { width: 44px; text-align: center; }@media (hover: hover) {
+  .threshold-table .input.xs:hover { border-color: var(--line); background: var(--surface-1); }
+}
+@media (pointer: coarse) {
+  .threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }
+}
+
 .threshold-table .input.xs:focus {
   border-color: var(--accent);
   background: var(--surface-1);
@@ -1727,8 +1732,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
     background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
 .tier-tab b { font-size: var(--fs-2); color: var(--text); }
-.tier-tab .tag { position: absolute; top: 9px; right: 10px; }
-.tier-tab:hover { border-color: var(--line); color: var(--text); }
+.tier-tab .tag { position: absolute; top: 9px; right: 10px; }@media (hover: hover) {
+  .tier-tab:hover { border-color: var(--line); color: var(--text); }
+}
+@media (pointer: coarse) {
+  .tier-tab:active { border-color: var(--line); color: var(--text); }
+}
+
 .tier-tab.on {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-line);
@@ -1818,8 +1828,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   color: var(--text);
   text-align: left;
   transition: background var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .group-toggle:hover { background: var(--surface-2); }
 }
-.group-toggle:hover { background: var(--surface-2); }
+@media (pointer: coarse) {
+  .group-toggle:active { background: var(--surface-2); }
+}
+
 .caret {
   flex: none;
   color: var(--muted);
