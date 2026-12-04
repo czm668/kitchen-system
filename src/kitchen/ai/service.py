@@ -241,13 +241,40 @@ class AiService:
 
 
 # ---------------------------------------------------------------- 模块级便捷函数
+#: 这几个状态下的 rule 输出是**设计路径**（离线可用），不是降级。
+_DESIGN_OFFLINE_STATES = frozenset({"UNCONFIGURED", "PREFLIGHT", "OFFLINE_RULE"})
+
+
+def _answer_path(result: AiResult, provider: Any) -> tuple[str, bool]:
+    """把「实际走哪条路径」与「是否降级」拆成两个语义（B1）。
+
+    - `mode`：`llm` = 本次由在线模型产出；`rule` = 由本地规则/检索产出。
+    - `degraded`：只有「预期用 llm 但失败」（DEGRADED / CIRCUIT_OPEN）才为真。
+      UNCONFIGURED / PREFLIGHT 走 RuleProvider 是设计路径，必须为 false；
+      纯离线 RuleProvider 同理。在线灰度分流走规则也不属于降级。
+    """
+    mode = "llm" if result.mode == "live" else "rule"
+    state = ""
+    status = getattr(provider, "status", None)
+    if callable(status):
+        try:
+            state = str((status() or {}).get("state") or "")
+        except Exception:  # pragma: no cover - 诊断接口异常不能拖垮回答
+            state = ""
+    expected_llm = getattr(provider, "mode", "rule") == "live"
+    failed = result.mode != "live" and bool(result.degraded_reason)
+    degraded = expected_llm and failed and state not in _DESIGN_OFFLINE_STATES
+    return mode, degraded
+
+
 def _rag_fields(svc: AiService, scenario: str,
                 facts: Mapping[str, Any], result: AiResult) -> dict[str, Any]:
-    """合规问答的引用契约与离线降级（A3/A4/A6）。
+    """合规问答的引用契约与离线降级（A3/A4/A6/B1）。
 
     - 有命中：结论句只复述 `citations` 里的原文，模型自由文本不进入事实层；
     - 无命中：明确“知识库无依据”，清空可执行方案，绝不给出无依据结论；
-    - provider 不可用：答案来自本地检索 + 模板，显式标 `degraded`。
+    - provider 不可用：答案来自本地检索 + 模板，显式标 `degraded`；
+    - 正常离线（UNCONFIGURED / PREFLIGHT / RuleProvider）不标降级。
     """
     if scenario != "compliance_qa":
         return {}
@@ -255,10 +282,12 @@ def _rag_fields(svc: AiService, scenario: str,
     question = str(facts.get("question") or "")
     rag = answer_compliance_question(question)
     record_hits(svc.state, question, rag)
-    degraded = result.mode != "live" or bool(result.degraded_reason)
+    answer_mode, degraded = _answer_path(result, svc.provider)
     fields: dict[str, Any] = {
         "citations": rag["citations"],
         "grounded": rag["grounded"],
+        # 回答层统一用 llm/rule 表达实际路径；其余场景沿用 AiResult 的 live/rule。
+        "mode": answer_mode,
         "answer_mode": rag["answer_mode"],
         "degraded": degraded,
         "summary": rag["summary"],

@@ -383,6 +383,8 @@ def event_from_receipt(*, scenario: str, advice: Mapping[str, Any],
             policy = "ALLOW"
     actions = execution.get("actions") or []
     receipts = [row for row in actions if isinstance(row, Mapping)]
+    # 回答层把实际路径统一写成 llm/rule；既有场景仍可能是 live/rule。
+    path_mode = str(advice.get("mode") or "")
     work_order_id = str(execution.get("work_order_id") or
                         (execution.get("tickets") or [""])[0])
     digest = proposal_digest(proposal or advice.get("proposal") or {})
@@ -398,13 +400,13 @@ def event_from_receipt(*, scenario: str, advice: Mapping[str, Any],
         "audit_id": str(execution.get("audit_id") or ""),
         "work_order_id": work_order_id,
         "actor": actor,
-        "mode": str(advice.get("mode") or ""),
+        "mode": path_mode,
         "model": str(advice.get("model") or ""),
         "degraded_reason": str(advice.get("degraded_reason") or
                                ("fallback_used" if fallback else "")),
         "rollback_of": str(execution.get("rollback_of") or ""),
-        "llm_call": str(advice.get("mode") or "") == "live",
-        "rule_hit": str(advice.get("mode") or "") == "rule",
+        "llm_call": path_mode in ("live", "llm"),
+        "rule_hit": path_mode == "rule",
         "auto_executed": (bool(execution.get("executed")) and policy == "ALLOW"
                           and not bool(execution.get("manual_confirmed"))),
         "human_intervention": bool(execution.get("manual_confirmed")) or

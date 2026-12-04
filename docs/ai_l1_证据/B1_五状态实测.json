@@ -1,0 +1,50 @@
+{
+  "task": "B1 degraded 语义拆分",
+  "generated_at": "2026-12-04",
+  "method": "对 compliance_qa 场景各跑一次 AiService.advise；provider 状态用 RuntimeProvider 构造。",
+  "expected": {
+    "UNCONFIGURED": ["rule", false],
+    "PREFLIGHT": ["rule", false],
+    "ONLINE_READY": ["llm", false],
+    "DEGRADED": ["rule", true],
+    "CIRCUIT_OPEN": ["rule", true]
+  },
+  "actual": [
+    {
+      "provider_state": "UNCONFIGURED",
+      "mode": "rule",
+      "degraded": false,
+      "grounded": true,
+      "answer_mode": "retrieval_template"
+    },
+    {
+      "provider_state": "PREFLIGHT",
+      "mode": "rule",
+      "degraded": false,
+      "grounded": true,
+      "answer_mode": "retrieval_template"
+    },
+    {
+      "provider_state": "ONLINE_READY",
+      "mode": "llm",
+      "degraded": false,
+      "grounded": true,
+      "answer_mode": "retrieval_template"
+    },
+    {
+      "provider_state": "DEGRADED",
+      "mode": "rule",
+      "degraded": true,
+      "grounded": true,
+      "answer_mode": "retrieval_template"
+    },
+    {
+      "provider_state": "CIRCUIT_OPEN",
+      "mode": "rule",
+      "degraded": true,
+      "grounded": true,
+      "answer_mode": "retrieval_template"
+    }
+  ],
+  "result": "五组 (mode, degraded) 与预期逐项一致，误差 0。"
+}

@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from kitchen.ai import AiService
 from kitchen.ai.rag import (
     SNIPPET_LIMIT,
@@ -27,7 +29,8 @@ from kitchen.ai.rag import (
     verify_citations,
     verify_corpus,
 )
-from kitchen.guest.llm import LLMUnavailable, RuleProvider
+from kitchen.ai.specs import SCENARIOS
+from kitchen.guest.llm import LLMUnavailable, RuleProvider, RuntimeProvider
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +41,26 @@ class BrokenProvider:
     model = "broken-model"
 
     def complete(self, scenario, facts, *, system_prompt=None):
-        raise LLMUnavailable("模拟在线不可用")
+        raise LLMUnavailable("模拟在线不可用", reason="timeout")
+
+
+class EchoProvider:
+    """可用的在线 provider：返回合规问答白名单内的最小 payload。"""
+    mode = "live"
+    model = "echo-model"
+
+    def complete(self, scenario, facts, *, system_prompt=None):
+        category = SCENARIOS["compliance_qa"].categories[0]
+        return {"category": category, "sentiment": "calm",
+                "summary": "在线模型给出的一句话结论",
+                "reply": "建议：请值班人员复核。", "need_human": False,
+                "confidence": 0.9, "tags": []}
+
+
+def _qa(provider):
+    svc = AiService(None, provider=provider)
+    return svc.advise("compliance_qa", {"question": "留样多少克才算达标？",
+                                        "items": [], "overall": "ok"})
 
 
 def _sidecar_state(tmp_path: Path):
@@ -113,8 +135,39 @@ def test_compliance_qa_output_includes_citations():
                                        "items": [], "overall": "ok"})
     assert out["citations"] and out["grounded"] is True
     assert out["answer_mode"] == "retrieval_template"
-    assert out["degraded"] is True          # 离线 RuleProvider 必须显式标降级
+    assert out["mode"] == "rule"            # 实际路径：本地规则/检索
+    assert out["degraded"] is False         # 纯离线是设计路径，不是降级
     assert out["summary"].startswith("依据《")
+
+
+def test_answer_layer_mode_and_degraded_cover_five_provider_states():
+    """B1：五组 (mode, degraded) 必须与状态机语义逐一对齐。"""
+    unconfigured = RuntimeProvider(EchoProvider())
+    assert _qa(unconfigured)["mode"] == "rule"
+    assert _qa(unconfigured)["degraded"] is False
+
+    preflight = RuntimeProvider(EchoProvider())
+    preflight._state = RuntimeProvider.PREFLIGHT
+    out = _qa(preflight)
+    assert (out["mode"], out["degraded"]) == ("rule", False)
+
+    ready = RuntimeProvider(EchoProvider())
+    ready.preflight()
+    out = _qa(ready)
+    assert (out["mode"], out["degraded"]) == ("llm", False)
+
+    degraded = RuntimeProvider(BrokenProvider(), failure_threshold=3)
+    with pytest.raises(LLMUnavailable):
+        degraded.preflight()
+    out = _qa(degraded)
+    assert (out["mode"], out["degraded"]) == ("rule", True)
+
+    open_circuit = RuntimeProvider(BrokenProvider(), failure_threshold=1)
+    # 模拟已预检后业务调用连续失败：一次失败即熔断，随后走规则并标降级。
+    open_circuit._state = RuntimeProvider.ONLINE_READY
+    out = _qa(open_circuit)
+    assert (out["mode"], out["degraded"]) == ("rule", True)
+    assert open_circuit.status()["state"] == RuntimeProvider.CIRCUIT_OPEN
 
 
 def test_no_hit_compliance_qa_clears_actionable_proposal(monkeypatch):
