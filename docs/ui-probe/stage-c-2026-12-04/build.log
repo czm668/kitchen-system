@@ -1,0 +1,53 @@
+﻿
+> kitchen-web@0.1.0 build
+> vite build
+
+vite v6.4.6 building for production...
+transforming...
+node.exe : 
+所在位置 行:1 字符: 1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+../fonts/noto-sans-sc-subset.woff2 referenced in ../fonts/noto-sans-sc-subset.woff2 didn't resolve at build time, it wi
+ll remain unchanged to be resolved at runtime
+
+../fonts/noto-serif-sc-subset.woff2 referenced in ../fonts/noto-serif-sc-subset.woff2 didn't resolve at build time, it 
+will remain unchanged to be resolved at runtime
+✓ 671 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                      4.12 kB │ gzip:   2.33 kB
+dist/assets/StateBlock-yxgJRTVG.css                  0.98 kB │ gzip:   0.39 kB
+dist/assets/StationsView-JoEk9V65.css                1.30 kB │ gzip:   0.49 kB
+dist/assets/EnvironmentView-e30WKPLC.css             1.52 kB │ gzip:   0.56 kB
+dist/assets/RecipesView-Beaw9GMP.css                 1.66 kB │ gzip:   0.62 kB
+dist/assets/ConfirmDialog-DNY2926r.css               1.87 kB │ gzip:   0.65 kB
+dist/assets/ComplianceCredentialView-2RqXW3Dv.css    2.51 kB │ gzip:   0.78 kB
+dist/assets/GuestView-DsyGsu8_.css                   3.09 kB │ gzip:   0.91 kB
+dist/assets/OrdersView-Cam9ti6u.css                  3.17 kB │ gzip:   0.94 kB
+dist/assets/FinanceView-z6h520KC.css                 3.30 kB │ gzip:   1.04 kB
+dist/assets/TicketsView-BRLDhed6.css                 4.13 kB │ gzip:   1.16 kB
+dist/assets/ComplianceView-CEtZzl2F.css              4.13 kB │ gzip:   1.12 kB
+dist/assets/AiView-Doys4TDf.css                      4.54 kB │ gzip:   1.17 kB
+dist/assets/ControlView-BpQ9kwCJ.css                 8.32 kB │ gzip:   1.85 kB
+dist/assets/index-BlSm8eJW.css                      59.15 kB │ gzip:  11.66 kB
+dist/assets/useLiveRefresh-CL_yd2tR.js               0.78 kB │ gzip:   0.47 kB
+dist/assets/StateBlock-BP6wvtFa.js                   1.35 kB │ gzip:   0.74 kB
+dist/assets/ConfirmDialog-C26xmqfy.js                3.67 kB │ gzip:   1.74 kB
+dist/assets/StationsView-Sn0YM1_W.js                 6.93 kB │ gzip:   3.43 kB
+dist/assets/EnvironmentView-BlOU0aLu.js              7.65 kB │ gzip:   3.85 kB
+dist/assets/OrdersView-BPwR4Ko3.js                  10.54 kB │ gzip:   4.52 kB
+dist/assets/ComplianceCredentialView-Ppmintsu.js    12.57 kB │ gzip:   4.79 kB
+dist/assets/TicketsView-DHom9J_f.js                 13.04 kB │ gzip:   5.72 kB
+dist/assets/RecipesView-Dw0tiMEu.js                 18.14 kB │ gzip:   6.34 kB
+dist/assets/FinanceView-YhV51KoU.js                 18.66 kB │ gzip:   6.98 kB
+dist/assets/AiView-DYZ6K3Db.js                      19.39 kB │ gzip:   7.65 kB
+dist/assets/GuestView-RnlmyGr_.js                   22.81 kB │ gzip:   8.02 kB
+dist/assets/ComplianceView-CIAABP4t.js              27.38 kB │ gzip:   8.47 kB
+dist/assets/ControlView-DsRXZlIU.js                 41.74 kB │ gzip:  15.01 kB
+dist/assets/index-gx9Bg3rJ.js                      162.48 kB │ gzip:  63.05 kB
+dist/assets/echarts-setup-BQVpsZv4.js              609.05 kB │ gzip: 207.57 kB
+✓ built in 4.61s
