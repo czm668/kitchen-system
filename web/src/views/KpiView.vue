@@ -22,6 +22,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
 import StatCard from '../components/StatCard.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import SafetyBand from '../components/SafetyBand.vue'
 import ThresholdBar from '../components/ThresholdBar.vue'
@@ -493,6 +494,8 @@ onBeforeUnmount(() => {
                 <span class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">
                   {{ item.ts ? fmtTime(item.ts) : '未采样' }}{{ item.stale ? ' · 已过期' : '' }}
                 </span>
+                <!-- T16：每个读数带可信度标记（实时/延迟/离线/模拟 + 文字） -->
+                <CredibilityDot :stale="item.stale" />
               </div>
               <div class="r-value num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></div>
               <!-- D2 量程条：契约 §5 规范化为 ThresholdBar（4px/surface-2/scaleX/2px刻线/无动效） -->

@@ -21,6 +21,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import UndoToast from '../components/UndoToast.vue'
 import { api } from '../api/client'
@@ -263,6 +264,7 @@ onMounted(load)
         <button type="button" class="seg-btn" :class="{ active: filter === 'all' }"
                 @click="filter = 'all'">全部 {{ totalCount ?? '—' }}</button>
       </div>
+      <CredibilityDot :stale="stale" />
       <span v-if="overdueCount" class="tag danger">
         <Icon name="alert" :size="11" />{{ overdueCount }} 张已超时，需升级
       </span>

@@ -21,6 +21,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import { live, telemetry, trippedGuards } from '../stores/live'
@@ -306,6 +307,7 @@ onBeforeUnmount(() => {
         <div class="legend-readout">
           <span v-for="id in group.metrics" :key="id" class="readout">
             <span class="tiny muted">{{ metaById[id]?.label || id }}</span>
+            <CredibilityDot :stale="!!metaById[id]?.stale" />
             <span class="mono bold">
               {{ fmt(metaById[id]?.v, { digits: id === 'gas_level' ? 3 : 1, fallback: '—' }) }}
               <span class="tiny muted">{{ metaById[id]?.unit }}</span>

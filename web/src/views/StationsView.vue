@@ -27,6 +27,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import { can } from '../stores/auth'
@@ -264,8 +265,11 @@ onBeforeUnmount(() => {
             {{ station.code }}
             <span class="panel-sub">{{ station.name || station.kind }}</span>
           </span>
-          <span class="tag" :class="describe(STATION_STATE, station.state).tone">
-            {{ describe(STATION_STATE, station.state).label }}
+          <span class="row">
+            <CredibilityDot />
+            <span class="tag" :class="describe(STATION_STATE, station.state).tone">
+              {{ describe(STATION_STATE, station.state).label }}
+            </span>
           </span>
         </div>
         <div class="panel-body">

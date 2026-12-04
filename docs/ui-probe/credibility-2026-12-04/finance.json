@@ -1,0 +1,534 @@
+{
+  "viewport": {
+    "w": 1440,
+    "h": 900,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": false,
+    "fine": true
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 1440,
+  "clientWidth": 1440,
+  "horizontalOverflow": false,
+  "bodyFontSize": 14,
+  "bodyLineHeight": "22.4px",
+  "interactiveInFirstScreen": 32,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "总览",
+      "aria": "总览",
+      "h": 34,
+      "top": 106
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "工位看板",
+      "aria": "工位看板",
+      "h": 34,
+      "top": 141
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "环境与设备",
+      "aria": "环境与设备",
+      "h": 34,
+      "top": 176
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "订单与调度",
+      "aria": "订单与调度",
+      "h": 34,
+      "top": 252
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "配方与工艺",
+      "aria": "配方与工艺",
+      "h": 34,
+      "top": 287
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "工单中心",
+      "aria": "工单中心",
+      "h": 34,
+      "top": 322
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "批次与资质",
+      "aria": "批次与资质",
+      "h": 34,
+      "top": 398
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "合规凭证",
+      "aria": "合规凭证",
+      "h": 34,
+      "top": 433
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item active",
+      "text": "经营账本",
+      "aria": "经营账本",
+      "h": 34,
+      "top": 509
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "客诉与画像",
+      "aria": "客诉与画像",
+      "h": 34,
+      "top": 544
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "多融合 AI",
+      "aria": "多融合 AI",
+      "h": 34,
+      "top": 579
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item risk",
+      "text": "远程控制与参数",
+      "aria": "远程控制与参数",
+      "h": 34,
+      "top": 614
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "切换到深色主题",
+      "h": 30,
+      "top": 20
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "退出登录",
+      "h": 30,
+      "top": 20
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 2 项受影",
+      "aria": "",
+      "h": 38,
+      "top": 71
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "今日",
+      "aria": "",
+      "h": 32,
+      "top": 134
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "text": "近 7 日",
+      "aria": "",
+      "h": 32,
+      "top": 134
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "近 30 日",
+      "aria": "",
+      "h": 32,
+      "top": 134
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "text": "",
+      "aria": "起始日期",
+      "h": 36,
+      "top": 132
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "text": "",
+      "aria": "结束日期",
+      "h": 36,
+      "top": 132
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "刷新",
+      "aria": "",
+      "h": 30,
+      "top": 135
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "text": "导出流水 CSV",
+      "aria": "",
+      "h": 30,
+      "top": 135
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "生成 / 刷新",
+      "aria": "",
+      "h": 30,
+      "top": 442
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "设置",
+      "aria": "",
+      "h": 30,
+      "top": 849
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "设置",
+      "aria": "",
+      "h": 30,
+      "top": 879
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "text": "",
+      "aria": "",
+      "h": 36,
+      "top": 832
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "text": "",
+      "aria": "",
+      "h": 36,
+      "top": 868
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "text": "全部",
+      "aria": "",
+      "h": 32,
+      "top": 822
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "营业收入",
+      "aria": "",
+      "h": 32,
+      "top": 822
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "食材成本",
+      "aria": "",
+      "h": 32,
+      "top": 822
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "补偿冲减",
+      "aria": "",
+      "h": 32,
+      "top": 822
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "text": "期间费用",
+      "aria": "",
+      "h": 32,
+      "top": 822
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item active",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item risk",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 38
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "h": 36
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "h": 36
+    },
+    {
+      "tag": "button",
+      "cls": "active",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "",
+      "h": 32
+    }
+  ],
+  "tabbar": null,
+  "sidebar": true,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 7,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 41,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [],
+  "credibility": {
+    "topbarCredCount": 1,
+    "topbarTagCount": 0,
+    "pageCredCount": 7,
+    "states": {
+      "live": 7,
+      "delayed": 0,
+      "offline": 0,
+      "simulated": 0
+    }
+  },
+  "occludedFocusRings": {
+    "count": 0,
+    "items": []
+  },
+  "route": "finance",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "nav-item",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

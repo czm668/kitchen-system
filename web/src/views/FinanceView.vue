@@ -19,6 +19,7 @@ import { api } from '../api/client'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime } from '../utils/format'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
 import { createRequestScope } from '../utils/requestScope'
 
@@ -330,32 +331,32 @@ onMounted(load)
       <!-- KPI -->
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="tiny muted">营业额（已上桌确认）</div>
+          <div class="tiny muted">营业额（已上桌确认）<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.revenue) }}</div>
           <div class="tiny muted">{{ overview.order_count || 0 }} 单 · 客单价 {{ money(overview.avg_ticket) }}</div>
         </div>
         <div class="kpi">
-          <div class="tiny muted">食材成本</div>
+          <div class="tiny muted">食材成本<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.food_cost) }}</div>
           <div class="tiny muted">手工 {{ overview.cost_coverage?.manual || 0 }} 条 / 估算 {{ overview.cost_coverage?.estimated || 0 }} 条</div>
         </div>
         <div class="kpi">
-          <div class="tiny muted">毛利</div>
+          <div class="tiny muted">毛利<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.gross) }}</div>
           <div class="tiny muted">毛利率 {{ pct(overview.gross_margin) }}</div>
         </div>
         <div class="kpi">
-          <div class="tiny muted">期间费用</div>
+          <div class="tiny muted">期间费用<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.overhead) }}</div>
           <div class="tiny muted">人工 / 房租 / 水电 / 其他</div>
         </div>
         <div class="kpi" :class="{ negative: Number(overview.net) < 0 }">
-          <div class="tiny muted">净利润</div>
+          <div class="tiny muted">净利润<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.net) }}</div>
           <div class="tiny muted">净利率 {{ pct(overview.net_margin) }}</div>
         </div>
         <div class="kpi">
-          <div class="tiny muted">补偿冲减</div>
+          <div class="tiny muted">补偿冲减<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.compensation) }}</div>
           <div class="tiny muted">重做损耗 {{ money(overview.redo_loss) }}</div>
         </div>

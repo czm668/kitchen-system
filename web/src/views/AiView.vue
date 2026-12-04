@@ -2,6 +2,7 @@
 /** AI 中枢：L1 只读，L2 按价签裁决；首屏零点击闭环。 */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api/client'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
@@ -313,9 +314,9 @@ onUnmounted(() => {
       <section v-if="burden" class="panel">
         <div class="head"><h2>人力负担</h2><span :class="['tag', burden.red_line?.triggered ? 'danger' : 'ok']">{{ burden.red_line?.triggered ? '红线触发，已请求回滚' : '未触红线' }}</span></div>
         <div class="metrics">
-          <span>真实模型调用 <b>{{ burden.base?.llm_calls }}</b></span><span>规则命中 <b>{{ burden.base?.rule_hits }}</b></span>
-          <span>提案 <b>{{ burden.base?.proposals }}</b></span><span>自动完成 <b>{{ burden.base?.auto_executed }}</b></span>
-          <span>人工介入 <b>{{ burden.base?.human_interventions }}</b></span><span>待办增量 <b>{{ burden.base?.pending_delta }}</b></span>
+          <span>真实模型调用 <b>{{ burden.base?.llm_calls }}</b><CredibilityDot /></span><span>规则命中 <b>{{ burden.base?.rule_hits }}</b><CredibilityDot /></span>
+          <span>提案 <b>{{ burden.base?.proposals }}</b><CredibilityDot /></span><span>自动完成 <b>{{ burden.base?.auto_executed }}</b><CredibilityDot /></span>
+          <span>人工介入 <b>{{ burden.base?.human_interventions }}</b><CredibilityDot /></span><span>待办增量 <b>{{ burden.base?.pending_delta }}</b><CredibilityDot /></span>
         </div>
         <p class="muted">自动完成率 {{ pct(burden.metrics?.automation_rate) }} · 人工介入率 {{ pct(burden.metrics?.human_intervention_rate) }} · 拒绝率 {{ pct(burden.metrics?.rejection_rate) }} · 撤回率 {{ pct(burden.metrics?.rollback_rate) }} · 人均待办增量 {{ burden.metrics?.pending_delta_per_capita }}</p>
         <p class="muted">{{ burden.baseline_kind === 'observed_shift' ? `已录班次 ${burden.baseline?.shift_id} · ${burden.baseline?.observed_at}` : '未测量：尚无实际上班观察基线，不能据此宣称实测减负。' }}</p>

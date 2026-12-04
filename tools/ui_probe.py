@@ -226,6 +226,24 @@ PROBE_JS = r"""
       }
       return out;
     })(),
+    // T16 读数可信度：顶栏只能有 1 个全局可信度词，页面读数各自带 .cred
+    credibility: (() => {
+      const topbar = d.querySelector('.topbar');
+      const pageCred = q('.cred').filter(vis);
+      const topbarCred = topbar ? pageCred.filter((el) => topbar.contains(el)) : [];
+      const states = { live: 0, delayed: 0, offline: 0, simulated: 0 };
+      for (const el of pageCred) {
+        for (const key of Object.keys(states)) {
+          if (el.classList.contains(key)) states[key] += 1;
+        }
+      }
+      return {
+        topbarCredCount: topbarCred.length,
+        topbarTagCount: topbar ? q('.topbar .tag').filter((el) => vis(el) && topbar.contains(el)).length : 0,
+        pageCredCount: pageCred.length,
+        states,
+      };
+    })(),
     // 被遮挡的焦点环数量（契约 P0-4 判定标准：= 0）
     // 口径：把每个可聚焦元素真正 focus() 一次（触发 :focus-visible 需键盘，
     // 这里用键盘事件已在外部做过；此处用几何 + 命中测试判定环是否被固定层压住）：

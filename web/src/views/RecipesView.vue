@@ -17,6 +17,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
@@ -328,7 +329,10 @@ onMounted(load)
     <!-- 菜品列表 -->
     <section class="panel list">
       <div class="panel-head">
-        <span class="panel-title">菜品</span>
+        <span class="row">
+          <span class="panel-title">菜品</span>
+          <CredibilityDot />
+        </span>
         <button class="btn ghost sm" type="button" aria-label="刷新菜品与配方" title="刷新"
                 @click="load" :disabled="loading || saving || creatingDish">
           <Icon name="refresh" :size="12" />

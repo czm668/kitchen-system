@@ -20,6 +20,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import CredibilityDot from './CredibilityDot.vue'
 import { prefersReducedMotion } from '../utils/theme'
 import { shouldFlash, withBudget } from '../composables/useMotionBudget'
 
@@ -34,6 +35,8 @@ const props = defineProps({
   samples: { type: [Number, String], default: null },
   loading: { type: Boolean, default: false },
   ledger: { type: Boolean, default: false },
+  /** 该读数自身是否过期（T16：每个读数带可信度标记） */
+  stale: { type: Boolean, default: false },
 })
 
 const shown = () => {
@@ -130,6 +133,7 @@ onBeforeUnmount(() => {
            替代原左侧 3px 色条（AI Slop 指纹）。 -->
       <span v-if="tone !== 'plain'" class="tone-dot" :class="tone" aria-hidden="true"></span>
       <span class="label">{{ label }}</span>
+      <CredibilityDot v-if="!loading" :stale="stale" class="cred-mark" />
       <Icon v-if="icon" :name="icon" :size="15" class="mark" />
     </div>
     <div v-if="loading" class="skeleton value-skeleton"></div>
@@ -180,6 +184,9 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 .mark { color: var(--muted); opacity: 0.75; flex: none; margin-left: auto; }
+/* 可信度标记贴右；紧跟其后的图标不再重复吃 auto 外边距 */
+.cred-mark { margin-left: auto; }
+.cred-mark + .mark { margin-left: 0; }
 
 /* 字号 5 档：结论数字用 --fs-4(40px)，文字态用 --fs-3(21px)。num 已带 tabular-nums。 */
 .value {

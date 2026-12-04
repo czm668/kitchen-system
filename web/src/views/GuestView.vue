@@ -15,6 +15,7 @@
  * 终审；双人复核（核实人 ≠ 终审人）由后端硬校验，前端只做按钮可见性。
  */
 import { computed, onMounted, ref } from 'vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
@@ -282,6 +283,7 @@ onMounted(load)
       </div>
       <span class="spacer"></span>
       <span class="tiny muted">待处理 {{ overview?.pending || 0 }} 单</span>
+      <CredibilityDot />
       <span v-if="overview?.overdue && overview.overdue.length" class="tag warn">
         SLA 超时 {{ overview.overdue.length }} 单
       </span>
@@ -293,6 +295,7 @@ onMounted(load)
       <span v-if="quality.feedback_count" class="tiny muted">
         首响中位 {{ quality.first_response_min }} 分
       </span>
+      <CredibilityDot />
       <span v-if="quality.followup_pending" class="tag danger">
         低分待回访 {{ quality.followup_pending }} 单
         <template v-if="quality.followup_overdue"> · 超时 {{ quality.followup_overdue }}</template>

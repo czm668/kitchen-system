@@ -21,6 +21,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
@@ -260,7 +261,10 @@ onBeforeUnmount(() => {
         >{{ item.label }}</button>
       </div>
       <span class="spacer"></span>
-      <span class="tiny muted">{{ idleStations.length }} 个工位空闲</span>
+      <span class="row">
+        <CredibilityDot :stale="stale" />
+        <span class="tiny muted">{{ idleStations.length }} 个工位空闲</span>
+      </span>
       <button v-if="demoEnabled" class="btn sm" type="button" :disabled="seeding || !writable" @click="seed">
         <Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单（仅演示）' }}
       </button>

@@ -28,6 +28,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import { can } from '../stores/auth'
@@ -1081,9 +1082,12 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             动作先经互锁层裁决再下发；恢复类动作需人工确认，CH3 另需双通道复核
           </div>
         </div>
-        <span class="tag" :class="online ? 'ok' : 'danger'">
-          <span class="dot" :class="{ pulse: !online }"></span>
-          {{ online ? '联网' : '断网（本地保护仍生效）' }}
+        <span class="row">
+          <CredibilityDot />
+          <span class="tag" :class="online ? 'ok' : 'danger'">
+            <span class="dot" :class="{ pulse: !online }"></span>
+            {{ online ? '联网' : '断网（本地保护仍生效）' }}
+          </span>
         </span>
       </div>
 

@@ -1,0 +1,963 @@
+{
+  "viewport": {
+    "w": 1440,
+    "h": 900,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": false,
+    "fine": true
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item active",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 1440,
+  "clientWidth": 1440,
+  "horizontalOverflow": false,
+  "bodyFontSize": 14,
+  "bodyLineHeight": "22.4px",
+  "interactiveInFirstScreen": 65,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "总览",
+      "aria": "总览",
+      "h": 34,
+      "top": 106
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "工位看板",
+      "aria": "工位看板",
+      "h": 34,
+      "top": 141
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "环境与设备",
+      "aria": "环境与设备",
+      "h": 34,
+      "top": 176
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "订单与调度",
+      "aria": "订单与调度",
+      "h": 34,
+      "top": 252
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item active",
+      "text": "配方与工艺",
+      "aria": "配方与工艺",
+      "h": 34,
+      "top": 287
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "工单中心",
+      "aria": "工单中心",
+      "h": 34,
+      "top": 322
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "批次与资质",
+      "aria": "批次与资质",
+      "h": 34,
+      "top": 398
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "合规凭证",
+      "aria": "合规凭证",
+      "h": 34,
+      "top": 433
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "经营账本",
+      "aria": "经营账本",
+      "h": 34,
+      "top": 509
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "客诉与画像",
+      "aria": "客诉与画像",
+      "h": 34,
+      "top": 544
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "text": "多融合 AI",
+      "aria": "多融合 AI",
+      "h": 34,
+      "top": 579
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item risk",
+      "text": "远程控制与参数",
+      "aria": "远程控制与参数",
+      "h": 34,
+      "top": 614
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "切换到深色主题",
+      "h": 30,
+      "top": 20
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "退出登录",
+      "h": 30,
+      "top": 20
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 2 项受影",
+      "aria": "",
+      "h": 38,
+      "top": 71
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "刷新菜品与配方",
+      "h": 30,
+      "top": 160
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item active",
+      "text": "青椒肉丝v1D-QJRS",
+      "aria": "",
+      "h": 60,
+      "top": 204
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "宫保鸡丁v1D-GBJD",
+      "aria": "",
+      "h": 60,
+      "top": 264
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "清炒时蔬无配方D-QGD",
+      "aria": "",
+      "h": 60,
+      "top": 324
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "酸辣土豆丝无配方D-SLTD",
+      "aria": "",
+      "h": 60,
+      "top": 384
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "红烧肉无配方D-HSJR",
+      "aria": "",
+      "h": 60,
+      "top": 444
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "水煮鱼无配方D-SYR",
+      "aria": "",
+      "h": 60,
+      "top": 504
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "烤鸭无配方D-KSJD",
+      "aria": "",
+      "h": 60,
+      "top": 564
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "木须肉无配方D-MJRS",
+      "aria": "",
+      "h": 60,
+      "top": 624
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "凉拌海带丝无配方D-LJHD",
+      "aria": "",
+      "h": 60,
+      "top": 684
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "凉拌黄瓜无配方D-LJHG",
+      "aria": "",
+      "h": 60,
+      "top": 744
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "酱牛肉无配方D-ZR",
+      "aria": "",
+      "h": 60,
+      "top": 804
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "皮蛋豆腐无配方D-PD",
+      "aria": "",
+      "h": 60,
+      "top": 864
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 1 项配料名称",
+      "h": 36,
+      "top": 256
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 1 项配料目标克数",
+      "h": 32,
+      "top": 258
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 1 项配料容差百分比",
+      "h": 32,
+      "top": 258
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除配料 猪里脊",
+      "h": 30,
+      "top": 259
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 2 项配料名称",
+      "h": 36,
+      "top": 315
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 2 项配料目标克数",
+      "h": 32,
+      "top": 317
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 2 项配料容差百分比",
+      "h": 32,
+      "top": 317
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除配料 青椒",
+      "h": 30,
+      "top": 318
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 3 项配料名称",
+      "h": 36,
+      "top": 374
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 3 项配料目标克数",
+      "h": 32,
+      "top": 376
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 3 项配料容差百分比",
+      "h": 32,
+      "top": 376
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除配料 食用油",
+      "h": 30,
+      "top": 377
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 4 项配料名称",
+      "h": 36,
+      "top": 433
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 4 项配料目标克数",
+      "h": 32,
+      "top": 435
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 4 项配料容差百分比",
+      "h": 32,
+      "top": 435
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除配料 生抽",
+      "h": 30,
+      "top": 436
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "＋ 加一条配料",
+      "aria": "",
+      "h": 30,
+      "top": 488
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 1 道工序名称",
+      "h": 36,
+      "top": 630
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 1 道工序做法说明",
+      "h": 36,
+      "top": 670
+    },
+    {
+      "tag": "select",
+      "cls": "input",
+      "text": "无火小火中火大火",
+      "aria": "第 1 道工序火候",
+      "h": 36,
+      "top": 650
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 1 道工序时长秒数",
+      "h": 32,
+      "top": 652
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "text": "",
+      "aria": "",
+      "h": 16,
+      "top": 659
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "text": "",
+      "aria": "",
+      "h": 16,
+      "top": 659
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "↑",
+      "aria": "上移工序 1",
+      "h": 32,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "↓",
+      "aria": "下移工序 1",
+      "h": 32,
+      "top": 652
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除工序 1",
+      "h": 32,
+      "top": 692
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 2 道工序名称",
+      "h": 36,
+      "top": 765
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 2 道工序做法说明",
+      "h": 36,
+      "top": 805
+    },
+    {
+      "tag": "select",
+      "cls": "input",
+      "text": "无火小火中火大火",
+      "aria": "第 2 道工序火候",
+      "h": 36,
+      "top": 785
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "text": "",
+      "aria": "第 2 道工序时长秒数",
+      "h": 32,
+      "top": 787
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "text": "",
+      "aria": "",
+      "h": 16,
+      "top": 794
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "text": "",
+      "aria": "",
+      "h": 16,
+      "top": 794
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "↑",
+      "aria": "上移工序 2",
+      "h": 32,
+      "top": 747
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "↓",
+      "aria": "下移工序 2",
+      "h": 32,
+      "top": 787
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "✕",
+      "aria": "删除工序 2",
+      "h": 32,
+      "top": 827
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "text": "",
+      "aria": "第 3 道工序名称",
+      "h": 36,
+      "top": 900
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "text": "↑",
+      "aria": "上移工序 3",
+      "h": 32,
+      "top": 882
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item active",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "nav-item risk",
+      "h": 34
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 38
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item active",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 60
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 30
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 30
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 30
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 30
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 30
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "select",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "h": 16
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "h": 16
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "select",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "h": 16
+    },
+    {
+      "tag": "input",
+      "cls": "",
+      "h": 16
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "h": 36
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm row-del",
+      "h": 32
+    }
+  ],
+  "tabbar": null,
+  "sidebar": true,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 3,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 117,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [],
+  "credibility": {
+    "topbarCredCount": 1,
+    "topbarTagCount": 0,
+    "pageCredCount": 2,
+    "states": {
+      "live": 2,
+      "delayed": 0,
+      "offline": 0,
+      "simulated": 0
+    }
+  },
+  "occludedFocusRings": {
+    "count": 0,
+    "items": []
+  },
+  "route": "recipes",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "nav-item",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

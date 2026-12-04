@@ -17,6 +17,7 @@
  */
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
+import CredibilityDot from './components/CredibilityDot.vue'
 import DegradeBanner from './components/DegradeBanner.vue'
 import ToastHost from './components/ToastHost.vue'
 import ViewLoading from './components/ViewLoading.vue'
@@ -109,10 +110,25 @@ function onNarrowChange(e) {
   isNarrow.value = e.matches
   if (!e.matches) { drawerOpen.value = false; userMenuOpen.value = false }
 }
-/** 窄屏顶栏全局可信度词（契约 §7.5-5：顶栏收敛为 1 个词） */
+/**
+ * 顶栏全局可信度词（契约 §7.5-5：顶栏收敛为 **1 个**词，删除原有分散 tag）。
+ * 演示加速 / 模拟注入 / 通道状态都折叠进这一个词：数据是否可信只需看这一处。
+ */
+const credibilityState = computed(() => {
+  if (injecting.value) return 'simulated'
+  if (live.connection === 'offline' || live.connection === 'closed' || live.connection === 'idle') return 'offline'
+  if (live.connection === 'polling' || live.connection === 'reconnecting') return 'delayed'
+  return 'live'
+})
 const credibilityWord = computed(() => ({
-  live: '数据实时', polling: '数据延迟', reconnecting: '重连中', offline: '数据离线',
-}[live.connection] || '数据离线'))
+  live: '数据实时', delayed: '数据延迟', offline: '数据离线', simulated: '模拟信号',
+}[credibilityState.value]))
+const credibilityHint = computed(() => {
+  const parts = [credibilityWord.value]
+  if (live.overview?.time_scale > 1) parts.push(`演示加速 ×${live.overview.time_scale}`)
+  if (injecting.value) parts.push(`控制页注入演示信号${lastInject?.by ? `（${lastInject.by}）` : ''}`)
+  return parts.join(' · ')
+})
 /** 「更多」是否命中：当前路由不在底部三项（总览/工单）内 */
 const moreActive = computed(() => !['kpi', 'tickets'].includes(active.value.key))
 function overlayGo(path) { drawerOpen.value = false; userMenuOpen.value = false; go(path) }
@@ -408,15 +424,15 @@ watch(signedIn, (signed) => {
             <h1>{{ active.label }}</h1>
             <p class="title-desc">{{ active.desc }}</p>
           </div>
-          <span v-if="guardText" class="tag danger">
-            <span class="dot pulse"></span>保护已触发：{{ guardText }}
+          <span v-if="guardText" class="topbar-alert" role="alert">
+            <span class="dot pulse" aria-hidden="true"></span>保护已触发：{{ guardText }}
           </span>
         </div>
 
         <div class="meta">
           <!-- 窄屏：顶栏收敛为 1 个全局可信度词 + 1 个用户菜单按钮（主题切换收进菜单） -->
           <template v-if="isNarrow">
-            <span class="cred-word" :class="live.connection">{{ credibilityWord }}</span>
+            <CredibilityDot class="cred-word" :state="credibilityState" :text="credibilityWord" :hint="credibilityHint" />
             <button class="user-menu-btn" type="button"
                     :aria-expanded="userMenuOpen" aria-label="用户菜单"
                     @click="userMenuOpen = !userMenuOpen; drawerOpen = false">
@@ -428,12 +444,7 @@ watch(signedIn, (signed) => {
             <span class="clock mono" role="timer" :aria-label="`服务端时间 ${clockText}（与设备判据同源）`">
               <span aria-hidden="true" class="clock-digits"><template v-for="(part, i) in clockParts" :key="i"><span v-if="i" class="colon">:</span><span class="clock-seg">{{ part }}</span></template></span>
             </span>
-            <span v-if="live.overview?.time_scale > 1" class="tag warn mono">
-              <span class="speed-word">演示加速</span> ×{{ live.overview.time_scale }}
-            </span>
-            <span v-if="injecting" class="tag warn mono" :title="'控制页触发的演示信号（' + (lastInject?.by || '') + '）；报警由模拟产生，非真实传感器'">
-              ⚡ 正在模拟演示信号
-            </span>
+            <CredibilityDot class="cred-word" :state="credibilityState" :text="credibilityWord" :hint="credibilityHint" />
             <button class="btn ghost sm" type="button" @click="toggleTheme"
                     :title="theme === 'dark' ? '切到浅色' : '切到深色'"
                     :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'">
@@ -802,10 +813,6 @@ watch(signedIn, (signed) => {
 @media (max-width: 720px) {
   .title-desc, .clock, .user-info { display: none; }
   .topbar { padding: 10px 14px; min-height: 56px; gap: 8px; }
-  /* 375px 下顶栏可用宽度约 309px：标题 + 加速标签 + 两颗图标按钮已经放满。
-     「演示加速」四个字在此时没有信息增量（×60 本身就是标记），把它收掉，
-     保留橙色和倍数，既不误导也不挤掉标题。 */
-  .speed-word { display: none; }
   .meta { gap: 6px; }
   .content { padding: 14px 14px 32px; }
 }
@@ -823,8 +830,15 @@ watch(signedIn, (signed) => {
 /* 顶栏全局可信度词：1 个词，语义色配文字，不靠颜色单独传状态 */
 .cred-word { font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
 .cred-word.live { color: var(--ok-ink); }
-.cred-word.polling, .cred-word.reconnecting { color: var(--warn-ink); }
+.cred-word.delayed { color: var(--warn-ink); }
 .cred-word.offline { color: var(--danger-ink); }
+.cred-word.simulated { color: var(--warn-ink); }
+/* 保护告警：不再是分散 tag，用 8px 圆点 + 文字（语义色必须配文字） */
+.topbar-alert {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-1); color: var(--danger-ink); white-space: nowrap;
+}
+.topbar-alert .dot { background: var(--danger); }
 .user-menu-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 48px; height: 48px; flex: none;

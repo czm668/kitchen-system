@@ -14,6 +14,7 @@
  * 权限：`compliance.read` = manager + lead。观察员/操作员看到提示卡而不是 403 报错。
  */
 import { computed, onMounted, ref } from 'vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
 import { api } from '../api/client'
 import { can, whoami } from '../stores/auth'
@@ -238,10 +239,10 @@ onMounted(load)
             <div class="h1">{{ check.overall_label }}</div>
           </div>
           <div class="overall__nums">
-            <div><b>{{ check.summary.passed }}</b><span>达标</span></div>
-            <div><b>{{ check.summary.warn }}</b><span>提醒</span></div>
-            <div><b>{{ check.summary.failed }}</b><span>未达标</span></div>
-            <div><b>{{ check.summary.no_data }}</b><span>无数据</span></div>
+            <div><b>{{ check.summary.passed }}</b><span>达标</span><CredibilityDot /></div>
+            <div><b>{{ check.summary.warn }}</b><span>提醒</span><CredibilityDot /></div>
+            <div><b>{{ check.summary.failed }}</b><span>未达标</span><CredibilityDot /></div>
+            <div><b>{{ check.summary.no_data }}</b><span>无数据</span><CredibilityDot /></div>
           </div>
         </div>
 
@@ -254,7 +255,7 @@ onMounted(load)
                 <span class="h2">{{ row.label }}</span>
                 <span class="badge" :class="row.state">{{ STATE_LABEL[row.state] }}</span>
               </div>
-              <div class="item__num">{{ row.passed }} / {{ row.checked }}</div>
+              <div class="item__num">{{ row.passed }} / {{ row.checked }} <CredibilityDot /></div>
               <div class="tiny muted">达标率 {{ pct(row.rate) }}</div>
               <div class="tiny muted" style="margin-top: 6px">{{ row.basis }}</div>
               <ul v-if="row.gaps.length" class="gaps">

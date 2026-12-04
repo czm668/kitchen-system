@@ -27,6 +27,7 @@
  * `describes` 就是 TFT 上那行提示——能直接对照现场看到的那句话。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
@@ -401,16 +402,19 @@ onBeforeUnmount(() => scope.invalidate())
         <span class="tiny muted">晨检待复核</span>
         <strong class="num" :class="{ danger: pending.length }">{{ pending.length }}</strong>
         <span class="tiny muted">人</span>
+        <CredibilityDot />
       </div>
       <div class="mini-stat">
         <span class="tiny muted">健康证 30 天内到期</span>
         <strong class="num" :class="{ warn: expiring.length }">{{ expiring.length }}</strong>
         <span class="tiny muted">张</span>
+        <CredibilityDot />
       </div>
       <div class="mini-stat">
         <span class="tiny muted">在库批次 / 溯源码</span>
         <strong class="num">{{ batches.length }}</strong>
         <span class="tiny muted">批</span>
+        <CredibilityDot />
       </div>
     </div>
 
