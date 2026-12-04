@@ -199,13 +199,13 @@ function cancel() {
 }
 .dialog {
   width: min(460px, 100%);
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
 }
-:root[data-theme="dark"] .dialog { border-color: var(--line-strong); }
+:root[data-theme="dark"] .dialog { border-color: var(--line); }
 .head {
   display: flex;
   align-items: center;
@@ -218,11 +218,11 @@ function cancel() {
   border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
   flex: none;
-  background: var(--panel-2);
-  color: var(--text-2);
+  background: var(--surface-2);
+  color: var(--muted);
 }
 .head.danger .head-icon { background: var(--danger-soft); color: var(--danger-ink); }
-.head h3 { color: var(--text); font-size: var(--fs-md); }
+.head h3 { color: var(--text); font-size: var(--fs-2); }
 
 .body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .target {
@@ -230,29 +230,29 @@ function cancel() {
   padding: 9px 12px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
-  color: var(--text-2);
+  border-radius: var(--radius);
+  font-size: var(--fs-1);
+  color: var(--muted);
   word-break: break-all;
 }
-.desc { margin: 0; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.65; }
+.desc { margin: 0; font-size: var(--fs-2); color: var(--muted); line-height: 1.65; }
 .warn-line {
   margin: 0;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--danger-soft);
   color: var(--danger-ink);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   line-height: 1.6;
   border: 1px solid var(--danger);
 }
 .field label code {
-  font-family: var(--mono);
-  background: var(--panel-2);
+  font-family: var(--font-body);
+  background: var(--surface-2);
   padding: 2px 6px;
   border-radius: 4px;
   color: var(--accent-ink);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
 }
 
 .foot {
@@ -261,6 +261,6 @@ function cancel() {
   gap: 9px;
   padding: 14px 18px;
   border-top: 1px solid var(--line);
-  background: var(--panel-2);
+  background: var(--surface-2);
 }
 </style>

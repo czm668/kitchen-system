@@ -572,14 +572,14 @@ onMounted(load)
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 /* 与 StatCard 同一套读数比例：34px / 640 字重 / 负字距，两页数字看起来是一个系统 */
 .kpi {
-  padding: 15px 18px; border-radius: var(--radius); background: var(--panel);
+  padding: 15px 18px; border-radius: var(--radius); background: var(--surface-1);
   border: 1px solid rgba(0, 0, 0, 0.05);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-float);
   display: flex; flex-direction: column; gap: 6px;
   transition: box-shadow var(--dur-1) var(--ease-out);
 }
 :root[data-theme="dark"] .kpi { border-color: var(--line); }
-.kpi:hover { box-shadow: var(--shadow-lg); }
+.kpi:hover { box-shadow: var(--shadow-float); }
 .kpi.negative .kpi-num { color: var(--danger-ink); }
 .kpi-num {
   font-size: 26px; font-weight: 640; letter-spacing: -0.03em;
@@ -587,19 +587,19 @@ onMounted(load)
 }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: var(--sp-4); }
 .ai-card {
-  padding: 12px 14px; border-radius: var(--radius-sm);
+  padding: 12px 14px; border-radius: var(--radius);
   background: var(--surface-2); border: 1px solid var(--line);
-  font-size: var(--fs-sm); line-height: 1.65;
+  font-size: var(--fs-2); line-height: 1.65;
 }
 .report-md {
-  margin: 10px 0 8px; padding: 12px; border-radius: var(--radius-sm);
+  margin: 10px 0 8px; padding: 12px; border-radius: var(--radius);
   background: var(--surface-2); border: 1px solid var(--line);
-  font-size: var(--fs-xs); line-height: 1.75;
+  font-size: var(--fs-1); line-height: 1.75;
   white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow: auto;
 }
 .bars { display: flex; align-items: flex-end; gap: 8px; height: 156px; }
 .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
-.bar-val { font-size: var(--fs-2xs); height: 15px; color: var(--text-2); }
+.bar-val { font-size: var(--fs-1); height: 15px; color: var(--muted); }
 .bar-track { width: 100%; flex: 1; display: flex; align-items: flex-end; }
 .bar-fill {
   /* 柱高变化走 scaleY（origin 底部）：height transition 每帧触发布局，
@@ -609,22 +609,22 @@ onMounted(load)
   transform-origin: bottom center;
   transition: transform var(--dur-2) var(--ease-out);
 }
-.bar-day { margin-top: 6px; font-size: var(--fs-2xs); white-space: nowrap; }
+.bar-day { margin-top: 6px; font-size: var(--fs-1); white-space: nowrap; }
 .segmented {
   display: inline-flex; padding: 3px; border-radius: 8px;
-  background: var(--panel-2); gap: 2px; border: 1px solid var(--line);
+  background: var(--surface-2); gap: 2px; border: 1px solid var(--line);
 }
 .segmented button {
-  border: none; background: none; color: var(--text-2); cursor: pointer;
-  min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-xs); font-weight: 500;
+  border: none; background: none; color: var(--muted); cursor: pointer;
+  min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-1); font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .segmented button:hover { color: var(--text); }
 .segmented button.active {
-  background: var(--panel); color: var(--text);
-  box-shadow: var(--shadow-1); font-weight: 600;
+  background: var(--surface-1); color: var(--text);
+  box-shadow: var(--shadow-float); font-weight: 600;
 }
-.segmented.sm button { padding: 4px 9px; font-size: var(--fs-2xs); }
+.segmented.sm button { padding: 4px 9px; font-size: var(--fs-1); }
 .gap-8 { gap: 8px; }
 details.panel > summary { cursor: pointer; list-style-position: inside; }
 

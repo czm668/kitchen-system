@@ -408,7 +408,7 @@ onBeforeUnmount(() => scope.invalidate())
   display: inline-flex;
   padding: 3px;
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid var(--line);
   gap: 2px;
 }
@@ -419,7 +419,7 @@ onBeforeUnmount(() => scope.invalidate())
   padding: 5px 12px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
@@ -440,7 +440,7 @@ onBeforeUnmount(() => scope.invalidate())
 .item-main { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
 .dish { font-weight: 500; }
 .item-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
-.select.mini { height: 32px; width: 80px; padding: 0 6px; font-size: var(--fs-xs); }
+.select.mini { height: 32px; width: 80px; padding: 0 6px; font-size: var(--fs-1); }
 .danger-text { color: var(--danger-ink); }
 
 /* 沽清表不再框死 420px：字号上调后 6 个菜品会溢出，最后一行被裁一半。

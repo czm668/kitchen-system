@@ -388,12 +388,12 @@ onMounted(() => {
   display: flex; align-items: center; justify-content: center;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--panel);
-  color: var(--text-2);
+  background: var(--surface-1);
+  color: var(--muted);
   cursor: pointer;
   transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
-.theme-toggle:hover { color: var(--text); border-color: var(--line-strong); }
+.theme-toggle:hover { color: var(--text); border-color: var(--line); }
 
 .demo-banner {
   display: flex;
@@ -411,7 +411,7 @@ onMounted(() => {
 }
 .env-label {
   margin: 0 0 18px;
-  color: var(--text-2);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -437,7 +437,7 @@ onMounted(() => {
   height: 46px;
   font-size: 14.5px;
   border-radius: 10px;
-  background: var(--panel);
+  background: var(--surface-1);
 }
 
 /* 口令显隐：按钮压在输入框右侧内缘，不额外占一行高度 */
@@ -457,7 +457,7 @@ onMounted(() => {
   cursor: pointer;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.pwd-toggle:hover { background: var(--panel-2); color: var(--text-2); }
+.pwd-toggle:hover { background: var(--surface-2); color: var(--muted); }
 .pwd-toggle[disabled] { opacity: 0.4; cursor: not-allowed; }
 
 .error {
@@ -470,7 +470,7 @@ onMounted(() => {
   background: var(--danger-soft);
   border-left: 3px solid var(--danger);
   color: var(--danger-ink);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   line-height: 1.5;
 }
 
@@ -498,7 +498,7 @@ onMounted(() => {
   margin-top: 22px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
-  color: var(--text-2);
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.65;
 }
@@ -514,8 +514,8 @@ onMounted(() => {
   gap: 10px;
   padding: 0 2px 8px;
 }
-.demo-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
-.demo-head .hint { color: var(--text-2); }
+.demo-title { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.demo-head .hint { color: var(--muted); }
 
 .demo-list { display: flex; flex-direction: column; margin: 0 -8px; }
 .demo-row {
@@ -536,18 +536,18 @@ onMounted(() => {
 /* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
    一根 2px 竖条，键盘用户看不出自己在哪一行。 */
 .demo-row:hover {
-  background: var(--panel);
-  box-shadow: var(--shadow-1), inset 2px 0 0 var(--accent);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-float), inset 2px 0 0 var(--accent);
 }
 .demo-row:focus-visible {
-  background: var(--panel);
+  background: var(--surface-1);
   box-shadow: var(--focus-ring), inset 2px 0 0 var(--accent);
 }
 .user { font-size: 13px; color: var(--accent-ink); font-weight: 600; }
-.role { font-size: 13px; color: var(--text-2); }
+.role { font-size: 13px; color: var(--muted); }
 .note {
   font-size: 13px;
-  color: var(--text-2);
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

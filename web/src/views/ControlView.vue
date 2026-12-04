@@ -1601,8 +1601,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
    而卡片里的按钮始终是这块区域里最亮的东西。 */
 .chan {
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--line);
+  border-radius: var(--radius);
   padding: 13px 14px;
   background: var(--surface-2);
   display: flex;
@@ -1614,15 +1614,15 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .chan.danger { border-left-color: var(--danger); }
 .chan.warn { border-left-color: var(--warn); }
 
-.chan-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.chan-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2); }
 .chan-head strong { flex: 1; min-width: 0; font-size: var(--fs-base); }
 .chan-src { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .chip {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid var(--line);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-1);
 }
 .chan-acts { display: flex; flex-wrap: wrap; gap: 7px; }
 .review, .restart-unknown {
@@ -1656,7 +1656,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-  font-family: var(--mono);
+  font-family: var(--font-body);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -1664,10 +1664,10 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 }
 .threshold-table .input.xs.short { width: 58px; }
 .threshold-table .input.xs.lv { width: 44px; text-align: center; }
-.threshold-table .input.xs:hover { border-color: var(--line-strong); background: var(--panel); }
+.threshold-table .input.xs:hover { border-color: var(--line); background: var(--surface-1); }
 .threshold-table .input.xs:focus {
   border-color: var(--accent);
-  background: var(--panel);
+  background: var(--surface-1);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .threshold-table select.input.xs { cursor: pointer; }
@@ -1687,11 +1687,11 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   gap: 6px;
   padding: 2px 6px;
   margin: -2px -6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   transition: background var(--dur-1) var(--ease-out);
 }
 .rule-cell.dirty { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-soft); }
-.rule-cell.dirty .input.xs { border-color: var(--line-strong); background: var(--panel); }
+.rule-cell.dirty .input.xs { border-color: var(--line); background: var(--surface-1); }
 /* 停用的格子整体压暗：不用「消失」表达停用——配置还在、只是不参与判定 */
 .rule-cell.off { opacity: 0.55; }
 .rule-cell.off .badge.active { opacity: 1; }
@@ -1715,17 +1715,17 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--surface-1);
   cursor: pointer;
   text-align: left;
   font: inherit;
-  color: var(--text-2);
+  color: var(--muted);
   transition: border-color var(--dur-1) var(--ease-out),
     background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
 .tier-tab b { font-size: var(--fs-base); color: var(--text); }
 .tier-tab .tag { position: absolute; top: 9px; right: 10px; }
-.tier-tab:hover { border-color: var(--line-strong); color: var(--text); }
+.tier-tab:hover { border-color: var(--line); color: var(--text); }
 .tier-tab.on {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-line);
@@ -1734,7 +1734,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .op-group {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--surface-1);
   overflow: hidden;
 }
 .op-group-head {
@@ -1743,9 +1743,9 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   gap: 10px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
+  background: var(--surface-2);
 }
-.op-group-head h3 { margin: 0; font-size: var(--fs-sm); }
+.op-group-head h3 { margin: 0; font-size: var(--fs-2); }
 .op-group-head .tag { margin-left: auto; }
 .op-line {
   display: grid;
@@ -1754,7 +1754,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   padding: 9px 14px;
   border-bottom: 1px solid var(--line);
   align-items: baseline;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
 }
 .op-line:last-child { border-bottom: none; }
 .op-line.off { opacity: 0.55; }
@@ -1786,7 +1786,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .tier-fire-list li {
   color: var(--danger-ink);
   padding: 6px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--danger-soft);
   border: 1px solid var(--danger);
 }
@@ -1800,7 +1800,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 /* ---------------------------------------------------------- 分组表
    一级组头：判据域 + 一句话口径 + 档位徽标 + 待保存/停用计数。
    整行可点；折叠的组不渲染子行，15 个判据行收敛成 5 个组头。 */
-.group-head th { padding: 0; background: var(--panel-2); }
+.group-head th { padding: 0; background: var(--surface-2); }
 .group-toggle {
   display: flex;
   align-items: center;
@@ -1816,17 +1816,17 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   text-align: left;
   transition: background var(--dur-1) var(--ease-out);
 }
-.group-toggle:hover { background: var(--surface-3); }
+.group-toggle:hover { background: var(--surface-2); }
 .caret {
   flex: none;
   color: var(--muted);
   transition: transform var(--dur-2) var(--ease-out);
 }
 .caret.open { transform: rotate(90deg); }
-.g-label { flex: none; font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; }
+.g-label { flex: none; font-weight: 600; font-size: var(--fs-2); white-space: nowrap; }
 .g-hint {
   flex: 0 1 auto;
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-1);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1837,9 +1837,9 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface-1);
   color: var(--muted);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-1);
   white-space: nowrap;
 }
 /* 高亮 = 这条规则此刻真的在参与判定（当前档位 / 当前口径） */
@@ -1849,7 +1849,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   color: var(--accent-ink);
   font-weight: 600;
 }
-.g-count { flex: none; font-size: var(--fs-2xs); color: var(--muted); }
+.g-count { flex: none; font-size: var(--fs-1); color: var(--muted); }
 .metric-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .threshold-table { min-width: 560px; }
 @media (max-width: 720px) {
@@ -1860,8 +1860,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .audit li { display: flex; align-items: center; gap: 7px; min-width: 0; }
 
 .row.wrap { flex-wrap: wrap; }
-.advanced { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.advanced > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; list-style-position: inside; }
+.advanced { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); }
+.advanced > summary { cursor: pointer; font-size: var(--fs-2); font-weight: 600; list-style-position: inside; }
 .advanced[open] > summary { margin-bottom: 12px; }
 details.panel > summary { cursor: pointer; margin-bottom: 12px; list-style-position: inside; font-weight: 600; }
 </style>

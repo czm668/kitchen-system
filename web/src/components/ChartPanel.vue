@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .chart-wrap { position: relative; width: 100%; }
 /* 显式跟 panel 同色：canvas 之下永远不存在浏览器默认白底 */
-.chart { width: 100%; height: 100%; background: var(--panel); }
+.chart { width: 100%; height: 100%; background: var(--surface-1); }
 
 /* 载入提示压在画布中央：不改变高度、不推挤下面的内容 */
 .chart-hint {
@@ -187,7 +187,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   color: var(--muted);
   pointer-events: none;
 }
@@ -212,11 +212,11 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 8px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-strong);
-  background: var(--panel-2);
+  border-radius: var(--radius);
+  border: 1px dashed var(--line);
+  background: var(--surface-2);
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   line-height: 1.5;
   text-align: center;
   pointer-events: none;

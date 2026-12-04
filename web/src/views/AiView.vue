@@ -363,32 +363,32 @@ onUnmounted(() => {
 
 <style scoped>
 .ai-view { display: grid; gap: 14px; }
-.panel { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); }
+.panel { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--shadow-float); }
 .frontline { border-left: 3px solid var(--accent); }
 .head, .line, .actions, .metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .head { justify-content: space-between; }
-h2 { margin: 0; font-size: var(--fs-md); }
+h2 { margin: 0; font-size: var(--fs-2); }
 .line { margin: 12px 0; gap: 16px; }
 .done { font-size: 18px; font-weight: 650; }
-.muted { color: var(--text-2); font-size: var(--fs-sm); }
-.tag { padding: 3px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: var(--fs-xs); }
+.muted { color: var(--muted); font-size: var(--fs-2); }
+.tag { padding: 3px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: var(--fs-1); }
 .tag.ok, .ok-text { color: var(--ok-ink); }
 .tag.danger, .danger-text { color: var(--danger-ink); }
 .actions { margin: 10px 0; }
-.evidence { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.evidence { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-2); }
 .confirm { display: flex; gap: 16px; align-items: center; padding: 10px; background: var(--surface-2); }
 .handoff { padding: 10px; color: var(--warn); }
 .metrics { margin: 14px 0; }
-.metrics span { min-width: 130px; display: grid; color: var(--text-2); font-size: var(--fs-xs); }
+.metrics span { min-width: 130px; display: grid; color: var(--muted); font-size: var(--fs-1); }
 .metrics b { font-size: 22px; color: var(--text); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 14px 0; }
-.form-grid label, .secondary label { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--text-2); }
-input, select { padding: 7px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.form-grid label, .secondary label { display: grid; gap: 4px; font-size: var(--fs-1); color: var(--muted); }
+input, select { padding: 7px; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
 .scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 14px; }
 .scenario { display: grid; gap: 5px; padding: 10px; background: var(--surface-2); }
-.scenario span, .scenario small { color: var(--text-2); }
-.run { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
+.scenario span, .scenario small { color: var(--muted); }
+.run { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-1); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 details.panel > summary { cursor: pointer; margin-bottom: 12px; list-style-position: inside; }
-details.panel > summary::marker { color: var(--text-2); }
+details.panel > summary::marker { color: var(--muted); }
 </style>

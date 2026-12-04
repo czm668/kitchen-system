@@ -46,19 +46,19 @@ function retry() {
   padding: 22px 24px;
   border-radius: var(--radius);
   border: 1px solid var(--line);
-  background: var(--panel);
-  box-shadow: var(--shadow);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-float);
 }
-.we-title { font-size: var(--fs-md); font-weight: 600; margin-bottom: 8px; }
-.we-text { margin: 0 0 12px; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.65; }
+.we-title { font-size: var(--fs-2); font-weight: 600; margin-bottom: 8px; }
+.we-text { margin: 0 0 12px; font-size: var(--fs-2); color: var(--muted); line-height: 1.65; }
 .we-detail {
   margin: 0 0 14px;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
   color: var(--muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
 }
-.we-detail summary { cursor: pointer; color: var(--text-2); }
+.we-detail summary { cursor: pointer; color: var(--muted); }
 .we-detail p { margin: 6px 0 0; word-break: break-all; line-height: 1.5; }
 </style>

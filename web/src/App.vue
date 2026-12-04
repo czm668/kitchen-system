@@ -433,7 +433,7 @@ watch(signedIn, (signed) => {
 .sidebar {
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--surface-1);
   border-right: 1px solid var(--line);
   min-height: 0;
 }
@@ -448,9 +448,9 @@ watch(signedIn, (signed) => {
   width: 34px; height: 34px;
   border-radius: 9px;
   /* 黑白灰：面板灰底 + 细线框 + 灰字，随主题自动切换深浅 */
-  background: var(--panel-2);
+  background: var(--surface-2);
   border: 1px solid var(--line);
-  color: var(--text-2);
+  color: var(--muted);
   display: flex; align-items: center; justify-content: center;
   flex: none;
 }
@@ -470,7 +470,7 @@ watch(signedIn, (signed) => {
 .nav-group + .nav-group { margin-top: 14px; }
 .nav-group-title {
   padding: 0 10px 6px;
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-1);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -483,17 +483,17 @@ watch(signedIn, (signed) => {
   gap: 10px;
   height: 34px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   border: none;
   background: none;
-  color: var(--text-2);
+  color: var(--muted);
   cursor: pointer;
   text-align: left;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.nav-item:hover { background: var(--panel-2); color: var(--text); }
+.nav-item:hover { background: var(--surface-2); color: var(--text); }
 /* 选中态：浅蓝底 + 左侧 2.5px 竖条。竖条比整块染色更容易在余光里定位。 */
 .nav-item.active {
   background: var(--accent-soft);
@@ -526,7 +526,7 @@ watch(signedIn, (signed) => {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  background: var(--panel-2);
+  background: var(--surface-2);
 }
 .dev { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .conn { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-top: 2px; }
@@ -544,14 +544,14 @@ watch(signedIn, (signed) => {
   left: 8px;
   z-index: 60;
   padding: 8px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--accent-solid);
   color: #fff;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   font-weight: 500;
   text-decoration: none;
   /* 它是浮在品牌区之上的一层，必须明确"我在上面"——否则看起来像标签被压花了 */
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-float);
   transform: translateY(-200%);
   transition: transform var(--dur-1) var(--ease-out);
 }
@@ -576,7 +576,7 @@ watch(signedIn, (signed) => {
   gap: var(--sp-4);
   padding: 12px 24px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface-1);
   min-height: 64px;
 }
 .title { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -586,13 +586,13 @@ watch(signedIn, (signed) => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--fs-xl);
+  font-size: var(--fs-3);
   line-height: 1.25;
 }
 /* 副标题说明「这页能干什么」，比只给名词更快定位 */
 .title-desc {
   margin: 1px 0 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -600,12 +600,12 @@ watch(signedIn, (signed) => {
 }
 .meta { display: flex; align-items: center; gap: 10px; flex: none; }
 .clock {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
+  font-size: var(--fs-2);
+  color: var(--muted);
   letter-spacing: 0.04em;
   padding: 4px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
 }
 /* 冒号 1Hz 呼吸：整个界面里唯一的常驻动效，让「实时」可被余光感知。
    只动 opacity（合成层），reduced-motion 下被全局规则压到 0.01ms。 */
@@ -672,7 +672,7 @@ watch(signedIn, (signed) => {
   justify-content: center;
   gap: 14px;
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
 }
 .spinner {
   width: 30px; height: 30px;

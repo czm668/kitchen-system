@@ -46,10 +46,10 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   padding: 11px 12px 11px 13px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  background: var(--panel);
-  box-shadow: var(--shadow-lg);
-  font-size: var(--fs-sm);
+  border-left: 3px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-2);
   pointer-events: auto;
 }
 .toast.ok { border-left-color: var(--ok); }
@@ -72,7 +72,7 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   border-radius: 4px;
   flex: none;
 }
-.close:hover { color: var(--text); background: var(--panel-2); }
+.close:hover { color: var(--text); background: var(--surface-2); }
 
 /* 显式列出属性，不写 `transition: all`：all 会把后续任何一次样式改动（哪怕
    是无关的 color）都挂上 220ms 的过渡，调试时很难判断"为什么这里也在动" */

@@ -382,7 +382,7 @@ onMounted(load)
   flex-wrap: wrap;
   padding: 3px;
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid var(--line);
   gap: 2px;
 }
@@ -393,7 +393,7 @@ onMounted(load)
   padding: 5px 12px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
@@ -401,9 +401,9 @@ onMounted(load)
 .seg-btn:hover { color: var(--text); }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .toolbar .input.sm { width: 180px; }
-.repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-xs); color: var(--muted); cursor: pointer; }
+.repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }
 .group-line { display: flex; align-items: center; gap: 10px; }
-.ticket-group td { background: var(--panel-2); }
+.ticket-group td { background: var(--surface-2); }
 .ticket-group.over td { background: var(--danger-soft); }
 @media (max-width: 720px) {
   .toolbar .input.sm { width: 100%; }

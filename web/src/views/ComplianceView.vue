@@ -734,8 +734,8 @@ onBeforeUnmount(() => scope.invalidate())
      压成一列竖排字（实测 375px 下就是这个样子）。允许换行 + 按钮不折字。 */
   flex-wrap: wrap;
   padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
   border: 1px solid var(--line);
 }
 .seg-btn {
@@ -759,8 +759,8 @@ onBeforeUnmount(() => scope.invalidate())
   padding: 14px 18px;
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: var(--radius);
-  background: var(--panel);
-  box-shadow: var(--shadow);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-float);
 }
 :root[data-theme="dark"] .mini-stat { border-color: var(--line); }
 .mini-stat strong {
@@ -774,7 +774,7 @@ onBeforeUnmount(() => scope.invalidate())
 .mini-stat strong.warn { color: var(--warn-ink); }
 
 .ok-empty { color: var(--ok); }
-.warn-empty { color: var(--warn-ink); background: var(--warn-soft); border-radius: var(--radius-sm); }
+.warn-empty { color: var(--warn-ink); background: var(--warn-soft); border-radius: var(--radius); }
 .warnrow td { background: var(--warn-soft); }
 
 .select.mini { height: 32px; width: auto; padding: 0 7px; font-size: 11.5px; }
@@ -794,12 +794,12 @@ onBeforeUnmount(() => scope.invalidate())
 .linkbtn:hover { text-decoration: underline; }
 .trace-form {
   margin-top: 8px; padding: 12px; border: 1px solid var(--line);
-  border-radius: var(--radius); background: var(--panel);
+  border-radius: var(--radius); background: var(--surface-1);
 }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .form-grid label.full { grid-column: 1 / -1; }
 .form-grid .input, .form-grid .select { width: 100%; }
-.form-grid textarea.input { height: auto; resize: vertical; font-family: var(--mono); }
+.form-grid textarea.input { height: auto; resize: vertical; font-family: var(--font-body); }
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
 </style>

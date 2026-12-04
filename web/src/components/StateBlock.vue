@@ -88,7 +88,7 @@ const hasCustomSkeleton = computed(() => !!slots.skeleton)
   padding: 40px var(--sp-4);
   text-align: center;
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   line-height: 1.65;
 }
 .state-block.compact { padding: 20px var(--sp-3); }
@@ -114,7 +114,7 @@ const hasCustomSkeleton = computed(() => !!slots.skeleton)
 }
 .state-title {
   margin: 0;
-  color: var(--text-2);
+  color: var(--muted);
   font-weight: 550;
   font-size: var(--fs-base);
 }

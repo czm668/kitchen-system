@@ -639,12 +639,12 @@ onMounted(load)
 
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.seg { display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: var(--radius-sm);
-  background: var(--panel); border: 1px solid var(--line); }
+.seg { display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: var(--radius);
+  background: var(--surface-1); border: 1px solid var(--line); }
 .seg-btn { border: none; background: none; color: var(--muted); padding: 4px 11px;
   min-height: 32px; border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
-.notice { padding: 9px 14px; border-radius: var(--radius-sm);
+.notice { padding: 9px 14px; border-radius: var(--radius);
   background: var(--accent-soft); color: var(--text); }
 .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr) 260px; gap: 14px; align-items: start; }
 @media (max-width: 1240px) { .layout { grid-template-columns: 260px minmax(0, 1fr); }
@@ -653,14 +653,14 @@ onMounted(load)
 
 .row-item { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .row-item:last-child { border-bottom: none; }
-.row-item:hover { background: var(--panel-2); }
+.row-item:hover { background: var(--surface-2); }
 .row-item.active { background: var(--accent-soft); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
 .text { font-size: 13px; line-height: 1.7; margin: 10px 0; }
 .label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
-.ai-card { padding: 10px 12px; border-radius: var(--radius-sm);
-  background: var(--panel-2); border-left: 3px solid var(--accent); }
+.ai-card { padding: 10px 12px; border-radius: var(--radius);
+  background: var(--surface-2); border-left: 3px solid var(--accent); }
 .ev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
 .ev-photo { flex: none; width: 44px; height: 44px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
 .ev-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }

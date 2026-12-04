@@ -331,8 +331,8 @@ onBeforeUnmount(() => {
 
 .chan {
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;

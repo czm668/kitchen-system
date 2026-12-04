@@ -383,14 +383,14 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 占用态用左侧色条表示，不整圈染边框：两张工位卡并排时，
    整圈红/橙边会显得像两条警告横幅，而这里只是「有人在用」。 */
-.station { border-left: 3px solid var(--line-strong); transition: border-color var(--dur-1) var(--ease-out); }
+.station { border-left: 3px solid var(--line); transition: border-color var(--dur-1) var(--ease-out); }
 .station.busy { border-left-color: var(--warn); }
 .station.reserved { border-left-color: var(--accent); }
 
 .occ { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .occ-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.occ-main strong { font-size: var(--fs-md); }
-.occ-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.occ-main strong { font-size: var(--fs-2); }
+.occ-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-1); }
 .idle { margin-bottom: 2px; }
 .reserved-box {
   margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--accent);
@@ -398,7 +398,7 @@ onBeforeUnmount(() => {
 }
 .reserved-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 4px; font-size: var(--fs-sm);
+  margin-top: 4px; font-size: var(--fs-2);
 }
 .reserved-dish { font-weight: 600; }
 .flame-text { margin: 10px 0 0; line-height: 1.5; }

@@ -359,7 +359,7 @@ onMounted(load)
 <style scoped>
 /* 这一页的 .card 直接放内容（不套 panel-body），所以内边距落在卡片身上 */
 .card { padding: 18px; }
-.lede { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.lede { margin: 0; font-size: var(--fs-2); color: var(--muted); }
 .date-input { width: 168px; }
 .gap-8 { gap: 8px; }
 .overall { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; }
@@ -367,34 +367,34 @@ onMounted(load)
 .overall.ok { border-left: 3px solid var(--ok); }
 .overall.warn { border-left: 3px solid var(--warn); }
 .overall.bad { border-left: 3px solid var(--danger); }
-.overall.muted { border-left: 3px solid var(--line-strong); }
+.overall.muted { border-left: 3px solid var(--line); }
 .overall__nums { display: flex; gap: 26px; }
 .overall__nums div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .overall__nums b { font-size: 24px; font-variant-numeric: tabular-nums; font-weight: 640; letter-spacing: -0.02em; }
-.overall__nums span { font-size: var(--fs-xs); color: var(--muted); }
+.overall__nums span { font-size: var(--fs-1); color: var(--muted); }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-top: 14px; }
 /* min() 允许 270px 列在窄屏收缩到容器宽度；子项也必须允许小于 min-content。 */
 .item {
   min-width: 0;
   overflow-wrap: anywhere;
   padding: 14px 16px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
+  border-left: 3px solid var(--line);
 }
 .item.pass { border-left-color: var(--ok); }
 .item.warn { border-left-color: var(--warn); }
 .item.fail { border-left-color: var(--danger); }
-.item.na { border-left-color: var(--line-strong); }
+.item.na { border-left-color: var(--line); }
 .item__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .item__num { font-size: 25px; margin-top: 8px; font-variant-numeric: tabular-nums; font-weight: 620; letter-spacing: -0.02em; }
-.gaps { margin: 8px 0 0; padding-left: 17px; font-size: var(--fs-xs); line-height: 1.65; color: var(--warn-ink); }
-.report pre { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: var(--fs-sm); line-height: 1.7; margin: 0; }
+.gaps { margin: 8px 0 0; padding-left: 17px; font-size: var(--fs-1); line-height: 1.65; color: var(--warn-ink); }
+.report pre { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: var(--fs-2); line-height: 1.7; margin: 0; }
 .dossier { margin-top: 14px; }
 .kv {
   display: flex; justify-content: space-between; gap: 16px;
-  padding: 9px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm);
+  padding: 9px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-2);
 }
 .kv__k { color: var(--muted); flex: none; }
 .kv__v { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

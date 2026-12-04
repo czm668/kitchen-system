@@ -648,7 +648,7 @@ fieldset.new-dish { border: 0; border-top: 1px solid var(--line); margin: 0; min
   cursor: pointer;
   color: var(--text);
 }
-.dish-item:hover { background: var(--panel-2); }
+.dish-item:hover { background: var(--surface-2); }
 .dish-item.active { background: var(--accent-soft); border-left: 2px solid var(--accent); }
 .dish-top { display: flex; align-items: center; gap: 7px; }
 

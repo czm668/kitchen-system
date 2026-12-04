@@ -125,11 +125,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .stat {
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: var(--radius);
   /* 阴影与 .panel 同源（--shadow），浮起感和外层面板一致 */
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-float);
   padding: 15px 18px 14px;
   display: flex;
   flex-direction: column;
@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   width: 3px;
-  background: var(--line-strong);
+  background: var(--line);
   opacity: 0.7;
 }
 .stat.ok::before { background: var(--ok); opacity: 1; }
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .label {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   color: var(--muted);
   letter-spacing: 0.01em;
   font-weight: 500;
@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
 .value.text { font-size: 21px; letter-spacing: -0.01em; font-weight: 600; }
 .value-skeleton { height: 38px; width: 58%; }
 .unit {
-  font-size: var(--fs-sm);
+  font-size: var(--fs-2);
   font-weight: 450;
   color: var(--muted);
   margin-left: 4px;
@@ -185,8 +185,8 @@ onBeforeUnmount(() => {
 .stat.warn .value { color: var(--warn-ink); }
 
 .bottom { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-top: auto; }
-.hint { font-size: var(--fs-xs); color: var(--text-2); }
-.note { font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
+.hint { font-size: var(--fs-1); color: var(--muted); }
+.note { font-size: var(--fs-1); color: var(--muted); line-height: 1.5; }
 .samples { margin-left: auto; }
 
 /* ---- ledger 台账形态：去卡片化，数字直接坐在画布上 ---- */

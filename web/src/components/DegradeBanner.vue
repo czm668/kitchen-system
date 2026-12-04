@@ -56,7 +56,7 @@ const broken = computed(() => brokenCapabilities.value)
 <style scoped>
 .banner {
   border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface-1);
 }
 .banner.warn { background: var(--warn-soft); border-bottom-color: var(--warn); }
 .banner.danger { background: var(--danger-soft); border-bottom-color: var(--danger); }
@@ -72,18 +72,18 @@ const broken = computed(() => brokenCapabilities.value)
   border: none;
   cursor: pointer;
   text-align: left;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
 }
 .head[disabled] { cursor: default; }
 .banner.warn .head { color: var(--warn-ink); }
 .banner.danger .head { color: var(--danger-ink); }
 .headline { font-weight: 600; }
-.toggle { color: var(--text-2); white-space: nowrap; }
+.toggle { color: var(--muted); white-space: nowrap; }
 
 .detail {
   padding: 0 18px 13px 42px;
-  font-size: var(--fs-xs);
-  color: var(--text-2);
+  font-size: var(--fs-1);
+  color: var(--muted);
 }
 .web-line { margin: 0 0 9px; }
 .caps { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
