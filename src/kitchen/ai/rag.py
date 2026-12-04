@@ -40,7 +40,7 @@ __all__ = [
     "KNOWLEDGE_PATH", "SNIPPET_LIMIT", "NO_EVIDENCE_SUMMARY",
     "load_corpus", "verify_corpus", "tokenize", "KnowledgeIndex",
     "get_index", "search", "answer_compliance_question", "record_hits",
-    "verify_citations",
+    "verify_citations", "verify_answer_grounding", "assert_answer_grounded",
 ]
 
 ROOT = Path(__file__).resolve().parents[3]          # 02_项目代码/kitchen
@@ -252,6 +252,50 @@ def search(question: Any, *, k: int = 3) -> list[dict[str, Any]]:
     return get_index().search(question, k=k)
 
 
+#: 回答层「事实性陈述」的可核验形状：标准号、带单位数量、中文条款序号。
+#: 纯数字（如标题里的 #1）不算事实断言，避免把引用元数据误判成编造。
+_STANDARD_RE = re.compile(
+    r"(?:GB(?:/T)?|GBZ|ISO|HACCP|JJF)\s*[0-9][0-9.\-—]*", re.IGNORECASE)
+_QUANTITY_RE = re.compile(
+    r"[0-9]+(?:\.[0-9]+)?\s*(?:kg|mg|ml|mL|g|L|℃|°C|%|秒|分钟|小时|天|次|项|人|元|条|款|h)",
+    re.IGNORECASE)
+_ORDINAL_RE = re.compile(r"第\s*[0-9]+\s*[条款项天次]")
+
+
+def _factual_tokens(text: Any) -> list[str]:
+    """抽取需要被引用背书的可核验事实片段（去空白、统一小写）。"""
+    raw: list[str] = []
+    for pattern in (_STANDARD_RE, _QUANTITY_RE, _ORDINAL_RE):
+        raw.extend(pattern.findall(str(text or "")))
+    return [re.sub(r"\s+", "", token).lower() for token in raw]
+
+
+def verify_answer_grounding(answer: Mapping[str, Any]) -> list[str]:
+    """B4 事实层断言：回答里的事实性陈述必须能在 citations 原文里找到。
+
+    「事实层完全由引用复述承担」——除 `citations[]` 的标题/原文片段外，
+    回答正文（summary/reply）出现的任何标准号、带单位数量或条款序号都视为
+    编造。返回越界片段列表（空 = 通过）。
+    """
+    citations = [row for row in (answer.get("citations") or [])
+                 if isinstance(row, Mapping)]
+    allowed_text = " ".join(
+        f"{row.get('title') or ''} {row.get('snippet') or ''}"
+        for row in citations)
+    allowed = re.sub(r"\s+", "", allowed_text).lower()
+    answer_text = " ".join(str(answer.get(key) or "")
+                           for key in ("summary", "reply"))
+    return [token for token in _factual_tokens(answer_text) if token not in allowed]
+
+
+def assert_answer_grounded(answer: Mapping[str, Any]) -> None:
+    """回答层自检：引用之外出现事实性陈述即拦截，不把编造送出去。"""
+    issues = verify_answer_grounding(answer)
+    if issues:
+        raise ValueError("回答含引用之外的编造事实："
+                         + "、".join(sorted(set(issues))[:5]))
+
+
 def verify_citations(citations: Iterable[Mapping[str, Any]]) -> list[str]:
     """逐条核验引用：source_path 存在、片段是原文子串、片段 ≤120 字。"""
     issues: list[str] = []
@@ -296,22 +340,27 @@ def answer_compliance_question(question: Any, *, k: int = 3) -> dict[str, Any]:
     text = str(question or "").strip()
     citations = _grounded_hits(text, k=k) if text else []
     if not citations:
-        return {
+        answer = {
             "question": text, "grounded": False, "citations": [],
             "summary": NO_EVIDENCE_SUMMARY, "reply": NO_EVIDENCE_REPLY,
             "answer_mode": "no_evidence", "top_score": 0.0,
         }
+        assert_answer_grounded(answer)
+        return answer
     top = citations[0]
     summary = f"依据《{top['title']}》：{top['snippet']}"
     reply = (
         "以上结论仅复述下列可核验引用，不替代现场检验、不改变任何检查判定；"
         "如需处置请按检查表缺口的既有工单流程执行。")
-    return {
+    answer = {
         "question": text, "grounded": True, "citations": citations,
         "summary": summary[:300], "reply": reply,
         "answer_mode": "retrieval_template",
         "top_score": float(top["score"]),
     }
+    # B4：结论只能复述引用；引用之外出现数字/标准号即当场拦截。
+    assert_answer_grounded(answer)
+    return answer
 
 
 _HITS_LOCK = threading.Lock()

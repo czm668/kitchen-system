@@ -1,0 +1,58 @@
+{
+  "task": "B4 RAG 事实层策略固化",
+  "generated_at": "2026-12-04",
+  "positive": {
+    "question": "留样多少克才算达标？",
+    "grounded": true,
+    "summary": "依据《#14 留样称重》：| 达标门限 | `weight_g >= 125` | 124g 被拒（提示差多少克）、126g 通过，边界含 125 |",
+    "citations": [
+      {
+        "source_id": "d04-L0400",
+        "source_path": "docs/04_功能规格与联动阈值.md",
+        "title": "#14 留样称重",
+        "scope": "过程执行",
+        "snippet": "| 达标门限 | `weight_g >= 125` | 124g 被拒（提示差多少克）、126g 通过，边界含 125 |",
+        "score": 14.5568,
+        "matched_terms": ["少克", "留样", "达标"],
+        "coverage": 0.4286
+      },
+      {
+        "source_id": "d04-L0401",
+        "source_path": "docs/04_功能规格与联动阈值.md",
+        "title": "#14 留样称重",
+        "scope": "过程执行",
+        "snippet": "| 落库时机 | **只有达标才写** `retention_samples` | 不达标的也写进去，日报「留样合格率」会变成 100%，而实际没留够 |",
+        "score": 8.7005,
+        "matched_terms": ["留样", "达标"],
+        "coverage": 0.2857
+      },
+      {
+        "source_id": "cmp-L0065",
+        "source_path": "src/kitchen/compliance/service.py",
+        "title": "检查表定义（CHECK_META）",
+        "scope": "检查表定义",
+        "snippet": "(\"retention\", \"留样达标\", \"#14 当日生产批次须有 ≥125g 的达标留样记录\"),",
+        "score": 7.9428,
+        "matched_terms": ["留样", "达标"],
+        "coverage": 0.2857
+      }
+    ],
+    "issues": [],
+    "assert_passed": true
+  },
+  "negative": {
+    "summary": "依据《功能规格与联动阈值》：留样必须 500g，并符合 GB 9999-2099 第 9 条。",
+    "reply": "按上述标准执行。",
+    "citations": [
+      {
+        "source_id": "d04-L0400",
+        "source_path": "docs/04_功能规格与联动阈值.md",
+        "title": "功能规格与联动阈值",
+        "snippet": "留样不少于 125g，冷藏保存 48 小时。"
+      }
+    ],
+    "issues": ["gb9999-2099", "500g", "9条", "第9条"],
+    "assert_blocked": true,
+    "error": "回答含引用之外的编造事实：500g、9条、gb9999-2099、第9条"
+  }
+}
