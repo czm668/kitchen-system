@@ -148,6 +148,7 @@ class AiService:
             "title": SCENARIO_TITLES.get(spec.scenario, spec.scenario),
             "slot_boundary": AI_SLOTS.get(spec.scenario, "场景最高价签 T0（只读解释）"),
             "advice_only": True,
+            **_rag_fields(self, spec.scenario, facts, result),
         }
 
     def runs(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -240,6 +241,35 @@ class AiService:
 
 
 # ---------------------------------------------------------------- 模块级便捷函数
+def _rag_fields(svc: AiService, scenario: str,
+                facts: Mapping[str, Any], result: AiResult) -> dict[str, Any]:
+    """合规问答的引用契约与离线降级（A3/A4/A6）。
+
+    - 有命中：结论句只复述 `citations` 里的原文，模型自由文本不进入事实层；
+    - 无命中：明确“知识库无依据”，清空可执行方案，绝不给出无依据结论；
+    - provider 不可用：答案来自本地检索 + 模板，显式标 `degraded`。
+    """
+    if scenario != "compliance_qa":
+        return {}
+    from .rag import answer_compliance_question, record_hits
+    question = str(facts.get("question") or "")
+    rag = answer_compliance_question(question)
+    record_hits(svc.state, question, rag)
+    degraded = result.mode != "live" or bool(result.degraded_reason)
+    fields: dict[str, Any] = {
+        "citations": rag["citations"],
+        "grounded": rag["grounded"],
+        "answer_mode": rag["answer_mode"],
+        "degraded": degraded,
+        "summary": rag["summary"],
+        "reply": rag["reply"],
+    }
+    if not rag["grounded"]:
+        # 无依据不得输出结论句，也不让模型/规则绕过引用去执行动作。
+        fields["proposal"] = {}
+    return fields
+
+
 def advise(state, scenario: str, facts: Mapping[str, Any]) -> dict[str, Any]:
     """给路由用的薄封装：从 state 取（或建）AiService 再调 advise。"""
     return _service(state).advise(scenario, facts)
