@@ -15,6 +15,8 @@
       "headerRows": 1,
       "totalRows": 4,
       "visibleRows": 4,
+      "rowHeightMin": 59,
+      "rowHeightMax": 59,
       "skippedRows": [],
       "rowSeparators": 3,
       "nonLineSeparators": 0,
@@ -64,6 +66,8 @@
       "headerRows": 1,
       "totalRows": 6,
       "visibleRows": 6,
+      "rowHeightMin": 135,
+      "rowHeightMax": 135,
       "skippedRows": [],
       "rowSeparators": 5,
       "nonLineSeparators": 0,
@@ -131,6 +135,8 @@
       "headerRows": 1,
       "totalRows": 1,
       "visibleRows": 1,
+      "rowHeightMin": 46,
+      "rowHeightMax": 46,
       "skippedRows": [],
       "rowSeparators": 0,
       "nonLineSeparators": 0,
@@ -151,7 +157,8 @@
     "rowSeparators": 8,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 0
+    "raisedRows": 0,
+    "rowHeightMin": 46
   },
   "screenshot": "recipes-w1024-table.png"
 }

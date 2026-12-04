@@ -10,17 +10,19 @@
         "x": 15,
         "y": 311,
         "w": 335,
-        "h": 3181
+        "h": 3737
       },
       "headerRows": 1,
-      "totalRows": 11,
-      "visibleRows": 11,
+      "totalRows": 13,
+      "visibleRows": 13,
+      "rowHeightMin": 268,
+      "rowHeightMax": 313,
       "skippedRows": [],
       "rowSeparators": 0,
       "nonLineSeparators": 0,
       "groupStartRows": 0,
       "groupStarts": [],
-      "raisedRows": 11,
+      "raisedRows": 13,
       "separatorDetail": [],
       "lineColorRef": "rgb(228, 225, 216)"
     },
@@ -29,13 +31,15 @@
       "cardsMode": false,
       "tableRect": {
         "x": 15,
-        "y": 3563,
+        "y": 4118,
         "w": 325,
         "h": 1761
       },
       "headerRows": 0,
       "totalRows": 26,
       "visibleRows": 26,
+      "rowHeightMin": 67,
+      "rowHeightMax": 68,
       "skippedRows": [],
       "rowSeparators": 25,
       "nonLineSeparators": 0,
@@ -284,11 +288,12 @@
     ]
   },
   "totals": {
-    "visibleRows": 37,
+    "visibleRows": 39,
     "rowSeparators": 25,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 11
+    "raisedRows": 13,
+    "rowHeightMin": 67
   },
   "screenshot": "orders-w375-table.png"
 }

@@ -10,17 +10,19 @@
         "x": 15,
         "y": 313,
         "w": 335,
-        "h": 3776
+        "h": 697
       },
       "headerRows": 1,
-      "totalRows": 11,
-      "visibleRows": 11,
+      "totalRows": 2,
+      "visibleRows": 2,
+      "rowHeightMin": 344,
+      "rowHeightMax": 344,
       "skippedRows": [],
       "rowSeparators": 0,
       "nonLineSeparators": 0,
       "groupStartRows": 0,
       "groupStarts": [],
-      "raisedRows": 11,
+      "raisedRows": 2,
       "separatorDetail": [],
       "lineColorRef": "rgb(228, 225, 216)"
     }
@@ -31,11 +33,12 @@
     "plainTables": []
   },
   "totals": {
-    "visibleRows": 11,
+    "visibleRows": 2,
     "rowSeparators": 0,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 11
+    "raisedRows": 2,
+    "rowHeightMin": 344
   },
   "screenshot": "tickets-w375-table.png"
 }

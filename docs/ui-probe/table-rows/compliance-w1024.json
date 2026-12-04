@@ -15,6 +15,8 @@
       "headerRows": 1,
       "totalRows": 3,
       "visibleRows": 3,
+      "rowHeightMin": 46,
+      "rowHeightMax": 46,
       "skippedRows": [],
       "rowSeparators": 2,
       "nonLineSeparators": 0,
@@ -54,7 +56,8 @@
     "rowSeparators": 2,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 0
+    "raisedRows": 0,
+    "rowHeightMin": 46
   },
   "screenshot": "compliance-w1024-table.png"
 }

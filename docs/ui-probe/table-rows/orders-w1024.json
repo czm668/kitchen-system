@@ -10,13 +10,15 @@
         "x": 241,
         "y": 237,
         "w": 748,
-        "h": 1178
+        "h": 1352
       },
       "headerRows": 1,
-      "totalRows": 11,
-      "visibleRows": 11,
+      "totalRows": 13,
+      "visibleRows": 13,
+      "rowHeightMin": 86,
+      "rowHeightMax": 122,
       "skippedRows": [],
-      "rowSeparators": 10,
+      "rowSeparators": 12,
       "nonLineSeparators": 0,
       "groupStartRows": 0,
       "groupStarts": [],
@@ -111,6 +113,24 @@
           "width": "1px",
           "color": "rgb(228, 225, 216)",
           "isLineColor": true
+        },
+        {
+          "rowIndex": 10,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 11,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
         }
       ],
       "lineColorRef": "rgb(228, 225, 216)"
@@ -120,13 +140,15 @@
       "cardsMode": false,
       "tableRect": {
         "x": 241,
-        "y": 1482,
+        "y": 1656,
         "w": 738,
         "h": 1678
       },
       "headerRows": 0,
       "totalRows": 26,
       "visibleRows": 26,
+      "rowHeightMin": 64,
+      "rowHeightMax": 65,
       "skippedRows": [],
       "rowSeparators": 25,
       "nonLineSeparators": 0,
@@ -375,11 +397,12 @@
     ]
   },
   "totals": {
-    "visibleRows": 37,
-    "rowSeparators": 35,
+    "visibleRows": 39,
+    "rowSeparators": 37,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 0
+    "raisedRows": 0,
+    "rowHeightMin": 64
   },
   "screenshot": "orders-w1024-table.png"
 }

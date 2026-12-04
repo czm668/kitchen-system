@@ -2,18 +2,157 @@
   "route": "control",
   "width": 1024,
   "theme": "light",
-  "tables": [],
+  "tables": [
+    {
+      "tableClass": "table cards",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 257,
+        "y": 1397,
+        "w": 716,
+        "h": 266
+      },
+      "headerRows": 1,
+      "totalRows": 5,
+      "visibleRows": 5,
+      "rowHeightMin": 45,
+      "rowHeightMax": 45,
+      "skippedRows": [],
+      "rowSeparators": 4,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 0,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 3,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    },
+    {
+      "tableClass": "table cards threshold-table",
+      "cardsMode": true,
+      "tableRect": {
+        "x": 257,
+        "y": 1874,
+        "w": 716,
+        "h": 649
+      },
+      "headerRows": 1,
+      "totalRows": 9,
+      "visibleRows": 4,
+      "rowHeightMin": 84,
+      "rowHeightMax": 106,
+      "skippedRows": [
+        {
+          "index": 0,
+          "reason": "empty-state-colspan",
+          "text": "燃气联锁泄漏即断阀，预警只播报演示2 项 / 2"
+        },
+        {
+          "index": 3,
+          "reason": "empty-state-colspan",
+          "text": "排烟罩温三档松紧：营业宽、收档严营业备餐收档2 "
+        },
+        {
+          "index": 6,
+          "reason": "empty-state-colspan",
+          "text": "消毒柜工作区间 + 过热上限真实3 项 / 3 "
+        },
+        {
+          "index": 7,
+          "reason": "empty-state-colspan",
+          "text": "冷链冷藏/冷冻/留样：瞬时预警 + 持续报警真实"
+        },
+        {
+          "index": 8,
+          "reason": "empty-state-colspan",
+          "text": "环境与明火超限开排风；明火离人全档位生效演示全档"
+        }
+      ],
+      "rowSeparators": 3,
+      "nonLineSeparators": 0,
+      "groupStartRows": 0,
+      "groupStarts": [],
+      "raisedRows": 0,
+      "separatorDetail": [
+        {
+          "rowIndex": 1,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 2,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        },
+        {
+          "rowIndex": 4,
+          "cellIndex": 0,
+          "tag": "td",
+          "cls": "",
+          "width": "1px",
+          "color": "rgb(228, 225, 216)",
+          "isLineColor": true
+        }
+      ],
+      "lineColorRef": "rgb(228, 225, 216)"
+    }
+  ],
   "tableShape": {
-    "cards": 0,
+    "cards": 2,
     "plain": 0,
     "plainTables": []
   },
   "totals": {
-    "visibleRows": 0,
-    "rowSeparators": 0,
+    "visibleRows": 9,
+    "rowSeparators": 7,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 0
+    "raisedRows": 0,
+    "rowHeightMin": 45
   },
   "screenshot": null
 }

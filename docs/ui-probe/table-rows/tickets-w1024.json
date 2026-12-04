@@ -9,14 +9,16 @@
       "tableRect": {
         "x": 241,
         "y": 187,
-        "w": 748,
-        "h": 1370
+        "w": 758,
+        "h": 299
       },
       "headerRows": 1,
-      "totalRows": 11,
-      "visibleRows": 11,
+      "totalRows": 2,
+      "visibleRows": 2,
+      "rowHeightMin": 129,
+      "rowHeightMax": 131,
       "skippedRows": [],
-      "rowSeparators": 10,
+      "rowSeparators": 1,
       "nonLineSeparators": 0,
       "groupStartRows": 0,
       "groupStarts": [],
@@ -24,87 +26,6 @@
       "separatorDetail": [
         {
           "rowIndex": 0,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 1,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 2,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 3,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 4,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 5,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 6,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 7,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 8,
-          "cellIndex": 0,
-          "tag": "td",
-          "cls": "",
-          "width": "1px",
-          "color": "rgb(228, 225, 216)",
-          "isLineColor": true
-        },
-        {
-          "rowIndex": 9,
           "cellIndex": 0,
           "tag": "td",
           "cls": "",
@@ -122,11 +43,12 @@
     "plainTables": []
   },
   "totals": {
-    "visibleRows": 11,
-    "rowSeparators": 10,
+    "visibleRows": 2,
+    "rowSeparators": 1,
     "nonLineSeparators": 0,
     "groupStartRows": 0,
-    "raisedRows": 0
+    "raisedRows": 0,
+    "rowHeightMin": 129
   },
   "screenshot": "tickets-w1024-table.png"
 }
