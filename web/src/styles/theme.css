@@ -178,6 +178,15 @@ body { overflow-wrap: anywhere; }
 
 html, body, #app { height: 100%; }
 
+/* 键盘可达：Tab 聚焦视口底部的元素时，焦点环不能被 fixed 的底栏压住
+   （契约 §9.2「焦点可见」+ §9.1 第 10 项「粘性元素不互相覆盖」）。
+   本项目真实的滚动容器是 .content（overflow-y:auto），html 是 overflow:clip
+   不滚动，所以真正起作用的那条写在 App.vue 的窄屏段里；这里保留 html/body
+   一份，防止将来滚动容器改动后这条保险失效。 */
+html, body {
+  scroll-padding-bottom: calc(var(--tabbar-h) + var(--sp-4));
+}
+
 /* 画布兜底：html 显式铺主题底色，即使 body 背景被什么覆盖，画布也永远是主题色。
    overflow: clip 掐掉文档级滚动条——所有滚动都发生在 .content 内部，
    文档级的横向溢出只会产生一条不该存在的滚动条。 */
@@ -539,7 +548,12 @@ body:not([data-nav]) .content .chans > * {
   background: var(--surface-1);
   color: var(--text);
   font-size: var(--fs-2);
-  outline: none;
+  /* 这里原来有 `outline: none`，把全局 :focus-visible 焦点环（2px + offset 2px）
+     整个打掉了：实测 Tab 到输入框时 outline 计算值是 `none 3px offset 2px`，
+     焦点只剩一层 3px 的 --accent-soft（透明度 9%）box-shadow，对比度远低于
+     契约 §9.2 对图形要求的 3:1，等于焦点不可见。
+     删掉这行，让 theme.css 顶部的全局 :focus-visible 规则接管。
+     输入框自身的选中框（:focus 的 border-color + soft 底）保留，两者不冲突。 */
   transition: border-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
   width: 100%;
@@ -745,7 +759,18 @@ body:not([data-nav]) .content .chans > * {
 .empty strong { color: var(--muted); font-weight: 550; font-size: var(--fs-2); }
 
 /* ---------------------------------------------------------------- 滚动条 */
-.scroll { overflow: auto; overscroll-behavior: contain; }
+.scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* 键盘可达（契约 §9.2 焦点可见 + §9.1 第 10 项粘性元素不互相覆盖）：
+     窄屏下底部有 fixed 的 .tabbar，焦点滚进这个**嵌套**滚动容器时，
+     浏览器不知道底栏存在，会把元素停在容器底缘 = 被 tabbar 盖住。
+     scroll-padding-bottom 告诉浏览器「滚动定位时给底边留出这段距离」，
+     焦点环就落在 tabbar 上方。
+     必须加在**每个**滚动容器上，不能只加 .content——嵌套容器
+     （.panel-body.tight.scroll）里的焦点滚动发生在子容器自己的坐标系里。 */
+  scroll-padding-bottom: calc(var(--tabbar-h) + var(--sp-4));
+}
 .scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .scroll::-webkit-scrollbar-thumb {
   background: var(--line); border-radius: 6px;
