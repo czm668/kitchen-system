@@ -85,17 +85,99 @@ PROBE_JS = r"""
     mediaOverflow: q('img,svg,canvas,video').filter((el) => {
       const r = el.getBoundingClientRect(); return r.right > de.clientWidth + 1;
     }).length,
-    // 分隔线数量（border-top / border-left 非 none）
-    borderCount: q('*').filter((el) => {
-      const s = getComputedStyle(el);
-      return (s.borderTopWidth !== '0px' && s.borderTopStyle !== 'none')
-          || (s.borderLeftWidth !== '0px' && s.borderLeftStyle !== 'none');
-    }).length,
-    // 左侧色条（border-left>=3px）
-    colorBars: q('*').filter((el) => {
-      const s = getComputedStyle(el);
-      return parseFloat(s.borderLeftWidth) >= 3 && s.borderLeftStyle !== 'none';
-    }).map((el) => ({ tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 60), w: getComputedStyle(el).borderLeftWidth })),
+    // 左侧色条（契约 §4.6② 全站无例外）
+    // 口径（2026-12-04 复审 P0-1 修正）：旧口径只查 border-left ≥3px，
+    // 2px 的语义色竖条落在盲区（RecipesView.dish-item.active 就这么漏了）。
+    //
+    // 「左侧色条」的本质特征是**左边框比其余三边粗**（竖条），不是"左边有边框"。
+    // 若按"左边有 ≥1px 非 --line 边框"来判，.tag / .kpi / .mini-stat / .chan
+    // 这类四边等宽的组件自身边框会被全部误判成色条（实测误报 11 处）。
+    // 故口径为：border-left 宽度 ≥1px 且严格大于 top/right/bottom 三边的宽度，
+    // 且颜色不是 --line（--line 是契约允许的唯一结构线）。
+    // 另排除控件自身边框（button/input/select/textarea/fieldset）——
+    // 契约 §4.5 已把这类边框排除出分隔线口径，色条口径同理。
+    colorBars: (() => {
+      const lineColor = getComputedStyle(d.documentElement)
+        .getPropertyValue('--line').trim();
+      // 把 token 解析成实际颜色值再比，避免 "var(--line)" 与 "#e4e1d8" 比不相等
+      const resolve = (cssColor) => {
+        const probe = d.createElement('span');
+        probe.style.color = cssColor;
+        probe.style.display = 'none';
+        d.body.appendChild(probe);
+        const v = getComputedStyle(probe).color;
+        probe.remove();
+        return v;
+      };
+      const lineResolved = resolve(lineColor || 'transparent');
+      const CONTROL = 'button,input,select,textarea,fieldset';
+      const hits = q('*').filter((el) => {
+        if (el.matches(CONTROL)) return false;        // 控件自身边框不算色条
+        const s = getComputedStyle(el);
+        const bl = parseFloat(s.borderLeftWidth);
+        if (!(bl >= 1) || s.borderLeftStyle === 'none') return false;
+        // 必须是"竖条"：左边显著粗于其余三边
+        const others = [parseFloat(s.borderTopWidth), parseFloat(s.borderRightWidth),
+                        parseFloat(s.borderBottomWidth)];
+        if (!(bl > Math.max(...others))) return false;
+        if (s.borderLeftColor === lineResolved) return false;      // 唯一结构线，放行
+        if (s.borderLeftColor === 'rgba(0, 0, 0, 0)') return false; // transparent
+        return true;
+      });
+      return hits.map((el) => {
+        const s = getComputedStyle(el);
+        return { tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 60),
+                 w: s.borderLeftWidth, color: s.borderLeftColor,
+                 others: { bt: s.borderTopWidth, br: s.borderRightWidth, bb: s.borderBottomWidth } };
+      });
+    })(),
+    // 结构线计数（契约 §4.5 修正口径）：只数用于分组/分隔的结构线
+    // （border-top / border-left），排除**组件自身边框**。
+    //
+    // 「组件自身边框」= 该元素的四边等宽描边，不是拿它当分隔线用的：
+    //   · 表单控件：button / input / select / textarea / fieldset 的 border:1px solid
+    //     （契约 §4.5 明确点名）
+    //   · 徽标/标签：.tag / .tag.ok / .tag.warn / .tag.danger 等，四边 1px 等宽
+    //   · 状态块：.chan / .kpi / .mini-stat 等，四边 1px 等宽
+    // 判据：**四边等宽且非 0** => 自身描边，排除；否则才是"用于分隔的线"。
+    // 旧口径把这些全算进去，导致任何带表单或表格的页面都不可能 ≤12。
+    // 另给出元素类型分布，便于复核（只给总数无法复核）。
+    structuralLines: (() => {
+      const CONTROL = 'button,input,select,textarea,fieldset';
+      // App Shell 自身的外框（顶栏/侧栏/底栏的边框）不是内容分隔线，
+      // 每页固定贡献 1 条（.tabbar 的 border-top），不该算进"每页 ≤12"。
+      const SHELL = '.tabbar, .sidebar, .topbar, .statusbar';
+      const hits = q('*').filter((el) => {
+        if (el.matches(CONTROL)) return false;      // 控件自身边框不算分隔线
+        if (el.closest(SHELL)) return false;        // 外壳自身边框不算分隔线
+        const s = getComputedStyle(el);
+        const bt = parseFloat(s.borderTopWidth) || 0;
+        const bl = parseFloat(s.borderLeftWidth) || 0;
+        const br = parseFloat(s.borderRightWidth) || 0;
+        const bb = parseFloat(s.borderBottomWidth) || 0;
+        const hasTop = bt > 0 && s.borderTopStyle !== 'none';
+        const hasLeft = bl > 0 && s.borderLeftStyle !== 'none';
+        if (!hasTop && !hasLeft) return false;
+        // 四边等宽 => 组件自身描边（徽标/标签/状态块），不是分隔线
+        const widths = [bt, bl, br, bb];
+        const maxW = Math.max(...widths);
+        const minW = Math.min(...widths.filter((w) => w > 0));
+        if (maxW === minW && widths.filter((w) => w > 0).length === 4) return false;
+        return true;
+      });
+      const byTag = {};
+      for (const el of hits) {
+        const t = el.tagName.toLowerCase();
+        byTag[t] = (byTag[t] || 0) + 1;
+      }
+      return { total: hits.length, byTag,
+               detail: hits.slice(0, 40).map((el) => {
+                 const s = getComputedStyle(el);
+                 return { tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 40),
+                          bt: s.borderTopWidth, bl: s.borderLeftWidth,
+                          br: s.borderRightWidth, bb: s.borderBottomWidth };
+               }) };
+    })(),
     // 长文本容器（需 min-width:0 / truncate / pre-wrap）
     flexGridChildrenNoMin0: q('.row > *, .grid > *').filter((el) => {
       const s = getComputedStyle(el); return s.minWidth === 'auto' || s.minWidth === '';
@@ -144,6 +226,45 @@ PROBE_JS = r"""
       }
       return out;
     })(),
+    // 被遮挡的焦点环数量（契约 P0-4 判定标准：= 0）
+    // 口径：把每个可聚焦元素真正 focus() 一次（触发 :focus-visible 需键盘，
+    // 这里用键盘事件已在外部做过；此处用几何 + 命中测试判定环是否被固定层压住）：
+    // 元素中心点若被 fixed 底栏命中，或元素底边落在底栏顶边之下 => 焦点环不可见。
+    occludedFocusRings: (() => {
+      const tabbar = document.querySelector('.tabbar');
+      if (!tabbar) return { count: 0, items: [] };
+      const tb = tabbar.getBoundingClientRect();
+      // 只看真正会被 Tab 聚焦的元素：排除 tabbar 自身、滚动容器、以及
+      // 没有可聚焦语义的大块容器（.content 是滚动容器，Tab 到它没有焦点环）。
+      const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"])';
+      const items = [];
+      for (const el of document.querySelectorAll(FOCUSABLE)) {
+        if (tabbar.contains(el)) continue;          // Tab 栏自己的项不算被遮挡
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        // 只判视口内可见的
+        if (r.bottom <= 0 || r.top >= window.innerHeight) continue;
+        // 焦点环在元素外扩 4px（2px 环 + 2px offset），底边越过 tabbar 顶边即被压住
+        const ringBottom = r.bottom + 4;
+        const cx = Math.round(r.x + r.width / 2);
+        const cy = Math.round(r.y + r.height / 2);
+        const hit = (cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight)
+          ? document.elementFromPoint(cx, cy) : null;
+        const covered = (ringBottom > tb.top) || (hit && tabbar.contains(hit));
+        if (covered) {
+          items.push({
+            tag: el.tagName.toLowerCase(),
+            cls: String(el.className).slice(0, 26),
+            text: (el.textContent || '').trim().slice(0, 16),
+            rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+            ringBottom: Math.round(ringBottom),
+            tabbarTop: Math.round(tb.top),
+            hitTag: hit ? hit.tagName.toLowerCase() : null,
+          });
+        }
+      }
+      return { count: items.length, items: items.slice(0, 20) };
+    })(),
   };
 })()
 """
@@ -152,15 +273,19 @@ PROBE_JS = r"""
 def main() -> int:
     ap = argparse.ArgumentParser(description="375px DOM 探针")
     ap.add_argument("--base", default="http://127.0.0.1:8848")
-    ap.add_argument("--route", default="kpi")
+    ap.add_argument("--route", default="kpi", help="单页路由（与 --routes 二选一）")
+    ap.add_argument("--routes", default="", help="多页路由，逗号分隔；每页存一份 JSON")
     ap.add_argument("--width", type=int, default=375)
     ap.add_argument("--height", type=int, default=667)
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
     ap.add_argument("--reduce", action="store_true", help="模拟 prefers-reduced-motion: reduce")
     ap.add_argument("--stress", action="store_true", help="注入长串/长 URL 测是否撑破 375px")
     ap.add_argument("--cdp-port", type=int, default=9350)
-    ap.add_argument("--out", default="")
+    ap.add_argument("--out", default="", help="输出 JSON 路径（单页）")
+    ap.add_argument("--out-dir", default="", help="多页输出目录（每页 <route>.json）")
     args = ap.parse_args()
+
+    routes = [x.strip() for x in args.routes.split(",") if x.strip()] or [args.route]
 
     profile = ROOT / "var" / f"probe-profile-{args.cdp_port}"
     profile.mkdir(parents=True, exist_ok=True)
@@ -198,45 +323,83 @@ def main() -> int:
             if (r.get("result") or {}).get("value") != "ok":
                 print("[FAIL] 登录失败", json.dumps(r, ensure_ascii=False)[:400])
                 return 1
-            cdp.call("Page.navigate", {"url": f"{args.base}/?autologin&theme={args.theme}#/{args.route}"})
-            time.sleep(3.0)
-            # 先采首屏初始态：Tab 会让 skip-link 显现，污染首屏可交互数/触摸目标统计
-            r = cdp.call("Runtime.evaluate", {"expression": PROBE_JS, "returnByValue": True})
-            data = (r.get("result") or {}).get("value")
-            # 再真键盘 Tab 触发 :focus-visible（脚本 focus() 不会命中该伪类）
-            cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab",
-                      "code": "Tab", "windowsVirtualKeyCode": 9})
-            cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab",
-                      "code": "Tab", "windowsVirtualKeyCode": 9})
-            time.sleep(0.15)
-            ring_js = ("(()=>{const e=document.activeElement;if(!e)return null;const s=getComputedStyle(e);"
-                       "return {tag:e.tagName.toLowerCase(),cls:String(e.className).slice(0,30),"
-                       "focusVisible:e.matches(':focus-visible'),outline:s.outlineStyle,"
-                       "width:s.outlineWidth,offset:s.outlineOffset};})()")
-            r = cdp.call("Runtime.evaluate", {"expression": ring_js, "returnByValue": True})
-            focus_ring = (r.get("result") or {}).get("value")
-            if not data:
-                print("[FAIL] 探针无返回", json.dumps(r, ensure_ascii=False)[:400])
-                return 1
-            data["focusKeyboard"] = focus_ring
-            if args.stress:
-                stress_js = ("""(()=>{const de=document.documentElement;const before=de.scrollWidth;
-                  const host=document.querySelector('main')||document.body;
-                  const probe=document.createElement('p');
-                  probe.style.cssText='width:100%;max-width:100%';
-                  probe.textContent='https://example.com/'+ 'A'.repeat(2000) +'/' + '超长中文'.repeat(200);
-                  host.appendChild(probe);
-                  const after=de.scrollWidth;probe.remove();
-                  return {before,after,grew:after>de.clientWidth};})()""")
-                r = cdp.call("Runtime.evaluate", {"expression": stress_js, "returnByValue": True})
-                data["stress"] = (r.get("result") or {}).get("value")
-            out = json.dumps(data, ensure_ascii=False, indent=2)
-            print(out)
-            if args.out:
-                p = ROOT / args.out
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(out, encoding="utf-8")
-                print(f"[saved] {p}", file=sys.stderr)
+
+            summary = []
+            for route in routes:
+                cdp.call("Page.navigate", {"url": f"{args.base}/?autologin&theme={args.theme}#/{route}"})
+                time.sleep(3.0)
+                # 先采首屏初始态：Tab 会让 skip-link 显现，污染首屏可交互数/触摸目标统计
+                r = cdp.call("Runtime.evaluate", {"expression": PROBE_JS, "returnByValue": True})
+                data = (r.get("result") or {}).get("value")
+                # 再真键盘 Tab 触发 :focus-visible（脚本 focus() 不会命中该伪类）
+                cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab",
+                          "code": "Tab", "windowsVirtualKeyCode": 9})
+                cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab",
+                          "code": "Tab", "windowsVirtualKeyCode": 9})
+                time.sleep(0.15)
+                ring_js = ("(()=>{const e=document.activeElement;if(!e)return null;const s=getComputedStyle(e);"
+                           "return {tag:e.tagName.toLowerCase(),cls:String(e.className).slice(0,30),"
+                           "focusVisible:e.matches(':focus-visible'),outline:s.outlineStyle,"
+                           "width:s.outlineWidth,offset:s.outlineOffset};})()")
+                r = cdp.call("Runtime.evaluate", {"expression": ring_js, "returnByValue": True})
+                focus_ring = (r.get("result") or {}).get("value")
+                if not data:
+                    print(f"[FAIL] {route} 探针无返回", json.dumps(r, ensure_ascii=False)[:400])
+                    return 1
+                data["route"] = route
+                data["focusKeyboard"] = focus_ring
+                if args.stress:
+                    stress_js = ("""(()=>{const de=document.documentElement;const before=de.scrollWidth;
+                      const host=document.querySelector('main')||document.body;
+                      const probe=document.createElement('p');
+                      probe.style.cssText='width:100%;max-width:100%';
+                      probe.textContent='https://example.com/' + 'A'.repeat(2000) +'/' + '超长中文'.repeat(200);
+                      host.appendChild(probe);
+                      const after=de.scrollWidth;probe.remove();
+                      return {before,after,grew:after>de.clientWidth};})()""")
+                    r = cdp.call("Runtime.evaluate", {"expression": stress_js, "returnByValue": True})
+                    data["stress"] = (r.get("result") or {}).get("value")
+
+                out = json.dumps(data, ensure_ascii=False, indent=2)
+                if args.out_dir and len(routes) > 1:
+                    p = ROOT / args.out_dir / f"{route}.json"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(out, encoding="utf-8")
+                    print(f"[saved] {p}", file=sys.stderr)
+                elif args.out:
+                    p = ROOT / args.out
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(out, encoding="utf-8")
+                    print(f"[saved] {p}", file=sys.stderr)
+                else:
+                    print(out)
+
+                summary.append({
+                    "route": route,
+                    "colorBars": len(data.get("colorBars") or []),
+                    "structuralLines": (data.get("structuralLines") or {}).get("total"),
+                    "structuralLinesByTag": (data.get("structuralLines") or {}).get("byTag"),
+                    "occludedFocusRings": (data.get("occludedFocusRings") or {}).get("count"),
+                    "horizontalOverflow": data.get("horizontalOverflow"),
+                    "interactiveInFirstScreen": data.get("interactiveInFirstScreen"),
+                    "touchUnder44": len([t for t in (data.get("touchTargets") or [])
+                                         if t["h"] < 44]),
+                    "stickyOcclusion": len(data.get("stickyOcclusion") or []),
+                })
+
+            if len(routes) > 1:
+                print("\n=== 汇总 ===")
+                print(f"{'route':<12}{'色条':>6}{'分隔线':>8}{'遮挡焦点环':>12}{'横滚':>6}{'K':>5}{'<44px':>7}")
+                for s in summary:
+                    print(f"{s['route']:<12}{s['colorBars']:>6}{s['structuralLines']:>8}"
+                          f"{s['occludedFocusRings']:>12}{str(s['horizontalOverflow']):>6}"
+                          f"{s['interactiveInFirstScreen']:>5}{s['touchUnder44']:>7}")
+                total_bars = sum(s["colorBars"] for s in summary)
+                total_occ = sum(s["occludedFocusRings"] for s in summary)
+                print(f"\n色条合计 = {total_bars}；被遮挡焦点环合计 = {total_occ}")
+                for s in summary:
+                    if s["structuralLinesByTag"]:
+                        print(f"  {s['route']}: {s['structuralLinesByTag']}")
             return 0
         finally:
             cdp.close()

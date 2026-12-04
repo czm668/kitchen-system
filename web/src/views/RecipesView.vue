@@ -647,9 +647,18 @@ fieldset.new-dish { border: 0; border-top: 1px solid var(--line); margin: 0; min
   text-align: left;
   cursor: pointer;
   color: var(--text);
+}@media (hover: hover) {
+  .dish-item:hover { background: var(--surface-2); }
 }
-.dish-item:hover { background: var(--surface-2); }
-.dish-item.active { background: var(--accent-soft); border-left: 2px solid var(--accent); }
+@media (pointer: coarse) {
+  .dish-item:active { background: var(--surface-2); }
+}
+
+/* 选中底用 --accent-soft（契约 §2.1 允许的"选中底"）。
+   这里原来还有一条 `border-left: 2px solid var(--accent)`，是左侧色条——
+   契约 §4.6② 全站无例外。探针旧口径只查 ≥3px 的左边条，2px 落在盲区，
+   一直没人发现。选中与否靠底色 + 文字本身表达，不再加竖条。 */
+.dish-item.active { background: var(--accent-soft); }
 .dish-top { display: flex; align-items: center; gap: 7px; }
 
 .section-title { font-size: 12px; color: var(--muted); margin: 0 0 7px; letter-spacing: 0.03em; }

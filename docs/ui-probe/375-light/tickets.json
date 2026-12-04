@@ -1,0 +1,337 @@
+{
+  "viewport": {
+    "w": 375,
+    "h": 667,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": true,
+    "fine": false
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 375,
+  "clientWidth": 375,
+  "horizontalOverflow": false,
+  "bodyFontSize": 16,
+  "bodyLineHeight": "25.6px",
+  "interactiveInFirstScreen": 13,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "text": "",
+      "aria": "用户菜单",
+      "h": 48,
+      "top": 10
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 3 项受影",
+      "aria": "",
+      "h": 52,
+      "top": 69
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "text": "待处理 13",
+      "aria": "",
+      "h": 44,
+      "top": 140
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "全部 13",
+      "aria": "",
+      "h": 44,
+      "top": 140
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "text": "",
+      "aria": "搜索工单",
+      "h": 44,
+      "top": 198
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "text": "全部来源传感器消毒规则告警",
+      "aria": "按来源筛选工单",
+      "h": 44,
+      "top": 313
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "text": "全部紧急度仅看超时警告及以上",
+      "aria": "按紧急程度筛选工单",
+      "h": 44,
+      "top": 365
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "刷新",
+      "aria": "",
+      "h": 44,
+      "top": 252
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "text": "接单",
+      "aria": "",
+      "h": 44,
+      "top": 616
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "关单",
+      "aria": "",
+      "h": 44,
+      "top": 616
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "总览",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "text": "工单",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "更多",
+      "aria": "更多功能",
+      "h": 55,
+      "top": 612
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "h": 48
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 52
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 44
+    },
+    {
+      "tag": "input",
+      "cls": "input sm",
+      "h": 44
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "h": 44
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    }
+  ],
+  "tabbar": {
+    "count": 3,
+    "h": 56,
+    "bottom": 667,
+    "z": "20"
+  },
+  "sidebar": false,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 26,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 38,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "text": "接单",
+      "rect": {
+        "x": 236,
+        "y": 616,
+        "w": 48,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "关单",
+      "rect": {
+        "x": 289,
+        "y": 616,
+        "w": 48,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "svg"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "button",
+        "cls": "btn sm",
+        "text": "接单",
+        "rect": {
+          "x": 236,
+          "y": 616,
+          "w": 48,
+          "h": 44
+        },
+        "ringBottom": 664,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      },
+      {
+        "tag": "button",
+        "cls": "btn ghost sm",
+        "text": "关单",
+        "rect": {
+          "x": 289,
+          "y": 616,
+          "w": 48,
+          "h": 44
+        },
+        "ringBottom": 664,
+        "tabbarTop": 611,
+        "hitTag": "svg"
+      }
+    ]
+  },
+  "route": "tickets",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "head",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

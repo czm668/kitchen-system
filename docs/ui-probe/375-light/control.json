@@ -1,0 +1,320 @@
+{
+  "viewport": {
+    "w": 375,
+    "h": 667,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": true,
+    "fine": false
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 375,
+  "clientWidth": 375,
+  "horizontalOverflow": false,
+  "bodyFontSize": 16,
+  "bodyLineHeight": "25.6px",
+  "interactiveInFirstScreen": 9,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "text": "",
+      "aria": "用户菜单",
+      "h": 48,
+      "top": 10
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 3 项受影",
+      "aria": "",
+      "h": 52,
+      "top": 69
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "text": "关闭燃气电磁阀",
+      "aria": "",
+      "h": 44,
+      "top": 407
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "开启燃气电磁阀",
+      "aria": "",
+      "h": 44,
+      "top": 407
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "text": "启动排风",
+      "aria": "",
+      "h": 44,
+      "top": 608
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "停止排风",
+      "aria": "",
+      "h": 44,
+      "top": 608
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "总览",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "工单",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "text": "更多",
+      "aria": "更多功能",
+      "h": 55,
+      "top": 612
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "h": 48
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 52
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "h": 55
+    }
+  ],
+  "tabbar": {
+    "count": 3,
+    "h": 56,
+    "bottom": 667,
+    "z": "20"
+  },
+  "sidebar": false,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 4,
+    "byTag": {
+      "div": 4
+    },
+    "detail": [
+      {
+        "tag": "div",
+        "cls": "chan danger",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "chan danger",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "chan ok",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "panel-body signal-row",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      }
+    ]
+  },
+  "flexGridChildrenNoMin0": 1,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 18,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [
+    {
+      "tag": "button",
+      "cls": "btn danger",
+      "text": "启动排风",
+      "rect": {
+        "x": 31,
+        "y": 608,
+        "w": 98,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "停止排风",
+      "rect": {
+        "x": 136,
+        "y": 608,
+        "w": 72,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "button",
+        "cls": "btn danger",
+        "text": "启动排风",
+        "rect": {
+          "x": 31,
+          "y": 608,
+          "w": 98,
+          "h": 44
+        },
+        "ringBottom": 656,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      },
+      {
+        "tag": "button",
+        "cls": "btn ghost sm",
+        "text": "停止排风",
+        "rect": {
+          "x": 136,
+          "y": 608,
+          "w": 72,
+          "h": 44
+        },
+        "ringBottom": 656,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      }
+    ]
+  },
+  "route": "control",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "head",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

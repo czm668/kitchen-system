@@ -1,0 +1,350 @@
+{
+  "viewport": {
+    "w": 375,
+    "h": 667,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": true,
+    "fine": false
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "layout",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "tr",
+      "cls": "",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "input",
+      "cls": "input",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "input",
+      "cls": "input num mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 375,
+  "clientWidth": 375,
+  "horizontalOverflow": false,
+  "bodyFontSize": 16,
+  "bodyLineHeight": "25.6px",
+  "interactiveInFirstScreen": 15,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "text": "",
+      "aria": "用户菜单",
+      "h": 48,
+      "top": 10
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 3 项受影",
+      "aria": "",
+      "h": 52,
+      "top": 69
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "",
+      "aria": "刷新菜品与配方",
+      "h": 44,
+      "top": 150
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item active",
+      "text": "青椒肉丝v1D-QJRS",
+      "aria": "",
+      "h": 62,
+      "top": 208
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "宫保鸡丁v1D-GBJD",
+      "aria": "",
+      "h": 62,
+      "top": 270
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "清炒时蔬无配方D-QGD",
+      "aria": "",
+      "h": 62,
+      "top": 332
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "酸辣土豆丝无配方D-SLTD",
+      "aria": "",
+      "h": 62,
+      "top": 394
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "红烧肉无配方D-HSJR",
+      "aria": "",
+      "h": 62,
+      "top": 456
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "水煮鱼无配方D-SYR",
+      "aria": "",
+      "h": 62,
+      "top": 518
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "烤鸭无配方D-KSJD",
+      "aria": "",
+      "h": 62,
+      "top": 580
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "木须肉无配方D-MJRS",
+      "aria": "",
+      "h": 62,
+      "top": 642
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "＋ 新增菜品",
+      "aria": "",
+      "h": 44,
+      "top": 526
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "总览",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "工单",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "text": "更多",
+      "aria": "更多功能",
+      "h": 55,
+      "top": 612
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "h": 48
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 52
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item active",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "h": 62
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "h": 55
+    }
+  ],
+  "tabbar": {
+    "count": 3,
+    "h": 56,
+    "bottom": 667,
+    "z": "20"
+  },
+  "sidebar": false,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 1,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 107,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [
+    {
+      "tag": "button",
+      "cls": "dish-item",
+      "text": "烤鸭无配方D-KSJD",
+      "rect": {
+        "x": 15,
+        "y": 580,
+        "w": 325,
+        "h": 62
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "nav"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "button",
+        "cls": "dish-item",
+        "text": "烤鸭无配方D-KSJD",
+        "rect": {
+          "x": 15,
+          "y": 580,
+          "w": 325,
+          "h": 62
+        },
+        "ringBottom": 646,
+        "tabbarTop": 611,
+        "hitTag": "nav"
+      },
+      {
+        "tag": "button",
+        "cls": "dish-item",
+        "text": "木须肉无配方D-MJRS",
+        "rect": {
+          "x": 15,
+          "y": 642,
+          "w": 325,
+          "h": 62
+        },
+        "ringBottom": 708,
+        "tabbarTop": 611,
+        "hitTag": null
+      }
+    ]
+  },
+  "route": "recipes",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "head",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

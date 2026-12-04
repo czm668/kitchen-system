@@ -1,0 +1,350 @@
+{
+  "viewport": {
+    "w": 375,
+    "h": 667,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": true,
+    "fine": false
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "tr",
+      "cls": "",
+      "anim": "none",
+      "trans": "0.12s"
+    }
+  ],
+  "scrollWidth": 375,
+  "clientWidth": 375,
+  "horizontalOverflow": false,
+  "bodyFontSize": 16,
+  "bodyLineHeight": "25.6px",
+  "interactiveInFirstScreen": 14,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "text": "",
+      "aria": "用户菜单",
+      "h": 48,
+      "top": 10
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 3 项受影",
+      "aria": "",
+      "h": 52,
+      "top": 69
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "text": "晨检复核",
+      "aria": "",
+      "h": 44,
+      "top": 385
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "健康证台账",
+      "aria": "",
+      "h": 44,
+      "top": 385
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "人员资质",
+      "aria": "",
+      "h": 44,
+      "top": 385
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "批次与溯源",
+      "aria": "",
+      "h": 44,
+      "top": 429
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "text": "复核人：王组长",
+      "aria": "",
+      "h": 44,
+      "top": 488
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "刷新",
+      "aria": "",
+      "h": 44,
+      "top": 488
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "text": "选择要自检的卡张三李四王组长",
+      "aria": "",
+      "h": 44,
+      "top": 554
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "text": "不指定工位ST-A A 工位（演示虚拟）",
+      "aria": "",
+      "h": 44,
+      "top": 606
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "模拟刷卡",
+      "aria": "",
+      "h": 44,
+      "top": 606
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "总览",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "工单",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "text": "更多",
+      "aria": "更多功能",
+      "h": 55,
+      "top": 612
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "h": 48
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 52
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 44
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "h": 44
+    },
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "h": 55
+    }
+  ],
+  "tabbar": {
+    "count": 3,
+    "h": 56,
+    "bottom": 667,
+    "z": "20"
+  },
+  "sidebar": false,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 0,
+    "byTag": {},
+    "detail": []
+  },
+  "flexGridChildrenNoMin0": 5,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 14,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [
+    {
+      "tag": "select",
+      "cls": "select mini",
+      "text": "不指定工位ST-A A 工位（演",
+      "rect": {
+        "x": 15,
+        "y": 606,
+        "w": 165,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "模拟刷卡",
+      "rect": {
+        "x": 188,
+        "y": 606,
+        "w": 72,
+        "h": 44
+      },
+      "coveredBy": "tabbar",
+      "hitTag": "button"
+    }
+  ],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "select",
+        "cls": "select mini",
+        "text": "不指定工位ST-A A 工位（演",
+        "rect": {
+          "x": 15,
+          "y": 606,
+          "w": 165,
+          "h": 44
+        },
+        "ringBottom": 654,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      },
+      {
+        "tag": "button",
+        "cls": "btn ghost sm",
+        "text": "模拟刷卡",
+        "rect": {
+          "x": 188,
+          "y": 606,
+          "w": 72,
+          "h": 44
+        },
+        "ringBottom": 654,
+        "tabbarTop": 611,
+        "hitTag": "button"
+      }
+    ]
+  },
+  "route": "compliance",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "head",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

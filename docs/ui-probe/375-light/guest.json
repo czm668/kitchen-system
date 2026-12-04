@@ -1,0 +1,374 @@
+{
+  "viewport": {
+    "w": 375,
+    "h": 667,
+    "dpr": 1
+  },
+  "pointer": {
+    "coarse": true,
+    "fine": false
+  },
+  "reducedMotion": false,
+  "motionResidue": [
+    {
+      "tag": "a",
+      "cls": "skip-link",
+      "anim": "none",
+      "trans": "0.12s"
+    },
+    {
+      "tag": "div",
+      "cls": "stack",
+      "anim": "view-in-46ccddd0",
+      "trans": "0s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "select",
+      "cls": "select sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm primary",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm danger-text",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "anim": "none",
+      "trans": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+    }
+  ],
+  "scrollWidth": 375,
+  "clientWidth": 375,
+  "horizontalOverflow": false,
+  "bodyFontSize": 16,
+  "bodyLineHeight": "25.6px",
+  "interactiveInFirstScreen": 14,
+  "interactiveDetail": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "text": "",
+      "aria": "用户菜单",
+      "h": 48,
+      "top": 10
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "text": "安全能力降级：须人工值守查看 3 项受影",
+      "aria": "",
+      "h": 52,
+      "top": 69
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "text": "全部",
+      "aria": "",
+      "h": 32,
+      "top": 139
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "待核实",
+      "aria": "",
+      "h": 32,
+      "top": 139
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "待终审",
+      "aria": "",
+      "h": 32,
+      "top": 139
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "已批准",
+      "aria": "",
+      "h": 32,
+      "top": 139
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "text": "已驳回",
+      "aria": "",
+      "h": 32,
+      "top": 139
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "text": "刷新",
+      "aria": "",
+      "h": 44,
+      "top": 214
+    },
+    {
+      "tag": "div",
+      "cls": "row-item active",
+      "text": "C1130-007待组长核实证据异物 ·",
+      "aria": "查看客诉 C1130-007，待组长核实证据",
+      "h": 108,
+      "top": 419
+    },
+    {
+      "tag": "div",
+      "cls": "row-item",
+      "text": "C1130-006待组长核实证据其他 ·",
+      "aria": "查看客诉 C1130-006，待组长核实证据",
+      "h": 108,
+      "top": 527
+    },
+    {
+      "tag": "div",
+      "cls": "row-item",
+      "text": "C1130-005待组长核实证据异物 ·",
+      "aria": "查看客诉 C1130-005，待组长核实证据",
+      "h": 108,
+      "top": 635
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "总览",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "text": "工单",
+      "aria": "",
+      "h": 55,
+      "top": 612
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "text": "更多",
+      "aria": "更多功能",
+      "h": 55,
+      "top": 612
+    }
+  ],
+  "touchTargets": [
+    {
+      "tag": "button",
+      "cls": "user-menu-btn",
+      "h": 48
+    },
+    {
+      "tag": "button",
+      "cls": "head",
+      "h": 52
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn active",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "seg-btn",
+      "h": 32
+    },
+    {
+      "tag": "button",
+      "cls": "btn ghost sm",
+      "h": 44
+    },
+    {
+      "tag": "div",
+      "cls": "row-item active",
+      "h": 108
+    },
+    {
+      "tag": "div",
+      "cls": "row-item",
+      "h": 108
+    },
+    {
+      "tag": "div",
+      "cls": "row-item",
+      "h": 108
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item",
+      "h": 55
+    },
+    {
+      "tag": "button",
+      "cls": "tab-item active",
+      "h": 55
+    }
+  ],
+  "tabbar": {
+    "count": 3,
+    "h": 56,
+    "bottom": 667,
+    "z": "20"
+  },
+  "sidebar": false,
+  "mediaOverflow": 0,
+  "colorBars": [],
+  "structuralLines": {
+    "total": 6,
+    "byTag": {
+      "div": 6
+    },
+    "detail": [
+      {
+        "tag": "div",
+        "cls": "ai-card",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "ai-card",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "ai-card",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "ai-card",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "qa-list",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "0px"
+      },
+      {
+        "tag": "div",
+        "cls": "panel-head",
+        "bt": "1px",
+        "bl": "0px",
+        "br": "0px",
+        "bb": "1px"
+      }
+    ]
+  },
+  "flexGridChildrenNoMin0": 22,
+  "bodyFontFamily": "\"Noto Sans SC\", sans-serif",
+  "toast": {
+    "bottom": 20,
+    "h": 0
+  },
+  "outlineNoneCount": 16,
+  "focusRing": {
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  },
+  "stickyOcclusion": [],
+  "occludedFocusRings": {
+    "count": 2,
+    "items": [
+      {
+        "tag": "div",
+        "cls": "row-item",
+        "text": "C1130-006待组长核实证据",
+        "rect": {
+          "x": 15,
+          "y": 527,
+          "w": 335,
+          "h": 108
+        },
+        "ringBottom": 639,
+        "tabbarTop": 611,
+        "hitTag": "div"
+      },
+      {
+        "tag": "div",
+        "cls": "row-item",
+        "text": "C1130-005待组长核实证据",
+        "rect": {
+          "x": 15,
+          "y": 635,
+          "w": 335,
+          "h": 108
+        },
+        "ringBottom": 747,
+        "tabbarTop": 611,
+        "hitTag": null
+      }
+    ]
+  },
+  "route": "guest",
+  "focusKeyboard": {
+    "tag": "button",
+    "cls": "head",
+    "focusVisible": true,
+    "outline": "solid",
+    "width": "2px",
+    "offset": "2px"
+  }
+}

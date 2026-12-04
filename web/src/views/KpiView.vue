@@ -661,10 +661,17 @@ onBeforeUnmount(() => {
   align-items: center;
   min-height: 24px;
   vertical-align: middle;
-}
-.reading-rule a:hover,
+}@media (hover: hover) {
+  .reading-rule a:hover,
 .pending-panel .panel-head > a:hover,
 .event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
+}
+@media (pointer: coarse) {
+  .reading-rule a:active,
+.pending-panel .panel-head > a:active,
+.event .text small a:active { color: var(--accent-ink); text-decoration: underline; }
+}
+
 /* 量程刻度条（检定仪表台的结构签名）：填充 scaleX（合成层，刷新不触发布局），
    刻线立在保护上限位置。条高 8px——3px 的细线在整页里根本看不见，
    8px 才配得上 24px 的读数本体。首次挂载从 0 播到当前值（600ms），
@@ -726,10 +733,17 @@ onBeforeUnmount(() => {
   align-items: center;
   min-height: 24px;
   vertical-align: middle;
-}
-.reading-rule a:hover,
+}@media (hover: hover) {
+  .reading-rule a:hover,
 .pending-panel .panel-head > a:hover,
 .event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
+}
+@media (pointer: coarse) {
+  .reading-rule a:active,
+.pending-panel .panel-head > a:active,
+.event .text small a:active { color: var(--accent-ink); text-decoration: underline; }
+}
+
 /* 读数本体：24px mono 加粗，全页最大的字。正常 = 墨色（彩色只留给异常），
    逼近上限 warn 橙、越限 danger 红——颜色本身就是判据的一部分。 */
 .r-value {
@@ -746,9 +760,12 @@ onBeforeUnmount(() => {
 .r-time { font-size: var(--fs-1); font-variant-numeric: tabular-nums; }
 /* 刷新闪现：这一格的读数做一次 600ms 呼吸（keyframes 全站共用） */
 .reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
-/* 契约 §3/§4.5：去卡片化 + 删左侧色条。用上发丝线分组 + 8px 语义圆点配文字标签 */
+/* 契约 §3/§4.5：去卡片化 + 删左侧色条。
+   组与组之间**不画线**（§4.5「组间：不画线，用 --sp-5 留白 + 组标题」），
+   原来这里给每个通道画了一条 border-top，三列并排就成了三条横线，
+   是典型的"用线代替分组"。改为留白分组：通道之间靠 .chans 的 gap 分开，
+   每条通道内部靠自身留白分层。 */
 .chan {
-  border-top: 1px solid var(--line);
   border-radius: 0;
   padding: var(--sp-3) 0;
   background: none;
@@ -785,8 +802,13 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   color: var(--accent-ink);
   text-align: center;
+}@media (hover: hover) {
+  .channel-action:hover { color: var(--accent-ink); text-decoration: underline; }
 }
-.channel-action:hover { color: var(--accent-ink); text-decoration: underline; }
+@media (pointer: coarse) {
+  .channel-action:active { color: var(--accent-ink); text-decoration: underline; }
+}
+
 .channel-audit { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); font-weight: 400; }
 .channel-detail { margin-top: 2px; color: var(--muted); font-size: var(--fs-1); }
 .channel-detail > summary { cursor: pointer; width: fit-content; }
@@ -808,8 +830,13 @@ onBeforeUnmount(() => {
   font-size: var(--fs-2);
   border-bottom: 1px solid var(--line);
   transition: background var(--dur-1) var(--ease-out);
+}@media (hover: hover) {
+  .event:hover { background: var(--surface-2); }
 }
-.event:hover { background: var(--surface-2); }
+@media (pointer: coarse) {
+  .event:active { background: var(--surface-2); }
+}
+
 .event:last-child { border-bottom: none; }
 .event .time { width: 66px; flex: none; font-variant-numeric: tabular-nums; }
 .event .text { color: var(--muted); }
