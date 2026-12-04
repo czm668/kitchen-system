@@ -23,6 +23,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
 import StatCard from '../components/StatCard.vue'
 import Icon from '../components/Icon.vue'
+import SafetyBand from '../components/SafetyBand.vue'
+import ThresholdBar from '../components/ThresholdBar.vue'
 import { api } from '../api/client'
 import { live, channels, telemetry, trippedGuards, connectionText, refresh } from '../stores/live'
 import { can } from '../stores/auth'
@@ -51,6 +53,53 @@ const safety = computed(() => deriveSafetyState({
   error: live.error,
   connection: live.connection,
 }))
+
+/**
+ * 契约 §4.2 有事态 4 节点因果链的①异常读数：取当前异常读数里最靠前的一个
+ * （按 guard 优先级），带量程比例。无事态返回 null。
+ */
+const causeReading = computed(() => {
+  if (safety.value.tone !== 'warn' && safety.value.tone !== 'danger') return null
+  const map = Object.fromEntries(telemetry.value.map((item) => [item.id, item]))
+  const order = ['gas_level', 'hood_temp', 'sterilize_temp', 't']
+  for (const id of order) {
+    const item = map[id]
+    if (!item || item.stale || item.v == null) continue
+    const scale = readingScale(item)
+    if (!scale.tick) continue
+    const ratio = scale.fill / scale.tick
+    if (ratio >= 0.8) {
+      return {
+        label: item.label || id,
+        value: Number(item.v).toFixed(id === 'gas_level' ? 3 : 1),
+        unit: item.unit || '',
+        fill: scale.fill,
+        tick: scale.tick,
+        overText: ratio >= 1 ? '超阈值' : '逼近阈值',
+      }
+    }
+  }
+  return null
+})
+/** ③ 工单节点：最早一张待办及其超时时长 */
+const chainTicket = computed(() => {
+  const t = pendingTickets.value[0]
+  if (!t) return null
+  const overdue = t.due_at && live.overview?.epoch > t.due_at
+  return { id: t.id, overdueText: overdue ? `已超时 ${fmtAgo(t.opened_at)}` : `开单 ${fmtAgo(t.opened_at)}` }
+})
+/** ② 保护动作：取触发源文案 */
+const chainAction = computed(() => {
+  if (trippedGuards.value.length) return '已执行联锁保护，保持保护输出，禁止远程复位'
+  if (pendingChannels.value.length) return '信号已回落，须现场核验后人工复位'
+  return safety.value.text || ''
+})
+/** ④ 处置主按钮文案：有工单→去处置；无→空（无事态不渲染按钮） */
+const chainActionLabel = computed(() => {
+  if (pendingTickets.value.length) return '去处置工单'
+  if (pendingChannels.value.length) return '去复位通道'
+  return ''
+})
 const shownEvents = computed(() => live.events.filter((ev) => {
   if (ev.kind === 'hello' || ev.kind === 'bye') return false
   if (eventFilter.value === 'safety') return ['guard', 'channel', 'ticket', 'fault-escalate'].includes(ev.kind)
@@ -187,11 +236,25 @@ const scope = createRequestScope()
 let inFlight = null
 
 
-/** 关键遥测：安全类的四个先放，剩下的按分组排。 */
+/**
+ * 契约 §10 T9：8 个读数按 guard 优先级取 3 进首屏（燃气突变 > 超温 > 长时无人），
+ * 其余 5 个进环境页。首屏的 3 个是「结论的佐证」，不是并列事实。
+ */
 const KEY_METRICS = ['gas_level', 'hood_temp', 'fridge_temp', 'freezer_temp',
   'sterilize_temp', 'sample_temp', 'sct_current', 't']
+const GUARD_PRIORITY = ['gas_level', 'hood_temp', 't']  // 燃气 > 超温 > 长时无人(环境温度)
 
 const keyTelemetry = computed(() => {
+  const map = Object.fromEntries(telemetry.value.map((item) => [item.id, item]))
+  const all = KEY_METRICS.map((id) => map[id]).filter(Boolean)
+  // 优先取受保护读数，不足 3 个用其余补齐
+  const prioritized = GUARD_PRIORITY.map((id) => map[id]).filter(Boolean)
+  const rest = all.filter((item) => !GUARD_PRIORITY.includes(item.id))
+  return [...prioritized, ...rest].slice(0, 3)
+})
+
+/** 全部读数（非首屏，供下方折叠区/环境页用） */
+const allTelemetry = computed(() => {
   const map = Object.fromEntries(telemetry.value.map((item) => [item.id, item]))
   return KEY_METRICS.map((id) => map[id]).filter(Boolean)
 })
@@ -355,18 +418,21 @@ onBeforeUnmount(() => {
       <span class="tag warn">演示环境</span>
       <span>数据与事件可能为模拟，不得作为真实生产凭证</span>
     </div>
-    <section class="safety-summary" :class="safety.tone" aria-live="polite">
-      <div class="safety-icon"><Icon :name="safety.tone === 'ok' ? 'check' : 'alert'" :size="22" /></div>
-      <div class="safety-main">
-        <div class="safety-heading"><h2>{{ safety.title }}</h2><span class="safety-guards">{{ safety.guardSummary }}</span></div>
-        <p>{{ safety.text }}</p>
-      </div>
-      <div class="summary-counts">
-        <div><strong>{{ safety.counts.triggered }}</strong><span>活动触发源</span></div>
-        <div><strong>{{ safety.counts.pendingChannels }}</strong><span>通道待复位</span></div>
-        <div><strong>{{ safety.counts.pendingTickets }}</strong><span>工单未闭环</span></div>
-      </div>
-    </section>
+    <!-- 契约 §4.2：SafetyBand 首屏结论带。无事态无主按钮；有事态 4 节点因果链。 -->
+    <SafetyBand
+      :tone="safety.tone"
+      :title="safety.title"
+      :text="safety.text"
+      :count="safety.counts.pendingTickets || null"
+      count-label="单待闭环"
+      :loading="loading"
+      :partial="safety.tone === 'warn' && !live.overview"
+      :cause="causeReading"
+      :action="chainAction"
+      :ticket="chainTicket"
+      :action-label="chainActionLabel"
+      @act="go('#/tickets')"
+    />
 
     <div class="grid grid-2 mid">
       <!-- 三通道 -->
@@ -429,8 +495,16 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div class="r-value num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></div>
-              <div v-if="readingScale(item).tick" class="reading-track" aria-hidden="true"><i :class="readingTone(item)" :style="{ transform: `scaleX(${(readingScale(item).fill / 100).toFixed(4)})` }"></i><b class="tick" :style="{ left: `${readingScale(item).tick}%` }"></b></div>
-              <div class="reading-rule"><a href="#/environment" title="查看趋势与采样明细">{{ limitText(item) }} · 趋势 →</a></div>
+              <!-- D2 量程条：契约 §5 规范化为 ThresholdBar（4px/surface-2/scaleX/2px刻线/无动效） -->
+              <ThresholdBar v-if="readingScale(item).tick"
+                            :fill="readingScale(item).fill" :tick="readingScale(item).tick"
+                            :tone="readingTone(item) === 'danger' ? 'danger' : readingTone(item) === 'warn' ? 'warn' : 'ok'"
+                            :over-text="readingTone(item) === 'danger' ? '超阈值' : readingTone(item) === 'warn' ? '逼近阈值' : ''" />
+              <!-- 契约 §4.2：读数区 375px 首屏不可点；趋势链接在窄屏隐藏，读数判据作纯文本 -->
+              <div class="reading-rule">
+                <span class="rule-text">{{ limitText(item) }}</span>
+                <a href="#/environment" class="rule-link" title="查看趋势与采样明细">趋势 →</a>
+              </div>
             </div>
           </div>
         </div>
@@ -549,42 +623,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .overview { gap: var(--sp-3); }
-.safety-summary {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 15px 18px;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-float);
-}
-.safety-icon {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--muted);
-}
-.safety-main { flex: 1; min-width: 0; }
-.safety-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.safety-summary h2 { margin: 0; font-size: var(--fs-2); }
-.safety-summary p { margin: 3px 0 0; color: var(--muted); line-height: 1.5; font-size: var(--fs-2); }
-.safety-guards { color: var(--muted); font-size: var(--fs-1); }
-.safety-summary.danger { border-left-color: var(--danger); }
-.safety-summary.danger .safety-icon { color: var(--danger-ink); background: var(--danger-soft); }
-.safety-summary.warn { border-left-color: var(--warn); }
-.safety-summary.warn .safety-icon { color: var(--warn-ink); background: var(--warn-soft); }
-.safety-summary.ok { border-left-color: var(--ok); }
-.safety-summary.ok .safety-icon { color: var(--ok-ink); background: var(--ok-soft); }
-.summary-counts { margin-left: auto; display: flex; gap: 0; flex: none; }
-.summary-counts > div { min-width: 86px; padding: 0 14px; text-align: center; border-left: 1px solid var(--line); }
-.summary-counts strong { display: block; font-family: var(--font-body); font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.summary-counts span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-1); }
+/* SafetyBand 已抽取为独立组件（T8），此处旧 .safety-summary 样式全部移除（含 4px 左侧色条）。 */
 .todo-list { list-style: none; padding: 0; margin: 0; display: grid; }
 .todo-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px 64px; align-items: center; gap: 12px; padding: 10px 0; line-height: 1.45; border-bottom: 1px solid var(--line); }
 .todo-list li:first-child { padding-top: 0; }
@@ -634,35 +673,7 @@ onBeforeUnmount(() => {
 @keyframes track-in {
   from { transform: scaleX(0); }
 }
-.reading-track {
-  position: relative;
-  height: 8px;
-  background: var(--surface-2);
-  border-radius: 4px;
-}
-.reading-track i {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--accent);
-  transform-origin: left center;
-  transition: transform 420ms var(--ease-out), background 280ms var(--ease-out);
-  animation: track-in 600ms var(--ease-out) backwards;
-}
-.reading-track i.ok { background: var(--ok); }
-.reading-track i.warn { background: var(--warn); }
-.reading-track i.danger { background: var(--danger); }
-.reading-track .tick {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--muted);
-  opacity: 0.8;
-}
-.reading.is-danger .reading-track .tick { background: var(--danger); opacity: 1; }
+/* 量程条已改用 ThresholdBar 组件（D2 规格：4px/scaleX/无动效），旧自绘样式移除。 */
 .stale-text { color: var(--danger-ink); font-weight: 600; }
 .event .text { min-width: 0; flex: 1; }
 .event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-1); }
@@ -735,22 +746,26 @@ onBeforeUnmount(() => {
 .r-time { font-size: var(--fs-1); font-variant-numeric: tabular-nums; }
 /* 刷新闪现：这一格的读数做一次 600ms 呼吸（keyframes 全站共用） */
 .reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
+/* 契约 §3/§4.5：去卡片化 + 删左侧色条。用上发丝线分组 + 8px 语义圆点配文字标签 */
 .chan {
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line);
-  border-radius: var(--radius);
-  padding: 11px 13px;
-  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: var(--sp-3) 0;
+  background: none;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 7px;
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+  gap: var(--sp-2);
 }
-/* 状态只靠左色条 + 右上标签表达，不整块染色：三张卡片并排时，
-   整块淡橙/淡红在深色主题下会糊成一片土褐，反而看不出哪张是坏的。 */
-.chan.releasing { border-left-color: var(--warn); }
-.chan.latched, .chan.manual_reset_required { border-left-color: var(--danger); }
+/* 8px 语义圆点（色）+ 右上 tag 文字（文），二者缺一不可 */
+.chan-top .chan-name::before {
+  content: ''; display: inline-block;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); margin-right: var(--sp-2); vertical-align: middle;
+}
+.chan.releasing .chan-name::before { background: var(--warn); }
+.chan.latched .chan-name::before,
+.chan.manual_reset_required .chan-name::before { background: var(--danger); }
 .chan-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .chan-name { font-size: var(--fs-1); color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
 .chan-label { font-size: var(--fs-2); font-weight: 600; line-height: 1.4; }
@@ -799,23 +814,15 @@ onBeforeUnmount(() => {
 .event .time { width: 66px; flex: none; font-variant-numeric: tabular-nums; }
 .event .text { color: var(--muted); }
 
-@media (max-width: 1100px) {
-  .safety-summary { align-items: flex-start; flex-wrap: wrap; }
-  .summary-counts { margin-left: 52px; }
-}
 @media (max-width: 780px) {
   .chans { grid-template-columns: minmax(0, 1fr); }
-  .readings { grid-template-columns: minmax(0, 1fr); }
+  /* 契约 §4.1：<768 ReadingGrid 保持 3 列（每列 >=100px），仅去列分隔线 */
+  .readings { grid-template-columns: repeat(3, minmax(100px, 1fr)); }
   .reading { border-right: none; }
+  /* 契约 §4.2：读数区 375px 首屏不可点，趋势链接隐藏 */
+  .reading-rule .rule-link { display: none; }
 }
 @media (max-width: 720px) {
-  .safety-summary { gap: 10px; padding: 13px; }
-  .safety-icon { width: 32px; height: 32px; }
-  .safety-main { flex-basis: calc(100% - 42px); }
-  .safety-heading { gap: 4px; }
-  .summary-counts { width: 100%; margin: 4px 0 0; }
-  .summary-counts > div { flex: 1; min-width: 0; padding: 6px 4px 0; }
-  .summary-counts > div:first-child { border-left: none; }
   .todo-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
   .todo-list .tag { grid-column: 1; }
   .ticket-message { grid-column: 1 / -1; grid-row: 2; }
