@@ -314,7 +314,7 @@ async function saveIngredient() {
   const d = ingredientDraft.value
   if (!d) return
   clearFieldErrors()
-  if (!d.expire_at) { fieldErrors.inspect = '请填写到期时间或选择 +3/+7/+30 天预设项'; return }
+  if (!d.expire_at) { fieldErrors.inspect = '请填写到期时间或选择 +3/+7/+30 天快捷项'; return }
   let inspection = {}
   const text = ingredientDraftText.value.trim()
   if (text) {
