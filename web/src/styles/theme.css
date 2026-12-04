@@ -224,6 +224,19 @@ body {
   -webkit-font-smoothing: antialiased;
   /* 中文在 macOS 上默认字距偏松，收一点点让标题更紧实 */
   text-rendering: optimizeLegibility;
+
+  /* ---- 中文排版规范（契约 §2.6）----
+     这三项都是**纯渐进增强**：浏览器不认就忽略，文字照排，版面不跳、
+     功能不缺。按契约 §9.1 第 14 项（2026-12-04 修正口径），这种情况
+     不要求写显式 @supports 分支，直接写属性即可。
+     逐项「关闭后功能是否完整」见
+     docs/ui-probe/P1-5_supports_证据清单_2026-12-04.md */
+  /* 行首行尾禁则：不让标点掉到行首/行尾 */
+  line-break: strict;
+  /* 标点挤压：全角标点自动收半角 */
+  text-spacing-trim: space-first;
+  /* 悬挂标点：行首标点挂出边界，不占字宽 */
+  hanging-punctuation: first last;
 }
 
 a { color: var(--accent-ink); text-decoration: none; }
