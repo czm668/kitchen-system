@@ -88,7 +88,12 @@ def run_property(
     rng = random.Random(seed)
     recent: deque[tuple[int, Any]] = deque(maxlen=3)
     for index in range(cases):
-        sample = generate(rng)
+        try:
+            sample = generate(rng)
+        except Exception as exc:  # noqa: BLE001 - 生成器异常同样要带种子与位置
+            raise PropertyFailed(_failure_text(
+                name, seed, index, recent, exc, _assert_location(exc),
+            )) from exc
         recent.append((index, sample))
         try:
             check(sample)
