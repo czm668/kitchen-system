@@ -26,6 +26,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -127,6 +128,9 @@ class RuleTicketBoard:
         self._lock = threading.Lock()
         self._tickets: dict[int, RuleTicket] = {}
         self._active: dict[tuple[str, str, str], int] = {}
+        #: 上一次降级指纹 `(severity, tuple(sorted(unavailable)))`。
+        #: `sync_degrade` 靠它判断「状态变化才动单」。
+        self._degrade_fingerprint: tuple[str, tuple[str, ...]] | None = None
         self._next_id = 1
 
     def recover_high_water(self, order_numbers=()) -> int:
@@ -184,6 +188,54 @@ class RuleTicketBoard:
         self._persist_many(changed)
         return len(changed)
 
+    def sync_degrade(
+        self,
+        *,
+        severity: str,
+        headline: str,
+        unavailable: Iterable[str] = (),
+        wall_epoch: float | None = None,
+    ) -> RuleTicket | None:
+        """能力降级 → 独立工单（`ticket_type='capability_degraded'`）。
+
+        降级横幅（`resilience/degrade.py`）只负责「告诉现场现在不能干什么」，
+        没有工单载体——安全能力降级（视觉断、配置滞后）在待办里不可见，
+        没人接单、没人复核、SLA 悬空。这一层把降级状态落成可处置的工单，
+        规则只有一条：**状态变化才动单**。每秒都在算降级报告，如果每次都
+        开单，值班表会被同一条降级刷满。
+
+        - 指纹 `(severity, unavailable)` 与上次相同 → 什么都不做；
+        - 指纹变化且仍降级 → 旧单打 `recovered_at`（能力清单变了，旧的
+          处置范围已过期），开新单列当前不可用项；
+        - 恢复 normal → 旧单打 `recovered_at`，**不自动关**——恢复只说明
+          能力回来了，处置是否完成要人复核（与规则告警红线同口径）。
+        """
+        moment = float(self._clock() if wall_epoch is None else wall_epoch)
+        fingerprint = (str(severity), tuple(sorted(str(item) for item in unavailable)))
+        with self._lock:
+            previous = self._degrade_fingerprint
+            self._degrade_fingerprint = fingerprint
+        degraded = fingerprint[0] != "normal" and bool(fingerprint[1])
+        if previous == fingerprint:
+            return None     # 同一状态存续：不开新单、不打标记
+        self.recover("capability", "degrade", wall_epoch=moment)
+        # 旧单已打 recovered（能力清单变了，旧处置范围过期），把它从活跃
+        # 映射里放走，否则 open() 的同键去重会挡住新状态的新单。
+        if degraded:
+            with self._lock:
+                self._active.pop(("capability", "degrade", "capability_degraded"),
+                                 None)
+        if not degraded:
+            return None
+        names = "、".join(fingerprint[1])
+        ticket = self.open(
+            rule_id="capability", metric="degrade",
+            ticket_type="capability_degraded", level=2,
+            message=f"{headline}：{names} 暂不可用", wall_epoch=moment,
+        )
+        log.warning("能力降级工单：%s", ticket.message if ticket else "（去重未开单）")
+        return ticket
+
     # ---------------------------------------------------------------- 处置
     def ack(self, ticket_id: int, reviewer: str, *, wall_epoch: float | None = None) -> RuleTicket:
         moment = float(self._clock() if wall_epoch is None else wall_epoch)
@@ -212,6 +264,14 @@ class RuleTicketBoard:
                 ticket.reviewer = str(reviewer)
             if note:
                 ticket.notes.append(str(note))
+        self._persist(ticket)
+        return ticket
+
+    def annotate(self, ticket_id: int, note: str, *, wall_epoch: float | None = None) -> RuleTicket:
+        """追加一条备注并写穿落库（不改状态）。调用方用于留痕（如未接单关单）。"""
+        with self._lock:
+            ticket = self._require(ticket_id)
+            ticket.notes.append(str(note))
         self._persist(ticket)
         return ticket
 

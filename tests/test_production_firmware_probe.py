@@ -73,6 +73,11 @@ def _native_probe_source() -> str:
         uint32_t millis() {{ return nowMs; }}
         void delay(uint32_t ms) {{ nowMs += ms; }}
 
+        // 2026-12-03 固件加了 UPLINK_DEBUG 埋点（ULOG 宏）；探针环境无 Serial，
+        // 且生产语义里 UPLINK_DEBUG=0 时 ULOG 整体编译剔除——这里同样给空实现，
+        // 让抽出来的 Qos1Publisher 原码保持逐字节一致地可编译。
+        #define ULOG(...) do {{ }} while (0)
+
         struct String {{
           std::string value;
           String() = default;
@@ -372,7 +377,7 @@ def _native_probe_source() -> str:
           const std::string payload = "{{\\\"device_id\\\":\\\"kitchen-node-01\\\",\\\"seq\\\":1,\\\"metrics\\\":{{\\\"weight_g\\\":0.000}}}}";
           CHECK(publisher.beginPublish(topic.c_str(), payload.c_str()));
           CHECK(client.connectCalls == 1);
-          CHECK(client.connectTimeout == 50);
+          CHECK(client.connectTimeout == 10000);
           CHECK(publisher.busy());
           CHECK(client.output.size() > 12);
           CHECK(client.output[0u] == 0x10);
@@ -446,7 +451,7 @@ def _native_probe_source() -> str:
           nowMs += 5000;
           CHECK(!blackholePublisher.beginPublish(topic.c_str(), payload.c_str()));
           CHECK(blackholeClient.connectCalls == 2);
-          CHECK(blackholeClient.connectTimeout == 50);
+          CHECK(blackholeClient.connectTimeout == 10000);
           return 0;
         }}
 

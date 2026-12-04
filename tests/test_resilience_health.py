@@ -148,13 +148,37 @@ class TestTicket:
         assert ticket.state == "open"
         assert any("待人工确认关闭" in note for note in ticket.notes)
 
-    def test_关单后的新故障另开一单(self):
-        mon = make_monitor(heartbeat_timeout_sec=1000.0)
+    def test_关单后超过冷却期的新故障另开一单(self):
+        mon = make_monitor(heartbeat_timeout_sec=10_000.0)
         mon.observe({"fridge_temp": 85.0}, now=T0)
         mon.close(1, reviewer="运维:王", note="换探头", wall_epoch=T0 + 60.0)
         mon.observe({"fridge_temp": 4.0}, now=T0 + 70.0)
-        mon.observe({"fridge_temp": -127.0}, now=T0 + 80.0)
+        # 冷却期（默认 30 分钟）之后才复发：那是新事故，另开一单
+        mon.observe({"fridge_temp": -127.0}, now=T0 + 60.0 + 1801.0)
         assert len(mon.tickets()) == 2
+
+    def test_关单后冷却期内复发重开原单不另开新单(self):
+        mon = make_monitor(heartbeat_timeout_sec=10_000.0)
+        mon.observe({"fridge_temp": 85.0}, now=T0)
+        mon.close(1, reviewer="运维:王", note="换探头", wall_epoch=T0 + 60.0)
+        mon.observe({"fridge_temp": 4.0}, now=T0 + 70.0)
+        mon.observe({"fridge_temp": 85.0}, now=T0 + 80.0)
+        assert len(mon.tickets()) == 1
+        ticket = mon.ticket(1)
+        assert ticket.state == "open" and ticket.closed_at is None
+        assert any("重开" in note for note in ticket.notes)
+
+    def test_闪断复发跨冷却期不开新单(self):
+        """真实重复建单场景：故障闪断（好→坏）跨过冷却期。旧实现在冷却期
+        一过就再开一张而旧单还开着——同一件事两张待办，处置人修一次要关两次。"""
+        mon = make_monitor(heartbeat_timeout_sec=10_000.0)
+        mon.observe({"fridge_temp": 85.0}, now=T0)
+        for i in range(1, 11):                 # 每 5 分钟闪断一次，跨 50 分钟
+            base = T0 + i * 300.0
+            mon.observe({"fridge_temp": 4.0}, now=base)
+            mon.observe({"fridge_temp": 85.0}, now=base + 10.0)
+        assert len(mon.tickets()) == 1
+        assert any("复发" in note for note in mon.ticket(1).notes)
 
     def test_冷却期内复发记在同一条单上(self):
         mon = make_monitor()

@@ -335,6 +335,11 @@ function metricLabel(id) {
   return meta.value?.metrics?.find((row) => row.id === id)?.label || id
 }
 
+/** 动作名 → 现场可读标签（gas_valve_close → 关闭燃气阀）。 */
+function actionLabel(action) {
+  return meta.value?.actions?.find((row) => row.action === action)?.label || action
+}
+
 function unitOf(id) {
   return meta.value?.metrics?.find((row) => row.id === id)?.unit || ''
 }
@@ -344,6 +349,507 @@ const KIND_LABEL = {
   duration: '持续时长',
   window: '时间窗',
   tier: '分档',
+}
+
+/**
+ * 各规则类型「理论上有意义」的字段。编辑器据此把用不到的空输入框换成破折号：
+ * range 用下限+上限；duration/window 用上限+时长/时间窗；tier 只用上限。
+ * **有值的字段永远显示**——后端数据比这张映射表更权威，映射只负责
+ * 「空着且大概率用不到」的格子不再发一个白框。
+ */
+const KIND_FIELDS = {
+  range: ['lower_bound', 'upper_bound'],
+  duration: ['upper_bound', 'duration_sec'],
+  window: ['upper_bound', 'window_sec'],
+  tier: ['upper_bound'],
+}
+function showsField(row, field) {
+  if (row[field] !== null && row[field] !== undefined && row[field] !== '') return true
+  return (KIND_FIELDS[row.kind] || []).includes(field)
+}
+
+/* ---------------------------------------------------------------- 分组
+ * profile 列混装两个维度：档位（tier：营业/备餐/收档，随班次切换）和口径
+ * （dataset：演示/真实，部署时选定）。行不再按规则铺——**行 = 判据**：
+ * 同一 (metric, kind) 的跨档位/口径规则合并成一行，档位/口径变成行内并排
+ * 的格子，每格仍是一条独立规则、各自可改。25 条规则收敛成 15 个判据行，
+ * 「营业 280 / 备餐 250 / 收档 200」在一行里对照，不再是三行重复的指标名。
+ */
+const DOMAIN_OF = {
+  gas_level: 'gas',
+  hood_temp: 'hood',
+  sterilize_temp: 'sterilize',
+  fridge_temp: 'cold',
+  freezer_temp: 'cold',
+  sample_temp: 'cold',
+  t: 'misc',
+  flame_b: 'misc',
+}
+
+const GROUP_META = [
+  { key: 'gas', label: '燃气联锁', hint: '泄漏即断阀，预警只播报' },
+  { key: 'hood', label: '排烟罩温', hint: '三档松紧：营业宽、收档严' },
+  { key: 'sterilize', label: '消毒柜', hint: '工作区间 + 过热上限' },
+  { key: 'cold', label: '冷链', hint: '冷藏/冷冻/留样：瞬时预警 + 持续报警' },
+  { key: 'misc', label: '环境与明火', hint: '超限开排风；明火离人全档位生效' },
+]
+
+const PROFILE_BADGE = {
+  business: '营业',
+  prep: '备餐',
+  closed: '收档',
+  demo: '演示',
+  real: '真实',
+  null: '全档位',
+}
+
+/** 格子排序：班次档位在前、部署口径居中、全档位垫底。 */
+const PROFILE_ORDER = ['business', 'prep', 'closed', 'demo', 'real', 'null']
+
+/**
+ * 判据语义名：kind 通用标签（区间/持续时长）对现场没信息量，
+ * 按 (metric, kind) 覆盖成判据本身的含义；没覆盖到的回落到通用标签。
+ */
+const CRITERION_LABEL = {
+  'gas_level|range': '泄漏上限 · 立即关阀',
+  'gas_level|duration': '持续偏高预警',
+  'hood_temp|tier': '罩温上限（分档）',
+  'hood_temp|window': '10 分钟温升窗口',
+  'sterilize_temp|range': '达标区间',
+  'sterilize_temp|duration': '控温失效确认',
+  'sterilize_temp|tier': '异常超温上限',
+  'fridge_temp|range': '瞬时预警区间',
+  'fridge_temp|duration': '持续超温确认',
+  'freezer_temp|range': '瞬时预警区间',
+  'freezer_temp|duration': '持续超温确认',
+  'sample_temp|range': '瞬时预警区间',
+  'sample_temp|duration': '持续超温确认',
+  't|range': '环境温度区间（仅展示）',
+  'flame_b|duration': '明火离人确认',
+}
+
+function criterionLabel(metric, kind) {
+  return CRITERION_LABEL[`${metric}|${kind}`] || `${metricLabel(metric)} · ${KIND_LABEL[kind] || kind}`
+}
+
+function profileKey(row) {
+  return row.profile == null ? 'null' : row.profile
+}
+
+/** 当前生效口径：演示环境跑 demo 阈值，生产跑 real（与端侧 dataset 选择同源）。 */
+const activeDataset = computed(() => (demoEnabled.value ? 'demo' : 'real'))
+
+/** 徽标高亮 = 这条规则此刻真的在参与判定。 */
+function profileBadgeActive(key) {
+  if (key === 'null') return false
+  return ['demo', 'real'].includes(key)
+    ? key === activeDataset.value
+    : key === params.value?.profile
+}
+
+const ruleGroups = computed(() => {
+  const buckets = new Map()
+  for (const row of rows.value) {
+    const key = DOMAIN_OF[row.metric] || 'misc'
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(row)
+  }
+  return GROUP_META
+    .filter((meta) => buckets.has(meta.key))
+    .map((meta) => {
+      const groupRows = buckets.get(meta.key)
+      // 判据合并：同一 (metric, kind) 的规则共用一行，档位/口径是行内格子。
+      // 每格仍然是一条独立规则（id/等级/启用都按规则算），保存逻辑不变。
+      const critMap = new Map()
+      for (const row of groupRows) {
+        const key = `${row.metric}|${row.kind}`
+        if (!critMap.has(key)) critMap.set(key, [])
+        critMap.get(key).push(row)
+      }
+      const criteria = [...critMap.entries()].map(([key, list]) => {
+        const [metric, kind] = key.split('|')
+        list = list.slice().sort((a, b) =>
+          PROFILE_ORDER.indexOf(profileKey(a)) - PROFILE_ORDER.indexOf(profileKey(b)))
+        return {
+          key,
+          label: criterionLabel(metric, kind),
+          metric,
+          kind,
+          rules: list,
+          ids: list.map((row) => row.id).join('/'),
+          unit: unitOf(metric),
+        }
+      })
+      return {
+        ...meta,
+        rows: groupRows,
+        criteria,
+        profiles: [...new Set(groupRows.map(profileKey))],
+        dirtyCount: groupRows.filter(isDirty).length,
+        disabledCount: groupRows.filter((row) => !row.enabled).length,
+        count: groupRows.length,
+      }
+    })
+})
+
+const criterionCount = computed(() =>
+  ruleGroups.value.reduce((sum, group) => sum + group.criteria.length, 0))
+
+/* ------------------------------------------------------------ 值班视角
+ * 普通模式（值班/厨师长默认）：全局档位 Tab + 自然语言阈值 + 探头读数，只读。
+ * 规则 id、metric 变量名、演示/真实口径、等级、启用开关一律不进这个视图——
+ * 一线人员看到「演示」二字就会怀疑系统没生效，看到 hood_temp 会看不懂。
+ * 改数值、调口径是维保动作，收进专家模式（param.write 权限才给入口）。
+ */
+const expertMode = ref((() => {
+  try { return localStorage.getItem('kitchen.expert') === '1' } catch { return false }
+})())
+const canToggleExpert = computed(() => canParam.value)
+const shownExpert = computed(() => expertMode.value && canParam.value)
+function toggleExpert() {
+  expertMode.value = !expertMode.value
+  try { localStorage.setItem('kitchen.expert', expertMode.value ? '1' : '0') } catch { /* 沙箱环境允许不持久化 */ }
+}
+
+const TIER_KEYS = ['business', 'prep', 'closed']
+const TIER_TABS = [
+  { key: 'business', label: '营业模式', hint: '宽 · 高峰不打断出餐' },
+  { key: 'prep', label: '备餐模式', hint: '严 · 灶上仍有人' },
+  { key: 'closed', label: '收档模式', hint: '更严 · 无人值守' },
+]
+function tierLabel(key) {
+  return TIER_TABS.find((tab) => tab.key === key)?.label || key
+}
+
+const viewTier = ref('')
+const effectiveTier = computed(() => {
+  const profile = params.value?.profile
+  return TIER_KEYS.includes(profile) ? profile : 'business'
+})
+const viewedTier = computed(() =>
+  (TIER_KEYS.includes(viewTier.value) ? viewTier.value : effectiveTier.value))
+
+/** 探头读数按 metric 索引（overview.telemetry 本来就是 id → 读数 的字典）。 */
+const telemetryMap = computed(() => live.overview?.telemetry || {})
+
+/** 读数用的单位：meta 里像「0~1」这种量纲说明不是单位，拼在数值后会造成
+ *  「当前 0.780~1」的误读——含 ~ 的一律不拼，句式里已经带量纲语境。 */
+function displayUnit(metric) {
+  const unit = unitOf(metric)
+  return unit && !unit.includes('~') ? ` ${unit}` : ''
+}
+
+function selectTier(key) {
+  viewTier.value = key
+  // 诚实的预警：切 Tab 先是「查看该档参数」；真正动手要走下方「切换到此档」
+  // 的预检 + 二次确认流程。但「如果切到这一档，当前读数会怎样」必须提前说，
+  // 不让收紧悄悄发生。
+  const warnings = []
+  for (const row of rows.value) {
+    if (row.profile !== key || !row.enabled) continue
+    const reading = telemetryMap.value[row.metric]
+    const v = reading?.v
+    if (v == null || reading.stale) continue
+    if (row.kind !== 'range' && row.upper_bound != null && v >= row.upper_bound) {
+      warnings.push(`${metricLabel(row.metric)}当前 ${v}${displayUnit(row.metric)}，已超该档上限 ${row.upper_bound}${displayUnit(row.metric)}`)
+    }
+  }
+  if (warnings.length) {
+    toastWarn(`${tierLabel(key)}：${warnings.join('；')}——切到该档时保护将立即联动`)
+  }
+}
+
+/* ---------------------------------------------------------- 档位真切换
+ * 四道保险（对应 POST /api/profile）：
+ * 1. 前置预检：先 dry_run 问服务端「切过去哪些判据会立即越界」，结果不回来
+ *    确认按钮不放行——不让用户在不知情时「引爆」系统；
+ * 2. 权限 + 二次确认：入口只在 param.write 角色下渲染，且必须过确认框；
+ * 3. 失败回滚：确认后才动 Tab，接口失败时查看档位退回生效档位并红色播报，
+ *    UI 状态永远跟引擎走，不允许「前端收档、后端营业」的错位；
+ * 4. 结果播报：Toast 是「动作 + 后果」双播报（切到哪 + 谁越限 + 联动了什么），
+ *    不许只说「切换成功」。
+ */
+const pendingTier = ref(null)
+const tierCheck = ref(null)
+const tierCheckBusy = ref(false)
+
+const manualProfile = computed(() => params.value?.manual_profile || null)
+
+const switchDesc = computed(() => {
+  if (!pendingTier.value) return ''
+  return `确认将系统从「${tierLabel(effectiveTier.value)}」切换为「${tierLabel(pendingTier.value.key)}」？`
+})
+
+const switchWarning = computed(() => {
+  if (!pendingTier.value) return ''
+  const check = tierCheck.value
+  if (tierCheckBusy.value || !check) return '预检结果未就绪，请等待或取消后重试。'
+  if (check.would_fire?.length) {
+    return '当前有读数已超过该档阈值：切换后保护立即联动（排风/关阀/报警），请先确认现场可接受。'
+  }
+  return ''
+})
+
+async function askSwitchTier(key) {
+  if (!canParam.value || busy.value) return
+  pendingTier.value = { key }
+  tierCheck.value = null
+  tierCheckBusy.value = true
+  const token = actionScope.begin()
+  try {
+    tierCheck.value = await api.post('/api/profile', { profile: key, dry_run: true })
+  } catch (err) {
+    if (!actionScope.isCurrent(token)) return
+    toastError(err, '切换预检失败，未做任何修改')
+    pendingTier.value = null
+  } finally {
+    if (actionScope.isCurrent(token)) tierCheckBusy.value = false
+  }
+}
+
+function tierFireText(row) {
+  const label = metricLabel(row.metric)
+  const unit = displayUnit(row.metric)
+  const below = row.lower_bound != null && row.value < row.lower_bound
+  const bound = `${below ? '下限' : '上限'} ${below ? row.lower_bound : row.upper_bound}${unit}`
+  const sustain = row.duration_sec ? `（需持续 ${row.duration_sec} 秒才确认）` : ''
+  return `${label} 当前 ${row.value}${unit}，超该档${bound}${sustain}`
+}
+
+async function runSwitchTier() {
+  const target = pendingTier.value
+  if (!target || busy.value || tierCheckBusy.value) return
+  busy.value = 'profile'
+  const token = actionScope.begin()
+  try {
+    const data = await api.post('/api/profile', { profile: target.key })
+    if (!actionScope.isCurrent(token)) return
+    // 本地立即更新生效档位，不等 400ms 合并刷新——现场要看到「切过去就生效」
+    if (params.value) {
+      params.value = {
+        ...params.value,
+        profile: data.profile,
+        manual_profile: data.manual ? data.profile : null,
+        schedule_profile: data.schedule_profile,
+      }
+    }
+    pendingTier.value = null
+    tierCheck.value = null
+    const label = tierLabel(target.key)
+    if (data.fired?.length) {
+      const metrics = [...new Set(data.fired.map((row) => metricLabel(row.metric)))]
+      const acts = [...new Set((data.actions || []).map(actionLabel))]
+      toastWarn(`已切换至 [${label}]；${metrics.join('、')}越限，已联动：${acts.join('、') || '无硬件动作'}`)
+    } else {
+      toastOk(`已切换至 [${label}]，全部判据已按新档位生效`)
+    }
+    try {
+      await Promise.all([refresh({ silent: true }), loadAudit()])
+    } catch {
+      /* 档位已生效，后台刷新失败不阻塞主流程 */
+    }
+  } catch (err) {
+    if (!actionScope.isCurrent(token)) return
+    // 保险三：失败回滚。查看档位退回生效档位，保证 Tab 与引擎一致
+    toastError(err, `切换至 [${tierLabel(target.key)}] 失败，系统保持原档位`)
+    viewTier.value = effectiveTier.value
+    pendingTier.value = null
+    tierCheck.value = null
+    try { await refresh({ silent: true }) } catch { /* 忽略 */ }
+  } finally {
+    if (actionScope.isCurrent(token)) busy.value = ''
+  }
+}
+
+async function restoreAuto() {
+  if (busy.value || !canParam.value) return
+  busy.value = 'profile'
+  const token = actionScope.begin()
+  try {
+    const data = await api.post('/api/profile', { profile: 'auto' })
+    if (!actionScope.isCurrent(token)) return
+    if (params.value) {
+      params.value = {
+        ...params.value,
+        profile: data.profile,
+        manual_profile: null,
+        schedule_profile: data.schedule_profile,
+      }
+    }
+    toastOk(`已交还排班自动，当前档位 [${tierLabel(data.profile)}]`)
+    try {
+      await Promise.all([refresh({ silent: true }), loadAudit()])
+    } catch { /* 忽略 */ }
+  } catch (err) {
+    if (!actionScope.isCurrent(token)) return
+    toastError(err, '恢复排班自动失败，档位保持人工接管')
+    try { await refresh({ silent: true }) } catch { /* 忽略 */ }
+  } finally {
+    if (actionScope.isCurrent(token)) busy.value = ''
+  }
+}
+
+/** 值班视图取哪条规则：档位判据随查看档位，口径判据随当前生效口径，全档位直接用。 */
+function ruleForView(criteria) {
+  return criteria.rules.find((row) => {
+    const key = profileKey(row)
+    if (key === 'null') return true
+    if (TIER_KEYS.includes(key)) return key === viewedTier.value
+    return key === activeDataset.value
+  }) || criteria.rules[0]
+}
+
+/** 系统此刻真正在用的规则（结论标题用——不随查看档位变化）。 */
+function effectiveRule(criteria) {
+  const profile = params.value?.profile
+  return criteria.rules.find((row) => {
+    const key = profileKey(row)
+    if (key === 'null') return true
+    if (TIER_KEYS.includes(key)) return key === profile
+    return key === activeDataset.value
+  }) || criteria.rules[0]
+}
+
+/** 读数对阈值的状态：range 出区间即异常，其余按上限比例分级。 */
+function readingTone(rule, v) {
+  if (v == null) return 'plain'
+  if (rule.kind === 'range') {
+    if (rule.lower_bound != null && v < rule.lower_bound) return 'warn'
+    if (rule.upper_bound != null && v > rule.upper_bound) return 'warn'
+    return 'ok'
+  }
+  if (rule.upper_bound != null && v >= rule.upper_bound) return 'danger'
+  if (rule.upper_bound != null && rule.upper_bound > 0 && v >= rule.upper_bound * 0.85) return 'warn'
+  return 'ok'
+}
+
+/**
+ * 自然语言句式（方案二）：条件与动作拆开，数值嵌在句子里。
+ * 动作语义来自 kitchen_rules.json 的固定配置（营业档只预警、收档开清理工单
+ * 等），前端只做忠实转述，不发明行为。
+ */
+const OPERATOR_SENTENCE = {
+  'gas_level|range': (r) => ({
+    cond: ['燃气浓度达到 ', { v: r.upper_bound }, ' %LEL'],
+    act: '立即关阀 · 开排风 · 声光报警',
+  }),
+  'gas_level|duration': (r) => ({
+    cond: ['燃气浓度高于 ', { v: r.upper_bound }, ' 持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '只发语音预警，不动阀',
+  }),
+  'hood_temp|tier': (r) => ({
+    cond: ['罩温超过 ', { v: r.upper_bound }, ' ℃'],
+    act: r.level === 1 ? '只发语音预警（不打断出餐）' : '联动排风 · 关燃气阀',
+  }),
+  'hood_temp|window': (r) => ({
+    cond: [Math.round(r.window_sec / 60) + ' 分钟内温升超过 ', { v: r.upper_bound }, ' ℃'],
+    act: '联动排风',
+  }),
+  'sterilize_temp|range': (r) => ({
+    cond: ['柜温保持 ', { v: r.lower_bound }, '~', { v: r.upper_bound }, ' ℃'],
+    act: '区间内为消毒达标',
+  }),
+  'sterilize_temp|duration': (r) => ({
+    cond: ['柜温高于 ', { v: r.upper_bound }, ' ℃ 持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '控温失效报警',
+  }),
+  'sterilize_temp|tier': (r) => ({
+    cond: ['柜温超过 ', { v: r.upper_bound }, ' ℃'],
+    act: '立即报警',
+  }),
+  'fridge_temp|range': (r) => ({
+    cond: ['冷藏柜温度超出 ', { v: r.lower_bound }, '~', { v: r.upper_bound }, ' ℃（瞬时越界）'],
+    act: '只发语音预警',
+  }),
+  'fridge_temp|duration': (r) => ({
+    cond: ['冷藏柜高于 ', { v: r.upper_bound }, ' ℃ 持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '声光报警 · 开冷链工单',
+  }),
+  'freezer_temp|range': (r) => ({
+    cond: ['冷冻柜温度超出 ', { v: r.lower_bound }, '~', { v: r.upper_bound }, ' ℃（瞬时越界）'],
+    act: '只发语音预警',
+  }),
+  'freezer_temp|duration': (r) => ({
+    cond: ['冷冻柜高于 ', { v: r.upper_bound }, ' ℃ 持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '声光报警 · 开冷链工单',
+  }),
+  'sample_temp|range': (r) => ({
+    cond: ['留样柜温度超出 ', { v: r.lower_bound }, '~', { v: r.upper_bound }, ' ℃（瞬时越界）'],
+    act: '只发语音预警',
+  }),
+  'sample_temp|duration': (r) => ({
+    cond: ['留样柜高于 ', { v: r.upper_bound }, ' ℃ 持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '声光报警',
+  }),
+  't|range': (r) => ({
+    cond: ['环境温度超出 ', { v: r.lower_bound }, '~', { v: r.upper_bound }, ' ℃'],
+    act: '开排风（仅提示，不算报警）',
+  }),
+  'flame_b|duration': (r) => ({
+    cond: ['灶上有明火且无人持续 ', { v: r.duration_sec }, ' 秒'],
+    act: '关阀 · 断工位电 · 声光报警',
+  }),
+}
+
+/** 值班视图的每一行：条件 + 动作 + 探头当前读数。 */
+const operatorLines = computed(() => {
+  const out = {}
+  for (const group of ruleGroups.value) {
+    for (const crit of group.criteria) {
+      const rule = ruleForView(crit)
+      const sentence = OPERATOR_SENTENCE[`${crit.metric}|${crit.kind}`]
+      if (!rule || !sentence) continue
+      const { cond, act } = sentence(rule)
+      const reading = telemetryMap.value[crit.metric]
+      const v = reading?.v
+      const unit = displayUnit(crit.metric)
+      const tone = rule.enabled === false ? 'plain' : readingTone(rule, v)
+      const now = v == null
+        ? '探头无数据'
+        : (reading.stale ? `${v}${unit}（数据过期）` : `当前 ${v}${unit}`)
+      out[crit.key] = { cond, act, tone, now, off: rule.enabled === false }
+    }
+  }
+  return out
+})
+
+/** 分组结论标题（方案三）：「冷链 · 正常运行」而不是「6 项 / 12 条」。
+ *  结论永远描述系统此刻的状态——按生效档位算，不随查看的 Tab 变。 */
+const domainStatuses = computed(() => {
+  const out = {}
+  for (const group of ruleGroups.value) {
+    let worst = { tone: 'ok', text: '正常运行' }
+    let hasData = false
+    for (const crit of group.criteria) {
+      const rule = effectiveRule(crit)
+      if (!rule?.enabled) continue
+      const v = telemetryMap.value[crit.metric]?.v
+      if (v == null) continue
+      hasData = true
+      const tone = readingTone(rule, v)
+      const label = metricLabel(crit.metric)
+      if (tone === 'danger') worst = { tone: 'danger', text: `${label}超限` }
+      else if (tone === 'warn' && worst.tone === 'ok') {
+        worst = { tone: 'warn', text: crit.kind === 'range' ? `${label}不在达标区间` : `${label}接近上限` }
+      }
+    }
+    out[group.key] = hasData ? worst : { tone: 'plain', text: '探头无数据' }
+  }
+  return out
+})
+
+/** 折叠状态：默认展开燃气联锁（安全关键）与当前档位所在的组；
+ *  有未保存改动的组强制自动展开——脏行永远不许藏在折叠后面。
+ *  两个 watch 注册在本文件末尾既有 watch 之后：合约测试按注册顺序
+ *  索引 watchers[N]，插入中间会顶掉既有索引。 */
+const expandedGroups = ref(new Set())
+let groupsInitialized = false
+
+function toggleGroup(key) {
+  const next = new Set(expandedGroups.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedGroups.value = next
 }
 
 async function saveParams() {
@@ -542,6 +1048,19 @@ watch(busy, (value) => {
 watch(() => live.overview, () => {
   if (queuedScale !== null) reloadScale()
 })
+// ---- 阈值分组折叠（见「分组」一节）：放在既有 watch 之后注册，理由见上 ----
+watch(ruleGroups, (groups) => {
+  if (!groups.length || groupsInitialized) return
+  groupsInitialized = true
+  expandedGroups.value.add('gas')
+  for (const group of groups) {
+    if (group.profiles.includes(params.value?.profile)) expandedGroups.value.add(group.key)
+  }
+})
+watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+  if (!ids) return
+  for (const row of dirtyRows.value) expandedGroups.value.add(DOMAIN_OF[row.metric] || 'misc')
+})
 </script>
 
 <template>
@@ -647,8 +1166,8 @@ watch(() => live.overview, () => {
       </div>
     </section>
 
-    <!-- ------------------------------------------------- 演示加速 / 网络 -->
-    <details class="advanced">
+    <!-- --------------------------------- 演示加速 / 网络（仅专家模式） -->
+    <details v-if="shownExpert" class="advanced">
       <summary>演示加速与网络模拟（高级）</summary>
       <div class="grid grid-2">
       <section v-if="demoEnabled" class="panel">
@@ -731,8 +1250,8 @@ watch(() => live.overview, () => {
       </div>
     </details>
 
-    <!-- --------------------------------------------- 演示值 ↔ 真实值 -->
-    <details v-if="demoEnabled && params?.demo_map" class="panel secondary">
+    <!-- ----------------------------- 演示值 ↔ 真实值（仅专家模式） -->
+    <details v-if="shownExpert && demoEnabled && params?.demo_map" class="panel secondary">
       <summary>演示阈值 ↔ 真实值（答辩核对用）</summary>
       <div class="panel-body">
         <table aria-label="表格：判据项、设计值、当前生效、说明" class="table cards">
@@ -767,88 +1286,186 @@ watch(() => live.overview, () => {
       <div class="panel-head">
         <div>
           <div class="panel-title">阈值配置</div>
-          <div class="panel-sub">
+          <div v-if="shownExpert" class="panel-sub">
             来源 {{ params?.source }} · 版本 v{{ params?.version }} · 当前档位 {{ params?.profile }}
+            · {{ rows.length }} 条规则去重为 {{ criterionCount }} 项判据，同判据各档位并排一行
             <span v-if="params?.degraded" class="tag danger">配置降级</span>
+          </div>
+          <div v-else class="panel-sub">
+            按班次档位查看生效阈值与探头读数；数值修改在专家模式
           </div>
         </div>
         <div class="row">
-          <span v-if="dirtyRows.length" class="tag warn">{{ dirtyRows.length }} 行待保存</span>
-          <span v-else-if="dirtyDraft" class="tag warn">加速因子待应用</span>
-          <button type="button" class="btn ghost sm" :disabled="draftLocked" @click="load">刷新参数</button>
-          <button type="button" class="btn ghost sm" :disabled="draftLocked || !dirtyDraft"
-                  @click="resetDraft">
-            撤销
-          </button>
-          <button type="button" class="btn sm" :disabled="!canParam || !!busy || !dirtyRows.length"
-                  @click="saveParams">
-            保存并热更新
+          <template v-if="shownExpert">
+            <span v-if="dirtyRows.length" class="tag warn">{{ dirtyRows.length }} 行待保存</span>
+            <span v-else-if="dirtyDraft" class="tag warn">加速因子待应用</span>
+            <button type="button" class="btn ghost sm" :disabled="draftLocked" @click="load">刷新参数</button>
+            <button type="button" class="btn ghost sm" :disabled="draftLocked || !dirtyDraft"
+                    @click="resetDraft">
+              撤销
+            </button>
+            <button type="button" class="btn sm" :disabled="!canParam || !!busy || !dirtyRows.length"
+                    @click="saveParams">
+              保存并热更新
+            </button>
+          </template>
+          <button v-if="canToggleExpert" type="button" class="btn" :class="shownExpert ? 'ghost sm' : 'sm'"
+                  @click="toggleExpert">
+            {{ shownExpert ? '返回值班视角' : '专家模式' }}
           </button>
         </div>
       </div>
 
       <div class="panel-body">
-        <p v-if="!canParam" class="tiny warn-text">当前角色只读，无法修改阈值。</p>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="阈值规则表，可横向滚动">
-          <table aria-label="表格：规则、指标、类型、下限、上限、时长(s)、时间窗(s)、等级、启用" class="table cards threshold-table">
+        <!-- ================================ 值班视角（默认，只读） -->
+        <div v-if="!shownExpert" class="operator-console">
+          <div class="tier-switch" role="tablist" aria-label="按班次档位查看阈值">
+            <button v-for="tab in TIER_TABS" :key="tab.key" type="button" role="tab"
+                    class="tier-tab" :class="{ on: viewedTier === tab.key }"
+                    :aria-selected="viewedTier === tab.key ? 'true' : 'false'"
+                    @click="selectTier(tab.key)">
+              <b>{{ tab.label }}</b>
+              <span class="tiny muted">{{ tab.hint }}</span>
+              <em v-if="effectiveTier === tab.key" class="tag"
+                  :class="manualProfile ? 'warn' : 'ok'">
+                {{ manualProfile ? '人工接管' : '当前生效' }}
+              </em>
+            </button>
+          </div>
+
+          <div class="tier-meta">
+            <p class="tiny dim">
+              系统现在是「{{ tierLabel(effectiveTier) }}」<template v-if="manualProfile">（人工接管中；排班本档为「{{ tierLabel(params?.schedule_profile || effectiveTier) }}」）</template>，下方展示「{{ tierLabel(viewedTier) }}」的阈值与探头实时读数。
+              <template v-if="canParam">读数确认无异常后可一键切换档位（服务端预检 + 二次确认 + 审计留痕）。</template>
+              <template v-else>档位切换由值班长 / 管理员执行。</template>
+            </p>
+            <span class="spacer"></span>
+            <button v-if="canParam && viewedTier !== effectiveTier" type="button"
+                    class="btn sm" :disabled="!!busy"
+                    @click="askSwitchTier(viewedTier)">
+              切换到此档（{{ tierLabel(viewedTier) }}）
+            </button>
+            <button v-if="canParam && manualProfile" type="button"
+                    class="btn ghost sm" :disabled="!!busy"
+                    @click="restoreAuto">
+              恢复排班自动
+            </button>
+          </div>
+
+          <section v-for="group in ruleGroups" :key="group.key" class="op-group"
+                   :class="`tone-${domainStatuses[group.key]?.tone || 'plain'}`">
+            <header class="op-group-head">
+              <h3>{{ group.label }}</h3>
+              <span class="tag" :class="domainStatuses[group.key]?.tone || 'plain'">
+                {{ domainStatuses[group.key]?.text }}
+              </span>
+            </header>
+            <div v-for="crit in group.criteria" :key="crit.key" class="op-line"
+                 :class="{ off: operatorLines[crit.key]?.off }">
+              <span class="op-cond">
+                <template v-for="(part, i) in operatorLines[crit.key]?.cond || []" :key="i">
+                  <b v-if="typeof part === 'object'" class="mono">{{ part.v }}</b>
+                  <template v-else>{{ part }}</template>
+                </template>
+              </span>
+              <span class="op-act tiny"><Icon name="shield" :size="12" /> {{ operatorLines[crit.key]?.act }}</span>
+              <span class="op-now mono" :class="operatorLines[crit.key]?.tone">{{ operatorLines[crit.key]?.now }}</span>
+            </div>
+          </section>
+        </div>
+
+        <!-- ================================ 专家模式（编辑台） -->
+        <template v-else>
+          <p v-if="!canParam" class="tiny warn-text">当前角色只读，无法修改阈值。</p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="阈值规则表，可横向滚动">
+          <table aria-label="表格：判据域分组，行 = 判据，行内按档位与口径并排可编辑阈值" class="table cards threshold-table">
             <thead>
               <tr>
-                <th scope="col">规则</th>
-                <th scope="col">指标</th>
-                <th scope="col">类型</th>
-                <th scope="col" class="num">下限</th>
-                <th scope="col" class="num">上限</th>
-                <th scope="col" class="num">时长(s)</th>
-                <th scope="col" class="num">时间窗(s)</th>
-                <th scope="col" class="num">等级</th>
-                <th scope="col">启用</th>
+                <th scope="col">判据</th>
+                <th scope="col">各档位 / 口径阈值（行内并排，逐格可改）</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.id" :class="{ dirty: isDirty(row) }">
-                <td data-label="规则" class="mono small">{{ row.id }}</td>
-                <td data-label="指标">
-                  <div class="small">{{ metricLabel(row.metric) }}</div>
-                  <div class="tiny dim mono">{{ row.metric }} <span v-if="unitOf(row.metric)">{{ unitOf(row.metric) }}</span></div>
-                </td>
-                <td data-label="类型" class="small">{{ KIND_LABEL[row.kind] || row.kind }}</td>
-                <td data-label="下限" class="num"><input v-model.number="row.lower_bound" type="number" step="0.1"
-                                       class="input xs" :aria-label="`规则 ${row.id} 下限`" :disabled="draftLocked || !canParam" /></td>
-                <td data-label="上限" class="num"><input v-model.number="row.upper_bound" type="number" step="0.1"
-                                       class="input xs" :aria-label="`规则 ${row.id} 上限`" :disabled="draftLocked || !canParam" /></td>
-                <td data-label="时长(s)" class="num"><input v-model.number="row.duration_sec" type="number" step="1"
-                                       class="input xs" :aria-label="`规则 ${row.id} 持续时长`" :disabled="draftLocked || !canParam" /></td>
-                <td data-label="时间窗(s)" class="num"><input v-model.number="row.window_sec" type="number" step="1"
-                                       class="input xs" :aria-label="`规则 ${row.id} 时间窗`" :disabled="draftLocked || !canParam" /></td>
-                <td data-label="等级" class="num">
-                  <select v-model.number="row.level" class="input xs" :aria-label="`规则 ${row.id} 等级`" :disabled="draftLocked || !canParam">
-                    <option :value="1">1</option>
-                    <option :value="2">2</option>
-                    <option :value="3">3</option>
-                  </select>
-                </td>
-                <td data-label="启用">
-                  <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型，
-                     否则存回去变成布尔值，`changed` 里会多出一条「1 → true」的假改动 -->
-                  <label class="checkbox-control">
-                    <input v-model="row.enabled" type="checkbox" :true-value="1" :false-value="0"
-                           :aria-label="`启用规则 ${row.id}`" :disabled="draftLocked || !canParam" />
-                  </label>
-                </td>
-              </tr>
+              <template v-for="group in ruleGroups" :key="group.key">
+                <!-- 一级：判据域组头。折叠时 15 个判据行只占 5 行；档位徽标 +
+                     待保存/停用计数让人不用展开也知道「这里有没有事」。 -->
+                <tr class="group-head">
+                  <th colspan="2" scope="colgroup">
+                    <button
+                      type="button" class="group-toggle"
+                      :aria-expanded="expandedGroups.has(group.key) ? 'true' : 'false'"
+                      :aria-label="`${group.label}，${group.criteria.length} 项判据共 ${group.count} 条规则`"
+                      @click="toggleGroup(group.key)"
+                    >
+                      <Icon name="chevron-right" :size="13" class="caret" :class="{ open: expandedGroups.has(group.key) }" />
+                      <span class="g-label">{{ group.label }}</span>
+                      <span class="g-hint">{{ group.hint }}</span>
+                      <span class="spacer"></span>
+                      <span class="g-profiles" aria-label="覆盖档位与口径">
+                        <span v-for="p in group.profiles" :key="p" class="badge mono"
+                              :class="{ active: profileBadgeActive(p) }">{{ PROFILE_BADGE[p] }}</span>
+                      </span>
+                      <span v-if="group.dirtyCount" class="tag warn">{{ group.dirtyCount }} 处待保存</span>
+                      <span v-if="group.disabledCount" class="tag plain">{{ group.disabledCount }} 条停用</span>
+                      <span class="g-count mono">{{ group.criteria.length }} 项 / {{ group.count }} 条</span>
+                    </button>
+                  </th>
+                </tr>
+                <!-- 二级：判据行。行内格子 = 该判据在各档位/口径下的规则，
+                     一格一条、各自可改；折叠的组不渲染（不是 display:none）。 -->
+                <template v-if="expandedGroups.has(group.key)">
+                  <tr v-for="crit in group.criteria" :key="crit.key">
+                    <td data-label="判据">
+                      <div class="metric-line small">{{ crit.label }}</div>
+                      <div class="tiny dim mono">#{{ crit.ids }} · {{ crit.metric }} <span v-if="crit.unit">{{ crit.unit }}</span></div>
+                    </td>
+                    <td data-label="各档位阈值">
+                      <div class="cells">
+                        <div v-for="rule in crit.rules" :key="rule.id" class="rule-cell"
+                             :class="{ dirty: isDirty(rule), off: !rule.enabled }">
+                          <span class="badge mono" :class="{ active: profileBadgeActive(profileKey(rule)) }">{{ PROFILE_BADGE[profileKey(rule)] }}</span>
+                          <span class="cell-fields">
+                            <input v-if="showsField(rule, 'lower_bound')" v-model.number="rule.lower_bound" type="number" step="0.1"
+                                   class="input xs" :aria-label="`规则 ${rule.id} 下限`" :disabled="draftLocked || !canParam" />
+                            <input v-if="showsField(rule, 'upper_bound')" v-model.number="rule.upper_bound" type="number" step="0.1"
+                                   class="input xs" :aria-label="`规则 ${rule.id} 上限`" :disabled="draftLocked || !canParam" />
+                            <input v-if="showsField(rule, 'duration_sec')" v-model.number="rule.duration_sec" type="number" step="1"
+                                   class="input xs short" :aria-label="`规则 ${rule.id} 持续时长`" :disabled="draftLocked || !canParam" />
+                            <input v-if="showsField(rule, 'window_sec')" v-model.number="rule.window_sec" type="number" step="1"
+                                   class="input xs short" :aria-label="`规则 ${rule.id} 时间窗`" :disabled="draftLocked || !canParam" />
+                          </span>
+                          <select v-model.number="rule.level" class="input xs lv" :aria-label="`规则 ${rule.id} 等级`" :disabled="draftLocked || !canParam">
+                            <option :value="0">0</option>
+                            <option :value="1">1</option>
+                            <option :value="2">2</option>
+                            <option :value="3">3</option>
+                          </select>
+                          <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型，
+                               否则存回去变成布尔值，`changed` 里会多出一条「1 → true」的假改动 -->
+                          <label class="checkbox-control" :title="rule.enabled ? '已启用，点击停用' : '已停用，点击启用'">
+                            <input v-model="rule.enabled" type="checkbox" :true-value="1" :false-value="0"
+                                   :aria-label="`启用规则 ${rule.id}`" :disabled="draftLocked || !canParam" />
+                          </label>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+              </template>
             </tbody>
           </table>
         </div>
         <p class="tiny dim">
-          保存走 `KitchenConfig` 热更新：不重启、不重置去抖计时。三通道保守保护
-          （`resilience/guards.py`）的阈值**不在本表**，写死在代码里，避免「配置写错
+          保存走 <code class="mono">KitchenConfig</code> 热更新：不重启、不重置去抖计时。三通道保守保护
+          （<code class="mono">resilience/guards.py</code>）的阈值不在本表，写死在代码里，避免「配置写错
           导致保护静默失效」。
         </p>
+        </template>
       </div>
     </section>
 
-    <!-- ------------------------------------------------------ 信号注入 -->
-    <details class="advanced">
+    <!-- ------------------------------ 信号注入（仅专家模式） -->
+    <details v-if="shownExpert" class="advanced">
       <summary>模拟报警与最近操作（高级）</summary>
       <div class="grid grid-2">
       <section v-if="demoEnabled" class="panel">
@@ -872,7 +1489,7 @@ watch(() => live.overview, () => {
             </button>
           </div>
           <p class="tiny dim">
-            模拟产生的帧会打 `demo` 标记进事件流并写审计，事后能看出「这次报警是演出来的」；
+            模拟产生的帧会带 <code class="mono">demo</code> 标记进事件流并写审计，事后能看出「这次报警是演出来的」；
             仅限显式启用的非生产演示环境；生产接口默认拒绝写入。
           </p>
         </div>
@@ -940,6 +1557,39 @@ watch(() => live.overview, () => {
       @confirm="confirmDiscard"
       @cancel="discardAction = null"
     />
+
+    <!-- 档位真切换：预检结果（would_fire）决定警示强度；预检没回来前不给确认 -->
+    <ConfirmDialog
+      :open="!!pendingTier"
+      :title="`切换系统档位：${pendingTier ? tierLabel(pendingTier.key) : ''}`"
+      :description="switchDesc"
+      :warning="switchWarning"
+      confirm-text="确认切换"
+      :danger="true"
+      :busy="!!busy || tierCheckBusy"
+      @confirm="runSwitchTier"
+      @cancel="pendingTier = null; tierCheck = null"
+    >
+      <template #extra>
+        <div v-if="tierCheckBusy" class="tiny muted">正在按当前探头读数预检…</div>
+        <div v-else-if="tierCheck" class="tier-check">
+          <ul v-if="tierCheck.would_fire?.length" class="tier-fire-list">
+            <li v-for="row in tierCheck.would_fire" :key="row.rule_id" class="tiny">
+              {{ tierFireText(row) }}
+            </li>
+          </ul>
+          <p v-if="tierCheck.no_data?.length" class="tiny dim">
+            探头无数据（切档后按新阈值正常判定）：{{ tierCheck.no_data.map(metricLabel).join('、') }}
+          </p>
+          <p v-else-if="!tierCheck.would_fire?.length" class="tiny ok-text">
+            当前读数都在该档阈值内，切换不会立即触发报警。
+          </p>
+          <p class="tiny dim">
+            持续类判据（如燃气持续偏高）需越界保持才确认，切档不会重置去抖计时。
+          </p>
+        </div>
+      </template>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -959,7 +1609,7 @@ watch(() => live.overview, () => {
   flex-direction: column;
   gap: 9px;
   min-width: 0;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 .chan.danger { border-left-color: var(--danger); }
 .chan.warn { border-left-color: var(--warn); }
@@ -992,9 +1642,216 @@ watch(() => live.overview, () => {
 .warn-text { color: var(--warn); }
 
 .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-.threshold-table { min-width: 780px; }
-.input.xs { width: 78px; min-height: 32px; padding: 3px 6px; font-size: 11.5px; text-align: right; }
-tr.dirty td { background: var(--warn-soft); }
+/* ---------------------------------------------------------- 静默编辑
+   输入框默认脱成纯数字（mono 加粗、透明边框底色），整张表读起来是一张
+   参数台账；hover 显出边框，focus 进入编辑态。改动的**格子**（.dirty）
+   恢复实体输入框——正在编辑的东西必须看得见。
+   只影响观感：input/select 元素一直在 DOM 里，键盘 Tab、读屏行为不变。 */
+.threshold-table .input.xs {
+  width: 72px;
+  min-height: 32px;
+  padding: 3px 6px;
+  font-size: 12.5px;
+  text-align: right;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.threshold-table .input.xs.short { width: 58px; }
+.threshold-table .input.xs.lv { width: 44px; text-align: center; }
+.threshold-table .input.xs:hover { border-color: var(--line-strong); background: var(--panel); }
+.threshold-table .input.xs:focus {
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.threshold-table select.input.xs { cursor: pointer; }
+
+/* ---------------------------------------------------------- 判据行格子
+   行 = 判据，格子 = 该判据在某档位/口径下的规则。档位徽标是格子的「表头」，
+   输入框紧跟其后；格子之间靠徽标与间距分隔，不再画满屏边框。 */
+.cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  min-width: 0;
+}
+.rule-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-1) var(--ease-out);
+}
+.rule-cell.dirty { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-soft); }
+.rule-cell.dirty .input.xs { border-color: var(--line-strong); background: var(--panel); }
+/* 停用的格子整体压暗：不用「消失」表达停用——配置还在、只是不参与判定 */
+.rule-cell.off { opacity: 0.55; }
+.rule-cell.off .badge.active { opacity: 1; }
+
+/* ---------------------------------------------------------- 值班视角
+   全局档位 Tab + 自然语言阈值 + 探头读数。一线视角没有徽标、没有变量名、
+   没有统计数字；结论写在组头（正常运行/接近上限/超限），阈值数值用 mono
+   加粗嵌在句子里——句式是给现场的人读的，不是给 diff 看的。 */
+.operator-console { display: grid; gap: var(--sp-4); }
+.tier-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.tier-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--text-2);
+  transition: border-color var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.tier-tab b { font-size: var(--fs-base); color: var(--text); }
+.tier-tab .tag { position: absolute; top: 9px; right: 10px; }
+.tier-tab:hover { border-color: var(--line-strong); color: var(--text); }
+.tier-tab.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line);
+  background: var(--accent-soft);
+}
+.op-group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.op-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.op-group-head h3 { margin: 0; font-size: var(--fs-sm); }
+.op-group-head .tag { margin-left: auto; }
+.op-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 4px 16px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  align-items: baseline;
+  font-size: var(--fs-sm);
+}
+.op-line:last-child { border-bottom: none; }
+.op-line.off { opacity: 0.55; }
+.op-cond { color: var(--text); min-width: 0; }
+.op-cond b { font-weight: 700; font-size: var(--fs-base); }
+.op-act { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); min-width: 0; }
+.op-now { justify-self: end; font-weight: 600; white-space: nowrap; }
+.op-now.ok { color: var(--ok-ink); }
+.op-now.warn { color: var(--warn-ink); }
+.op-now.danger { color: var(--danger-ink); }
+.op-now.plain { color: var(--muted); font-weight: 400; }
+
+/* 档位说明 + 切换动作行：文案压住宽度，按钮靠右成组 */
+.tier-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tier-meta p { margin: 0; flex: 1 1 260px; min-width: 0; }
+.tier-check { display: grid; gap: 6px; }
+.tier-fire-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.tier-fire-list li {
+  color: var(--danger-ink);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+}
+.ok-text { color: var(--ok-ink); margin: 0; }
+@media (max-width: 720px) {
+  .tier-switch { grid-template-columns: 1fr; }
+  .op-line { grid-template-columns: 1fr; gap: 2px; }
+  .op-now { justify-self: start; }
+}
+
+/* ---------------------------------------------------------- 分组表
+   一级组头：判据域 + 一句话口径 + 档位徽标 + 待保存/停用计数。
+   整行可点；折叠的组不渲染子行，15 个判据行收敛成 5 个组头。 */
+.group-head th { padding: 0; background: var(--panel-2); }
+.group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.group-toggle:hover { background: var(--surface-3); }
+.caret {
+  flex: none;
+  color: var(--muted);
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.caret.open { transform: rotate(90deg); }
+.g-label { flex: none; font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; }
+.g-hint {
+  flex: 0 1 auto;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-profiles { display: inline-flex; gap: 4px; flex: none; }
+.badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+/* 高亮 = 这条规则此刻真的在参与判定（当前档位 / 当前口径） */
+.badge.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.g-count { flex: none; font-size: var(--fs-2xs); color: var(--muted); }
+.metric-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.threshold-table { min-width: 560px; }
 @media (max-width: 720px) {
   .threshold-table { min-width: 0; }
 }

@@ -69,13 +69,16 @@ def test_t1_open_ticket_auto_allow_with_rollback():
     assert out["actions"] == ["open_ticket"]
 
 
-def test_t2_assign_ticket_requires_confirmation_without_rollback():
+def test_t2_assign_ticket_auto_executes_without_rollback():
+    """T2 是纯软件状态变更（可人工纠正），不属于物理红线，默认自动执行。"""
     proposal = {"evidence_refs": ["e1"],
                 "actions": [{"type": "assign_ticket", "staff_id": 7}]}
     out = decide_policy("anomaly_explain", {"category": "燃气"}, proposal, {})
-    assert out["policy_decision"] == NEED_HUMAN
+    assert out["policy_decision"] == ALLOW
     assert out["price_tag"] == "T2"
+    # 无 30s 无损撤回窗口（物理红线动作则根本不在动作表内）。
     assert out["rollback_ttl_s"] == 0
+    assert out["auto_executed_by_policy"] is True
 
 
 def test_proposal_digest_stable():
@@ -86,15 +89,27 @@ def test_proposal_digest_stable():
     assert a["proposal_digest"] == b["proposal_digest"]
 
 
-# ---------------------------------------------------------------- T2 确认
-def test_t2_dispatch_need_human_by_default():
+# ---------------------------------------------------------------- T2 自动执行 / 人工复核可选
+def test_t2_dispatch_auto_by_default():
+    """默认全自动：派单是软件动作、可在看板人工纠正，不属物理红线。"""
     proposal = {"evidence_refs": ["item_1"],
                 "actions": [{"type": "dispatch_item", "item_id": 1, "station_id": 2}]}
     out = decide_policy("dispatch_hint", {"category": "尽快派单"}, proposal, {})
-    assert out["policy_decision"] == NEED_HUMAN
+    assert out["policy_decision"] == ALLOW
     assert out["price_tag"] == "T2"
     assert out["scenario_max_price_tag"] == "T2"
     assert out["rollback_ttl_s"] == 0
+    assert out["auto_executed_by_policy"] is True
+
+
+def test_t2_dispatch_need_human_in_review_mode():
+    """人工复核模式打开时，软件 T2 退回人工确认（严格复核选项）。"""
+    proposal = {"evidence_refs": ["item_1"],
+                "actions": [{"type": "dispatch_item", "item_id": 1, "station_id": 2}]}
+    out = decide_policy("dispatch_hint", {"category": "尽快派单"}, proposal, {},
+                        require_human_t2=True)
+    assert out["policy_decision"] == NEED_HUMAN
+    assert out["price_tag"] == "T2"
 
 
 def test_t2_dispatch_allow_after_confirm():
@@ -114,7 +129,7 @@ def test_t2_mixed_with_t1_peaks_at_t2():
                             {"type": "dispatch_item", "item_id": 1, "station_id": 2}]}
     out = decide_policy("dispatch_hint", {"category": "尽快派单"}, proposal, {})
     assert out["price_tag"] == "T2"
-    assert out["policy_decision"] == NEED_HUMAN
+    assert out["policy_decision"] == ALLOW
 
 
 # ---------------------------------------------------------------- 白名单闸门

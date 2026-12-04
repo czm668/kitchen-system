@@ -64,7 +64,7 @@ const setup = loadSetup('src/views/StationsView.vue', {
   computed, ref, onBeforeUnmount: noop, onMounted: noop,
   ChartPanel: {}, Icon: {}, api: {}, can: () => true,
   chartTheme, hexA, fmtDuration, fmtTime, STATION_STATE, describe,
-  toastError: noop, toastOk: noop,
+  toastError: noop, toastOk: noop, createRequestScope,
 }, 'option, gantt');
 const malicious = '<img src=x onerror=alert(1)>';
 setup.gantt.value = { segments: [{
@@ -147,7 +147,7 @@ def test_关键表单名称触摸尺寸与真实交接口径():
     app = (ROOT / "web/src/App.vue").read_text(encoding="utf-8")
     assert 'aria-label="选择检查日期"' in credential
     assert 'for="demo-scale-custom"' in control
-    assert ':aria-label="`规则 ${row.id} 下限`"' in control
+    assert ':aria-label="`规则 ${rule.id} 下限`"' in control
     assert "min-width: 32px; min-height: 32px" in recipes
     assert "gap: 8px" in recipes
     assert "color: var(--ok-ink)" in ai
@@ -582,14 +582,14 @@ const toasts = [];
 const unmounts = [];
 const api = { get() { const request = deferred(); requests.push(request); return request.promise; } };
 const vm = loadSetup('./src/views/KpiView.vue', {
-  computed, ref, api, can: () => true,
+  computed, ref, watch: noop, api, can: () => true,
   live: { overview: null, events: [], error: '', connection: 'idle' },
   channels: { value: [] }, telemetry: { value: [] }, trippedGuards: { value: [] },
   onMounted: noop, onBeforeUnmount: (fn) => unmounts.push(fn),
   setInterval: () => 1, clearInterval: noop, refresh: () => Promise.resolve(),
   toastError: (err) => toasts.push(err.message), toastOk: noop,
   chartTheme: noop, hexA: noop, fmt: noop, fmtDuration: noop, fmtInt: noop,
-  fmtTime: noop, fmtAgo: noop, CHANNEL_STATE: {}, describe: noop, createRequestScope,
+  fmtTime: noop, fmtAgo: noop, DASH: '—', CHANNEL_STATE: {}, describe: noop, createRequestScope,
 }, 'kpi,loading,load');
 const first = vm.load();
 const overlapped = vm.load();
@@ -1242,6 +1242,137 @@ console.log(JSON.stringify({ beforeReadback, toasts, posts, paramGets,
     assert result["paramGets"] == 2
     assert result["serverScale"] == result["scale"] == result["savedScale"] == 10
     assert result["dirty"] is False and result["busy"] == ""
+
+
+def test_档位真切换四道保险_预检确认回滚播报():
+    """POST /api/profile 前端侧合约：预检先行、失败回滚、结果双播报。"""
+    source = (ROOT / "web/src/views/ControlView.vue").read_text(encoding="utf-8")
+    # 预检没回来不给确认（ConfirmDialog busy 由 tierCheckBusy 驱动）
+    assert "dry_run: true" in source
+    assert "tierCheckBusy" in source and "runSwitchTier" in source
+    # 失败回滚与接管恢复入口必须显式存在
+    assert "系统保持原档位" in source
+    assert "恢复排班自动" in source
+    result = _node(_VUE_SETUP_HELPER + r"""
+const posts = [];
+const toasts = [];
+let profileMode = 'ok';
+const rule = { id: 'r7', metric: 'hood_temp', kind: 'tier', profile: 'closed',
+  lower_bound: null, upper_bound: 200, duration_sec: null, window_sec: null,
+  level: 2, enabled: 1 };
+const api = {
+  get(url) {
+    if (url === '/api/meta') {
+      return Promise.resolve({
+        metrics: [{ id: 'hood_temp', label: '排烟罩温度', unit: '℃' }],
+        actions: [{ action: 'fan_on', label: '开启排风扇', channel: 'CH2', kind: 'trip' }],
+      });
+    }
+    if (url.startsWith('/api/audit')) return Promise.resolve({ entries: [] });
+    if (url === '/api/params') {
+      return Promise.resolve({ rules: [rule], profile: 'business',
+        manual_profile: null, schedule_profile: 'business',
+        demo_map: { time_scale: 1 } });
+    }
+    throw new Error('未预期的控制读取 ' + url);
+  },
+  post(url, body) {
+    posts.push({ url, body });
+    if (url !== '/api/profile') return Promise.resolve({});
+    if (body.dry_run) {
+      return profileMode === 'check-fail'
+        ? Promise.reject(new Error('预检失败'))
+        : Promise.resolve({ dry_run: true, profile: body.profile,
+            resolved_profile: body.profile, current_profile: 'business',
+            schedule_profile: 'business',
+            would_fire: body.profile === 'closed'
+              ? [{ rule_id: 'r7', metric: 'hood_temp', kind: 'tier', level: 2,
+                   value: 205, upper_bound: 200, lower_bound: null,
+                   duration_sec: null, actions: ['fan_on'] }]
+              : [],
+            no_data: [] });
+    }
+    return profileMode === 'switch-fail'
+      ? Promise.reject(new Error('网络中断'))
+      : Promise.resolve({ dry_run: false, profile: body.profile === 'auto'
+            ? 'business' : body.profile,
+          previous: 'business', manual: body.profile !== 'auto',
+          schedule_profile: 'business',
+          fired: body.profile === 'closed'
+            ? [{ rule_id: 'r7', metric: 'hood_temp', event: 'fired',
+                 level: 2, message: '超温', actions: ['fan_on'] }] : [],
+          actions: body.profile === 'closed' ? ['fan_on'] : [],
+          would_fire: [], no_data: [] });
+  },
+};
+const vm = loadSetup('./src/views/ControlView.vue', {
+  computed, reactive: (value) => value, ref, api, can: () => true,
+  onMounted: noop, onBeforeUnmount: noop, watch: noop,
+  snapshot, registerDirtyGuard: () => noop, createRequestScope,
+  live: { overview: {} }, channels: { value: [] }, refresh: () => Promise.resolve(),
+  toastError: (err, prefix) => toasts.push(['error', String(prefix || '') + err.message]),
+  toastOk: (message) => toasts.push(['ok', message]),
+  toastWarn: (message) => toasts.push(['warn', message]),
+  fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
+}, 'params,viewTier,effectiveTier,pendingTier,tierCheck,tierCheckBusy,busy,load,'
+  + 'askSwitchTier,runSwitchTier,restoreAuto,tierFireText');
+await vm.load();
+
+// ① 预检失败：弹窗关闭、没有任何真切换请求
+profileMode = 'check-fail';
+const checkAttempt = vm.askSwitchTier('closed');
+await flush();
+await checkAttempt.catch(() => {});
+const afterCheckFail = { open: vm.pendingTier.value !== null,
+  posts: posts.length, busy: vm.busy.value };
+
+// ② 预检成功：结果进确认框，确认后才发真切换
+profileMode = 'ok';
+await vm.askSwitchTier('closed');
+const checked = { open: vm.pendingTier.value !== null,
+  fires: vm.tierCheck.value?.would_fire?.length ?? 0,
+  text: vm.tierCheck.value ? vm.tierFireText(vm.tierCheck.value.would_fire[0]) : '' };
+await vm.runSwitchTier();
+const switched = { profile: vm.params.value.profile,
+  manual: vm.params.value.manual_profile,
+  warn: toasts.filter((row) => row[0] === 'warn').join('|'),
+  busy: vm.busy.value,
+  bodies: posts.filter((row) => row.url === '/api/profile' && !row.body.dry_run)
+    .map((row) => row.body) };
+
+// ③ 真切换失败：Tab 回滚到生效档位，红色播报
+posts.length = 0;
+profileMode = 'switch-fail';
+await vm.askSwitchTier('prep');
+await vm.runSwitchTier();
+const rolled = { view: vm.viewTier.value, effective: vm.effectiveTier.value,
+  open: vm.pendingTier.value !== null,
+  error: toasts.filter((row) => row[0] === 'error').join('|') };
+
+// ④ 恢复排班自动：manual 清空、档位回到排班档
+profileMode = 'ok';
+await vm.restoreAuto();
+const restored = { profile: vm.params.value.profile,
+  manual: vm.params.value.manual_profile,
+  ok: toasts.filter((row) => row[0] === 'ok' && row[1].includes('排班自动')).length };
+console.log(JSON.stringify({ afterCheckFail, checked, switched, rolled, restored }));
+""")
+    assert result["afterCheckFail"] == {"open": False, "posts": 1, "busy": ""}
+    assert result["checked"]["open"] is True
+    assert result["checked"]["fires"] == 1
+    assert "排烟罩温度" in result["checked"]["text"] and "205" in result["checked"]["text"]
+    assert result["switched"]["profile"] == "closed"
+    assert result["switched"]["manual"] == "closed"
+    assert "已切换至 [收档模式]" in result["switched"]["warn"]
+    assert "排烟罩温度越限" in result["switched"]["warn"]
+    assert "开启排风扇" in result["switched"]["warn"]
+    assert result["switched"]["bodies"] == [{"profile": "closed"}]
+    assert result["switched"]["busy"] == ""
+    # 此时的生效档位是 closed（②已切换成功），失败后回滚到 closed 而不是更早的 business
+    assert result["rolled"]["view"] == result["rolled"]["effective"] == "closed"
+    assert result["rolled"]["open"] is False
+    assert "网络中断" in result["rolled"]["error"]
+    assert result["restored"] == {"profile": "business", "manual": None, "ok": 1}
 
 
 def test_控制参数提交返回后先校验scope再回读():

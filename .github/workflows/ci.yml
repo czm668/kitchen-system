@@ -52,6 +52,35 @@ jobs:
       - name: 跑全部质量关卡（清单以 tools/ci.py 的 STAGES 为准）
         run: python tools/ci.py --cov
 
+      - name: 空间预算分层门禁（高置信指标阻断）
+        if: always()
+        env:
+          SPACE_BUDGET_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SPACE_BUDGET_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          args=(--profile ci --mode auto --output var/space-budget-ci.json)
+          if [[ -n "$SPACE_BUDGET_BASE" && "$SPACE_BUDGET_BASE" != "$zero" \
+                && -n "$SPACE_BUDGET_HEAD" && "$SPACE_BUDGET_HEAD" != "$zero" ]] \
+              && git cat-file -e "${SPACE_BUDGET_BASE}^{commit}" 2>/dev/null \
+              && git cat-file -e "${SPACE_BUDGET_HEAD}^{commit}" 2>/dev/null; then
+            args+=(--commit-base "$SPACE_BUDGET_BASE" --commit-head "$SPACE_BUDGET_HEAD")
+            if git cat-file -e "${SPACE_BUDGET_BASE}:space-budget-baseline.json" 2>/dev/null; then
+              mkdir -p var
+              git show "${SPACE_BUDGET_BASE}:space-budget-baseline.json" > var/space-budget-baseline.json
+              args+=(--baseline var/space-budget-baseline.json)
+            fi
+          fi
+          python tools/space_budget.py "${args[@]}"
+
+      - name: 上传空间预算报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: space-budget-ci
+          path: var/space-budget-ci.json
+          if-no-files-found: warn
+
       - name: 上传覆盖率报告
         if: always()
         uses: actions/upload-artifact@v4

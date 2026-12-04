@@ -13,13 +13,14 @@
 |---|---|---|---|
 | T0 | 解释/归档/审计，不写业务表 | 静默归档、只读解释 | 自动（L2 ALLOW） |
 | T1 | 可逆、低风险写入 | 建单（`open_ticket`，撤回=经既有通道关单，可证原状态恢复） | 自动 + 事后 30s 可撤回 |
-| T2 | 改业务状态但可补偿 / 无安全通用逆操作 | 派单、工单接单/关单、停售菜品、客诉初审、**指派（`assign_ticket`）、催办（`urge_item`）** | `manual_confirmed=True` + 目标域权限 |
+| T2 | 软件状态变更、可人工在看板直接纠正 | 派单、工单接单/关单、停售菜品、客诉初审、**指派（`assign_ticket`）、催办（`urge_item`）** | 默认自动执行 + 目标域权限；`require_human_t2=true` 时转人工确认 |
 
 > **`assign_ticket` / `urge_item` 为何不是 T1**：二者分别把工单置为
 > `acknowledged`、把子项 `urge_count` 累加并落事件，现有受控通道**没有
 > unack / unurge 逆操作**——无法证明"原状态恢复"。若仍标 T1，撤回通道只能
-> 记 `rolled_back` 假成功。故降为 **T2 审计型**：事前须真人确认 + 目标域权限，
-> 全程 `ai.action_execute` / `ai.{scenario}_execute` 审计留痕，**无 30s 自动撤回**。
+> 记 `rolled_back` 假成功。故降为 **T2 审计型**：默认自动执行 + 目标域权限
+> （`require_human_t2=true` 时转人工确认），全程 `ai.action_execute` /
+> `ai.{scenario}_execute` 审计留痕，**无 30s 自动撤回**。
 > 含此类动作的方案 peak=T2，`_register_t1` 不触发，杜绝假撤回。
 | T3 | 终局不可逆 | 关阀、恢复供电、退款金额、改阈值 | **不登记**：AI 拿不到入口 |
 
@@ -312,7 +313,8 @@ ACTION_REGISTRY: dict[str, ActionSpec] = {
     "open_ticket": ActionSpec("open_ticket", "T1", verify=_err_open_ticket,
                               execute=_exec_open_ticket),
     # assign_ticket / urge_item 无安全通用逆操作（无 unack/unurge 受控通道），
-    # 不能自动执行后谎称可撤回——降为 T2 审计型：须真人确认 + 目标域权限。
+    # 不能谎称 30s 可撤回——降为 T2 审计型：默认自动执行 + 目标域权限，
+    # require_human_t2=true 时转人工确认。
     "assign_ticket": ActionSpec("assign_ticket", "T2", "ticket.write",
                                 _err_staff, _exec_assign_ticket, True),
     "urge_item": ActionSpec("urge_item", "T2", "order.write",

@@ -11,8 +11,8 @@
  *
  * 注：Vue 的 `errorComponent` 只传 `error`，不传 `retry`，所以重试靠自己
  * 重新挂载——`reload` 用自定义事件抛给外层是做不到的（外层是 Vue 内部渲染），
- * 所以退化为整页刷新。整页刷新会重放登录态（token 在内存里，刷新后要重新
- * 登录），因此文案里必须先说「切到别的页面不用刷新」。
+ * 所以退化为整页刷新。整页刷新**不会丢登录态**：token 存在 sessionStorage，
+ * 同标签页刷新后 bootstrap() 会用它换回 session，用户最多多等一次校验。
  */
 defineProps({
   error: { type: [Error, Object, String], default: null },
@@ -28,7 +28,7 @@ function retry() {
     <div class="we-title">这一页没能载入</div>
     <p class="we-text">
       页面文件没有下载成功，通常是网络中断。左侧菜单仍然可用，切换到其他页面不需要刷新；
-      也可以点下面的按钮重新加载（需要重新登录）。
+      也可以点下面的按钮重新加载，登录状态会自动恢复，不用重新登录。
     </p>
     <!-- 原始报错是英文的 "Failed to fetch dynamically imported module: http://…"。
          直接摆在正文里像系统崩了；折起来，运维要看时能展开。 -->

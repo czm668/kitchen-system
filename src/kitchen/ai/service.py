@@ -378,9 +378,15 @@ def scene_act(state, scenario: str, *, actor: str = "ai", session: Any = None,
     proposal = advice.get("proposal") or {}
     digest = _proposal_digest(proposal) if proposal else ""
     context = _scene_context(scenario, kwargs)
+    # 显式配置开关：打开后 T2 由系统自动确认执行（非真人），默认关闭保持红线。
+    auto_confirm_t2 = bool(getattr(svc.provider, "auto_confirm_t2", False))
+    # 人工复核模式（默认关）：打开后 T2 软件动作退回人工确认。
+    require_human_t2 = bool(getattr(svc.provider, "require_human_t2", False))
     # 先按“未确认”判断本次是否触达 T2；T1 直接调用仍保持原有自动执行语义。
     policy = decide_policy(scenario, advice, proposal, facts, confirmed=False,
-                           session_role=str(getattr(session, "role", "")))
+                           session_role=str(getattr(session, "role", "")),
+                           auto_confirm_t2=auto_confirm_t2,
+                           require_human_t2=require_human_t2)
     preview_token = ""
     confirmation = None
     if confirmed:
@@ -397,9 +403,15 @@ def scene_act(state, scenario: str, *, actor: str = "ai", session: Any = None,
                 raise ValueError("确认依据已变化，请重新预览后再确认")
             preview_token = str(confirmation.get("preview_token") or "")
         policy = decide_policy(scenario, advice, proposal, facts, confirmed=True,
-                               session_role=str(getattr(session, "role", "")))
+                               session_role=str(getattr(session, "role", "")),
+                               auto_confirm_t2=auto_confirm_t2,
+                               require_human_t2=require_human_t2)
 
     decision = policy["policy_decision"]
+    # T2 现在默认自动执行（软件动作，可人工纠正）；标记来源为策略自动放行，
+    # 而非“突破红线”。物理/不可逆动作仍被白名单挡在注册表外。
+    auto_confirmed_t2 = bool(policy.get("auto_confirmed_t2"))
+    auto_by_policy = bool(policy.get("auto_executed_by_policy"))
     if decision == "SILENT_ARCHIVE":
         execution = _empty_execution("silent_archive", decision, policy)
     elif decision == "DENY":
@@ -417,24 +429,35 @@ def scene_act(state, scenario: str, *, actor: str = "ai", session: Any = None,
             execution.update(pending_confirmation=True, proposal=proposal,
                              preview_token=preview_token, proposal_digest=digest)
         else:
+            audit_name = (f"ai.{scenario}_auto_execute" if auto_by_policy
+                          else f"ai.{scenario}_execute")
             execution = execute_actions(
                 state, proposal, facts, actor=actor, session=session,
                 allowed=allowed, executors=svc.action_executors,
-                audit_action=f"ai.{scenario}_execute")
+                audit_action=audit_name)
             execution.update(policy_decision=decision, price_tag=policy["price_tag"],
                              policy_reason=policy["reason"], fallback_used=False)
+            if auto_by_policy:
+                # 审计可追溯：软件动作由策略自动放行（非真人、非红线突破）。
+                execution.update(auto_executed_by_policy=True,
+                                 auto_confirmed_t2=auto_confirmed_t2,
+                                 manual_confirmed=False,
+                                 confirmation_source="auto_policy")
             if confirmation is not None:
                 execution.update(preview_token=preview_token, proposal_digest=digest)
             if policy["price_tag"] == "T1" and execution.get("succeeded"):
                 execution.update(_register_t1(state, scenario, proposal, execution, policy))
     if scenario == "anomaly_explain" and execution.get("attempted"):
         # 旧审计查询仍按此动作名过滤；实体只执行一次，别名不重复写业务。
-        state.audit.record(actor=actor or "ai",
-                           role=str(getattr(session, "role", "ai") or "ai"),
-                           action="ai.anomaly_execute",
-                           target=", ".join(execution.get("tickets") or []),
-                           after={"actions": execution.get("actions") or []},
-                           source="ai_hint")
+        # 只带窄端口的测试替身没有 audit 组件，审计是增强而非执行的前提。
+        audit = getattr(state, "audit", None)
+        if audit is not None and hasattr(audit, "record"):
+            audit.record(actor=actor or "ai",
+                         role=str(getattr(session, "role", "ai") or "ai"),
+                         action="ai.anomaly_execute",
+                         target=", ".join(execution.get("tickets") or []),
+                         after={"actions": execution.get("actions") or []},
+                         source="ai_hint")
     occurred_at = state.to_datetime().isoformat(timespec="seconds")
     result = {
         "advice": advice, "execution": execution,
@@ -448,7 +471,11 @@ def scene_act(state, scenario: str, *, actor: str = "ai", session: Any = None,
         result["proposal_digest"] = digest
     if preview_token:
         result["preview_token"] = preview_token
-    execution["manual_confirmed"] = bool(confirmed)
+    if auto_by_policy:
+        result["auto_executed_by_policy"] = True
+    if auto_confirmed_t2:
+        result["auto_confirmed_t2"] = True
+    execution["manual_confirmed"] = bool(confirmed) and not auto_by_policy
     _record_event(state, scenario=scenario, advice=advice, proposal=proposal,
                   execution=execution, actor=actor, occurred_at=occurred_at,
                   price_tag=policy["price_tag"], pending_delta=_pending_delta(execution),

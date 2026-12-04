@@ -47,6 +47,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from ..telemetry import METRIC_META
 from .rule_tickets import work_order_high_water
 
 log = logging.getLogger("kitchen.resilience.health")
@@ -59,10 +60,23 @@ __all__ = [
     "SensorHealthMonitor",
     "SensorPolicy",
     "TICKET_TYPE",
+    "metric_label",
 ]
 
 #: 故障工单在 `work_orders.type` 里的取值
 TICKET_TYPE = "sensor_fault"
+
+
+def metric_label(metric: str) -> str:
+    """指标键 → 给人看的对象名（`freezer_temp` → 冷冻温度）。
+
+    工单文案面向现场运维：运维看到「freezer_temp 读数卡死」只会去问
+    「freezer 是哪台机器」，第一反应应该是「冷冻柜的探头坏了」。原始键名
+    不消失——`metric` 字段、日志、审计里保留，给程序与排查用；但**给人
+    看的字符串**（message/describe/前端主文案）一律用这里的中文名。
+    """
+    meta = METRIC_META.get(str(metric))
+    return str(meta["label"]) if meta else str(metric)
 
 
 class FaultKind(str, Enum):
@@ -152,7 +166,7 @@ class SensorFault:
         return self.kind.severity
 
     def describe(self) -> str:
-        where = self.metric
+        where = metric_label(self.metric)
         if self.value is not None:
             where += f"={self.value:g}"
         return f"{where} {self.kind.label}：{self.message}"
@@ -160,6 +174,7 @@ class SensorFault:
     def to_payload(self) -> dict[str, Any]:
         return {
             "metric": self.metric,
+            "metric_label": metric_label(self.metric),
             "kind": self.kind.value,
             "label": self.kind.label,
             "severity": self.kind.severity,
@@ -207,7 +222,8 @@ class FaultTicket:
         )
 
     def describe(self) -> str:
-        body = f"#{self.id} {self.metric} {self.kind.label}（L{self.level}，{self.state}）"
+        body = (f"#{self.id} {metric_label(self.metric)} "
+                f"{self.kind.label}（L{self.level}，{self.state}）")
         if self.escalated_at is not None:
             body += "，已升级"
         return body
@@ -217,6 +233,7 @@ class FaultTicket:
             "id": self.id,
             "type": TICKET_TYPE,
             "metric": self.metric,
+            "metric_label": metric_label(self.metric),
             "kind": self.kind.value,
             "message": self.message,
             "state": self.state,
@@ -273,6 +290,8 @@ class SensorHealthMonitor:
         }
         self._tickets: dict[int, FaultTicket] = {}
         self._by_key: dict[tuple[str, str], int] = {}
+        #: key → (关单时间, 工单 id)。冷却期内同 key 复发时重开原单用。
+        self._last_close: dict[tuple[str, str], tuple[float, int]] = {}
         self._next_id = 1
         self._new: list[SensorFault] = []
         self._closed_faults: list[SensorFault] = []
@@ -336,7 +355,8 @@ class SensorHealthMonitor:
             low, high = float(bounds[0]), float(bounds[1])
             if value < low or value > high:
                 hint = DS18B20_SENTINELS.get(value, "")
-                message = f"读数 {value:g} 超出物理范围 [{low:g}, {high:g}]"
+                message = (f"{metric_label(metric)}读数 {value:g} "
+                           f"超出物理范围 [{low:g}, {high:g}]")
                 if hint:
                     message += f"；{hint}"
                 self._raise(series, SensorFault(
@@ -352,7 +372,7 @@ class SensorHealthMonitor:
             self._raise(series, SensorFault(
                 metric=metric, kind=FaultKind.STUCK,
                 message=(
-                    f"连续 {series.repeat} 个样本都是 {value:g}"
+                    f"{metric_label(metric)}连续 {series.repeat} 个样本都是 {value:g}"
                     f"（已 {now - series.repeat_since:.0f}s 无变化）"
                 ),
                 since=series.repeat_since, value=value, samples=series.repeat,
@@ -372,12 +392,22 @@ class SensorHealthMonitor:
                 if series.fault is None or series.fault.kind is not FaultKind.LOST:
                     self._raise(series, SensorFault(
                         metric=metric, kind=FaultKind.LOST,
-                        message=f"{idle:.0f}s 无读数（心跳阈值 {limit:.0f}s），疑似掉线或线断",
+                        message=(f"{metric_label(metric)}{idle:.0f}s 无读数"
+                                 f"（心跳阈值 {limit:.0f}s），疑似掉线或线断"),
                         since=series.last_at, value=series.last_value,
                     ), now)
 
     def _raise(self, series: _Series, fault: SensorFault, now: float) -> None:
-        """登记新故障。同 key 的工单还在冷却期内不重复开单。"""
+        """登记新故障。**同一故障同一时刻最多一张未关工单**，三层去重：
+
+        1. 故障持续中（同 key 未解除）→ 什么都不做；
+        2. 有未关工单（哪怕故障中途闪断又复发）→ 只往原单追加复发记录，
+           绝不开新单。旧实现只防「冷却期内」的重复，冷却期一过同故障还在
+           就再开一张，旧单也还开着——待办里同一件事出现两张单，处置人
+           修一次要关两次；
+        3. 刚关单（冷却期内）就复发 → 多半是没修好，重开原单而不是另开
+           新单；超过冷却期的复发才是新事故，开新单。
+        """
         if series.fault is not None and series.fault.key == fault.key:
             return      # 同一故障持续中
         series.fault = fault
@@ -385,9 +415,23 @@ class SensorHealthMonitor:
         existing = self._by_key.get(fault.key)
         if existing is not None:
             ticket = self._tickets[existing]
-            if ticket.open and now - ticket.opened_at < self.policy.reopen_cooldown_sec:
+            if ticket.open:
                 ticket.notes.append(f"{now:.0f}s 复发：{fault.message}")
+                self._persist_ticket(ticket)
                 return
+        last_close = self._last_close.get(fault.key)
+        if last_close is not None and now - last_close[0] < self.policy.reopen_cooldown_sec:
+            ticket = self._tickets[last_close[1]]
+            ticket.state = "open"
+            ticket.closed_at = None
+            ticket.notes.append(
+                f"{now:.0f}s 冷却期内复发（上次关单 {last_close[0]:.0f}s），"
+                f"重开本单：{fault.message}"
+            )
+            self._by_key[fault.key] = ticket.id
+            self._persist_ticket(ticket)
+            log.warning("工单 #%d 冷却期内复发，重开：%s", ticket.id, fault.message)
+            return
         self.open_ticket(fault, now=now)
 
     def _resolve(self, series: _Series, now: float, reason: str) -> None:
@@ -452,8 +496,17 @@ class SensorHealthMonitor:
             ticket.reviewer = str(reviewer)
         if note:
             ticket.notes.append(str(note))
-        # 关单后清掉 key 映射，允许下一次故障开新单
+        # 关单后清掉 key 映射，允许下一次故障开新单；同时记下关单时间与
+        # 工单 id——冷却期内同 key 复发时按它重开原单（见 `_raise`）。
         self._by_key.pop((ticket.metric, ticket.kind.value), None)
+        self._last_close[(ticket.metric, ticket.kind.value)] = (moment, ticket.id)
+        self._persist_ticket(ticket)
+        return ticket
+
+    def annotate(self, ticket_id: int, note: str) -> FaultTicket:
+        """追加一条备注并写穿落库（不改状态）。调用方用于留痕（如未接单关单）。"""
+        ticket = self._require(ticket_id)
+        ticket.notes.append(str(note))
         self._persist_ticket(ticket)
         return ticket
 

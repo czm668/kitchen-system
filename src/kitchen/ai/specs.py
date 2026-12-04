@@ -113,7 +113,8 @@ SYSTEM_VIOLATION = (
 ANOMALY_ACTIONS: tuple[str, ...] = ("open_ticket", "assign_ticket", "urge_item")
 
 #: 派单最高 T2：AI 只能从 DispatchBoard 的资质候选里选 (item_id, station_id)，
-#: 经组长/操作员确认后走 `order.dispatch` 既有通道。关阀/断电不在表内。
+#: 默认自动走 `order.dispatch` 既有通道；require_human_t2=true 时转人工确认。
+#: 关阀/断电不在表内。
 DISPATCH_ACTIONS: tuple[str, ...] = ("dispatch_item", "urge_item")
 #: 合规最高 T1：据真实缺口生成整改工单；门禁判定不可改。
 COMPLIANCE_ACTIONS: tuple[str, ...] = ("open_ticket",)
@@ -448,12 +449,13 @@ SCENARIO_TITLES: dict[str, str] = {
 
 #: 每个场景的**动作维度最高价签**——AI 在本场景最多能自动执行到哪一档。
 #: 价签语义见 `ai/policy.py`：T0 解释/归档、T1 可逆写入（30s 撤回）、
-#: T2 事前人工确认、T3 不开放。此表替代旧的"不改 X"边界文案。
+#: T2 软件状态变更（可人工纠正，自动执行）、T3 物理/不可逆动作不开放。
+#: 红线只覆盖物理世界/致事故动作；此表替代旧的"不改 X"边界文案。
 AI_SLOTS: dict[str, str] = {
-    "anomaly_explain": "场景最高价签 T2（纯建单 T1 可撤；指派须人工确认）",
-    "dispatch_hint": "场景最高价签 T2（派单/催菜，须人工确认）",
+    "anomaly_explain": "场景最高价签 T2（建单可撤；指派自动执行、可人工纠正）",
+    "dispatch_hint": "场景最高价签 T2（派单/催菜自动执行、可人工纠正）",
     "compliance_qa": "场景最高价签 T1（整改工单，30s 可撤回）",
-    "violation_explain": "场景最高价签 T2（纯建单 T1 可撤；催菜须人工确认）",
+    "violation_explain": "场景最高价签 T2（建单可撤；催菜自动执行、可人工纠正）",
     "profile": "场景最高价签 T0（只读解释）",
     "support": "场景最高价签 T0（只读解释）",
     "finance_daily": "场景最高价签 T0（只读点评）",

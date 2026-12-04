@@ -418,6 +418,11 @@ def event_from_receipt(*, scenario: str, advice: Mapping[str, Any],
             "rejected_reasons": list(execution.get("rejected_reasons") or
                                      execution.get("errors") or []),
             "fallback_used": fallback,
+            "auto_confirmed_t2": bool(execution.get("auto_confirmed_t2")),
+            "auto_executed_by_policy": bool(execution.get("auto_executed_by_policy")),
+            "confirmation_source": str(execution.get("confirmation_source") or
+                                       ("human" if execution.get("manual_confirmed")
+                                        else "")),
         },
         "created_at": _timestamp(occurred_at),
         "updated_at": _timestamp(occurred_at),

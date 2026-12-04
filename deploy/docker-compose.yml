@@ -115,6 +115,31 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # 生产 MQTT broker（BLK-P0-BROKER / ACCEPT:183 / HIL-02/HIL-04 / CONTRACT:141）。
+  # 硬要求：持久会话开启（persistence true），忙碌/存储不可用时端侧主动断线后
+  # broker 继续保留 QoS1 在途消息，重连后继续投递——"不能仅凭已断开推断 QoS1 重传"。
+  # 当前固件 secrets.h 为匿名连接（MQTT_USERNAME/PASSWORD 均为空），故 allow_anonymous true；
+  # 若后续启用账号口令（顺带改 secrets.h），必须同步改为 password_file + ACL，
+  # 口令只进 .env / 本地 secrets.h，不进本文件、文档、提交与证据。
+  # 端口只绑 1883：本机 WLAN 即固件指定的 192.168.1.3，部署后地址不变，免重烧录。
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: kitchen-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      # 只读挂载配置；数据卷持久化（QoS1 在途消息 + 保留消息跨重启）
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
   # 备份侧车：每天 02:00 mysqldump kitchen 库 + tar 打包 api_var 卷（14 天滚动）。
   # 镜像用 mysql:8.4：与 mysql 服务同镜像、自带 mysqldump，零新增下载。
   # 2026-11-15 A19：接入 mysqldump，MySQL 数据此前不在备份范围（见脚本头注释）。
@@ -141,3 +166,5 @@ volumes:
   api_var:
   api_backups:
   mysql_data:
+  mosquitto_data:
+  mosquitto_log:

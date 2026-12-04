@@ -26,13 +26,14 @@
  * 他再刷。这个入口调的是同一条 `AdmissionController.scan()`，返回的
  * `describes` 就是 TFT 上那行提示——能直接对照现场看到的那句话。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmt, fmtInt } from '../utils/format'
+import { createRequestScope } from '../utils/requestScope'
 
 const tab = ref('morning')
 const batches = ref([])
@@ -100,8 +101,21 @@ const missing = computed(() => (morning.value?.staff || []).filter(
 
 const expiring = computed(() => certs.value.filter((row) => row.warn))
 
-async function load() {
-  loading.value = true
+const scope = createRequestScope()
+const stale = ref(false)
+
+/**
+ * 六个接口一次并发取齐。requestScope 防陈旧覆盖（复核/自检后紧跟的 load()
+ * 不会被打卡按钮连点出的慢请求晚到覆盖）；失败且已有数据时置 stale——
+ * 页面顶部出现「数据已过期」横幅并保留旧数据，而不是 toast 一闪后
+ * 页面停在无提示的旧数据上。
+ */
+async function load({ silent = false } = {}) {
+  const token = scope.begin()
+  if (!silent) {
+    loading.value = true
+    stale.value = false
+  }
   try {
     const [batchData, staffData, certData, morningData, stationData, dishData] = await Promise.all([
       api.get('/api/batches'),
@@ -111,6 +125,7 @@ async function load() {
       api.get('/api/stations'),
       api.get('/api/dishes'),
     ])
+    if (!scope.isCurrent(token)) return
     batches.value = batchData.batches || []
     suppliers.value = batchData.suppliers || []
     ingredientBatches.value = batchData.ingredient_batches || []
@@ -120,6 +135,7 @@ async function load() {
     certs.value = certData.certificates || []
     morning.value = morningData
     stationOptions.value = stationData.stations || []
+    stale.value = false
     if (!scanCard.value && staff.value.length) {
       // 默认选中第一个有卡的人：现场自检多半是「刚刷不上卡的那位」
       const withCard = staff.value.find((person) => person.card_uid)
@@ -129,9 +145,14 @@ async function load() {
       reviewerCard.value = leads.value[0].card_uid
     }
   } catch (err) {
-    toastError(err, '合规数据加载失败')
+    if (!scope.isCurrent(token)) return
+    if (morning.value) {
+      stale.value = true
+    } else {
+      toastError(err, '合规数据加载失败')
+    }
   } finally {
-    loading.value = false
+    if (scope.isCurrent(token) && !silent) loading.value = false
   }
 }
 
@@ -316,6 +337,7 @@ function fmtTime(v) {
 }
 
 onMounted(load)
+onBeforeUnmount(() => scope.invalidate())
 </script>
 
 <template>
@@ -361,6 +383,10 @@ onMounted(load)
       </div>
 
       <div class="panel-body tight">
+        <div v-if="stale" class="notice" role="alert">
+          <strong>合规数据已过期</strong> · 最近一次刷新失败，下方为上次成功结果。
+          <button class="btn ghost sm" type="button" @click="load">重新加载</button>
+        </div>
         <!-- 晨检 -->
         <template v-if="tab === 'morning'">
           <!-- 刷卡准入自检：与 TFT 走同一个 scan()，可以把现场那句话复现出来 -->
@@ -450,7 +476,7 @@ onMounted(load)
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, i) in certs" :key="i" :class="{ warnrow: row.warn }">
+              <tr v-for="row in certs" :key="row.cert_no || `${row.name}-${row.valid_to}`" :class="{ warnrow: row.warn }">
                 <td data-label="姓名" class="bold">{{ row.name }}</td>
                 <td data-label="证号" class="mono small">{{ row.cert_no || '—' }}</td>
                 <td data-label="有效期至" class="mono small">{{ row.valid_to || '—' }}</td>

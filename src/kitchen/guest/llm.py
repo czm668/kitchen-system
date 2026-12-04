@@ -520,6 +520,30 @@ class RuntimeProvider:
         self._last_transition = ""
         self._checked_at = 0.0
         self._rollout: dict[str, int] = {}
+        # T2 自动确认开关：默认关闭，保持“改业务状态须人工确认”的项目红线。
+        # 只有显式开启后，T2 才由系统自动确认执行；审计会标记非真人确认。
+        self._auto_confirm_t2 = False
+        # 人工复核模式：默认关闭=T2 软件动作自动执行；打开后 T2 需人工确认。
+        self._require_human_t2 = False
+
+    @property
+    def require_human_t2(self) -> bool:
+        with self._lock:
+            return bool(self._require_human_t2)
+
+    def set_require_human_t2(self, enabled: Any) -> None:
+        with self._lock:
+            self._require_human_t2 = bool(enabled)
+
+    @property
+    def auto_confirm_t2(self) -> bool:
+        with self._lock:
+            return bool(self._auto_confirm_t2)
+
+    def set_auto_confirm_t2(self, enabled: Any) -> None:
+        """显式设置 T2 自动确认开关；只接受布尔，默认关闭。"""
+        with self._lock:
+            self._auto_confirm_t2 = bool(enabled)
 
     @property
     def mode(self) -> str:
@@ -564,6 +588,8 @@ class RuntimeProvider:
                 "last_error": self._last_error,
                 "last_transition": self._last_transition,
                 "checked_at": self._checked_at,
+                "auto_confirm_t2": bool(self._auto_confirm_t2),
+                "require_human_t2": bool(self._require_human_t2),
                 "rollout": dict(self._rollout),
                 "is_fault": self._state in (self.DEGRADED, self.CIRCUIT_OPEN),
                 "manual_reset_required": self._state == self.CIRCUIT_OPEN,

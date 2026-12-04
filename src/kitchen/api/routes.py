@@ -264,6 +264,10 @@ class Router:
                  self._action("param.save"), permission="param.write")
         self.add("POST", "/api/params/time-scale",
                  self._action("param.time_scale"), permission="param.write")
+        # 档位人工接管：dry_run 预检与真切换同一入口，权限闸门在服务端
+        # （param.write），绕过页面直调接口一样拦得住。
+        self.add("POST", "/api/profile",
+                 self._action("profile.set"), permission="param.write")
         self.add("POST", "/api/channels/{channel}/actions",
                  self._action("channel.action"))
         self.add("POST", "/api/channels/{channel}/restart-unknown/acknowledge",

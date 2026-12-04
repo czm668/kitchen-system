@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
-[![tests](https://img.shields.io/badge/tests-2790-brightgreen)](tests)
+[![tests](https://img.shields.io/badge/tests-2865-brightgreen)](tests)
 [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
 
 > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
@@ -36,7 +36,7 @@ flowchart TB
     WEB["Vue 3 管理端（12 个业务页（另登录页））"]
   end
   subgraph S["服务端（单进程）"]
-    API["HTTP API：118 个接口"]
+    API["HTTP API：119 个接口"]
     CORE["领域内核：安全判定 / 人员准入 / 过程执行 / 客服"]
     ST["AppState：内存态 + 事件流（SSE）"]
   end
@@ -70,8 +70,8 @@ flowchart TB
 |---|---|
 | 领域代码 | 103 个模块 / 31,683 行 Python（运行时零第三方依赖） |
 | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
-| 接口 | 118 个 HTTP 接口（主路由 67 + 扩展 51） |
-| 测试 | 2790 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+| 接口 | 119 个 HTTP 接口（主路由 68 + 扩展 51） |
+| 测试 | 2865 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
 | 前端 | Vue 3 管理端 12 个业务页（另登录页）；小程序 9 页 |
 | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
 
@@ -90,15 +90,23 @@ flowchart TB
 `tools/demos/` 下全是离线演示脚本，**不是服务入口**——别从那里挑一个跑就以为服务起来了。
 
 ```bash
-# 1) 单测（2790 项，纯标准库，不装任何依赖）
+# 1) 单测（2865 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
 # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
 #    （ruff 未安装时该关打印 SKIP，不伪造通过；pip install -e ".[dev]" 可装上）
+#    本机（2026-12-03）已实装 ruff 0.17.6 到便携 Python 的 Scripts 目录，
+#    已在用户 PATH，ruff 关卡真跑 PASS：`ruff check --no-cache src tests tools` → All checks passed!
 python tools/ci.py
 
 # 3) 起服务
 pip install -e . && kitchen                 # 或：python -m kitchen.api.server --static web/dist
+
+# 3b) 接真机 MQTT 遥测（固件 → broker → 生产看板，同一 AppState/运行时库）
+#     --broker 自动关闭内置假采样线程：看板里的每一行都来自真帧，不混入仿真数据。
+#     broker 地址与固件 secrets.h 保持一致；device_id 默认 kitchen-node-01。
+python -m kitchen.api.server --static web/dist --db var/runtime.db \
+       --broker 192.168.1.3:1883 [--mqtt-device-id kitchen-node-01]
 
 # 4) 使用者验收冒烟（先以 --demo --seed-demo 起服务，另开终端；52 项：认证/协议/顾客/管理端/并发/限流）
 #    BASE 换成实际地址；加 -v 看每条明细
@@ -213,8 +221,8 @@ preflight 且成功才进入 `ONLINE_READY`、允许在线调用；不是有 key
 
 ```
 kitchen-system/                     ← 毕设项目根（文档 + 代码分开）
-├── 00_从这里开始.md                 导航入口
-├── 00_总索引.md                     进度与目录树
+├── 00_当前状态.md（项目根）            唯一现状入口（L0）
+└──（原 00_从这里开始 / 00_总索引 已于 2026-12-01 归档至 99_归档/旧入口_20261201/）
 ├── 00_原始资料/
 ├── 01_选题与开题文档/
 ├── 02_项目代码/
@@ -267,7 +275,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   │   ├── auth.py                     四角色九权限 + 令牌签名 + 登录锁定（默认拒绝）
 │       │   │   ├── accounts.py                 账号表（KITCHEN_ACCOUNTS 可覆盖）+ 口令哈希
 │       │   │   ├── audit.py                    操作留痕（含被拒绝的动作）
-│       │   │   ├── routes.py                   67 条主路由（扩展 51 条在 *_api.py，合计 118 个 HTTP 接口）
+│       │   │   ├── routes.py                   68 条主路由（扩展 51 条在 *_api.py，合计 119 个 HTTP 接口）
 │       │   │   ├── views.py                    只读视图（订单/甘特/遥测/工单/KPI/参数…）
 │       │   │   ├── actions.py                  写动作（下单/派单/通道/阈值/配方版本/注入）
 │       │   │   ├── state.py                    AppState 门面：装配六域 + 线程安全快照
@@ -308,7 +316,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
 │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
 │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
-│       ├── tests/                     2790 条单测（含 MQTT 链路 6 条、调度器 9 条、prod 安全 4 条）
+│       ├── tests/                     2865 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
 │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
 │       ├── tools/
 │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
@@ -371,7 +379,7 @@ web/
 PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
 cd "02_项目代码/kitchen"
 
-# 跑全部单测（2790 条）
+# 跑全部单测（2865 条）
 # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
 "$PY" -m pytest -q
 

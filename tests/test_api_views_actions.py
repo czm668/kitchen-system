@@ -154,11 +154,13 @@ class TestOrderFlow:
     def test_下单到出餐全链路(self, server, admin):
         order = data_of(server, "POST", "/api/orders", session=admin,
                         items=[{"code": "D-QJRS", "qty": 1}])["order"]
-        assert order["state"] == "created"
+        # AI 在下单后已自动派单：订单可能已从 created 推进到 queued。
+        assert order["state"] in ("created", "queued")
         item_id = order["items"][0]["id"]
 
-        data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
-                session=admin, station_id=1)
+        if order["items"][0]["state"] == "pending":
+            data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
+                    session=admin, station_id=1)
         data_of(server, "POST", "/api/stations/occupy", session=admin,
                 station_id=1, staff_id=1, item_id=item_id)
         data_of(server, "POST", f"/api/orders/items/{item_id}/state",
@@ -219,8 +221,17 @@ class TestOrderFlow:
         assert first["id"] == second["id"]
 
     def test_派单与催菜接口透传幂等键(self, server, admin):
+        # 先把两个灶都占上：下单后的 AI 自动派单无空闲工位可派，子项保持
+        # pending，才能单独验证人工派单接口的幂等键透传。
+        data_of(server, "POST", "/api/stations/occupy", session=admin,
+                station_id=1, staff_id=1)
+        data_of(server, "POST", "/api/stations/occupy", session=admin,
+                station_id=2, staff_id=3)
         order = data_of(server, "POST", "/api/orders", session=admin,
                         items=[{"code": "D-QJRS", "qty": 1}])["order"]
+        assert order["items"][0]["state"] == "pending"
+        # 腾出 ST1 供人工派单验证；释放工位不会触发 AI 重派。
+        data_of(server, "POST", "/api/stations/release", session=admin, station_id=1)
         item_id = order["items"][0]["id"]
         for _ in range(2):
             dispatched = data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
@@ -512,6 +523,173 @@ class TestParams:
         # 再补传一次：队列已空，服务端行数不能涨（唯一键去重）
         second = data_of(server, "POST", "/api/admin/flush", session=admin)
         assert second["store_rows"] == snapshot["store_rows"]
+
+
+# =========================================================== 档位人工接管
+class TestProfileSet:
+    """POST /api/profile：dry_run 预检 / 真切换 / auto 交还 / 权限与审计。
+
+    切档是「一键改变整个厨房的安全策略」的动作，这里的每条用例都对应
+    前端的一道保险：预检无副作用、切换当场重判、交还可恢复、谁切的留痕。
+    """
+
+    def _frame(self, **overrides):
+        frame = {"gas_level": 0.06, "t": 24.0, "h": 50.0, "hood_temp": 60.0,
+                 "sterilize_temp": 40.0, "fridge_temp": 4.0,
+                 "freezer_temp": -18.0, "sample_temp": 3.0,
+                 "sct_current": 0.5, "weight_g": 100.0,
+                 "flame_a": 0.0, "flame_b": 0.0}
+        frame.update(overrides)
+        return frame
+
+    def test_未登录拒绝(self, server):
+        status, payload = call(server, "POST", "/api/profile", profile="closed")
+        assert status == 401
+
+    def test_无参数写权限拒绝(self, server):
+        # chef01 只有 ai.read/order.write/state.read：不能动全局档位
+        chef = login(server, "chef01")
+        status, payload = call(server, "POST", "/api/profile", session=chef,
+                               profile="closed")
+        assert status == 403
+
+    def test_未知档位被拒且不改现状(self, server, admin):
+        before = data_of(server, "GET", "/api/params", session=admin)
+        status, payload = call(server, "POST", "/api/profile", session=admin,
+                               profile="party")
+        assert status == 400
+        assert "未知档位" in payload["detail"]
+        after = data_of(server, "GET", "/api/params", session=admin)
+        assert after["profile"] == before["profile"]
+        assert after["manual_profile"] is None
+
+    def test_预检无副作用且能报出立即越界(self, server, admin):
+        state = server.state
+        # 罩温 292：超收档上限（200）但未超营业上限（280）
+        state.tick(self._frame(hood_temp=292.0))
+        before = data_of(server, "GET", "/api/params", session=admin)
+        data = data_of(server, "POST", "/api/profile", session=admin,
+                       profile="closed", dry_run=True)
+        assert data["dry_run"] is True
+        assert data["resolved_profile"] == "closed"
+        fired = {row["metric"] for row in data["would_fire"]}
+        assert "hood_temp" in fired
+        hood = next(row for row in data["would_fire"] if row["metric"] == "hood_temp")
+        assert hood["value"] == 292.0
+        assert hood["upper_bound"] == 200.0
+        # 预检绝不能动档位：dry_run 之后再查，档位与接管状态原样
+        after = data_of(server, "GET", "/api/params", session=admin)
+        assert after["profile"] == before["profile"]
+        assert after["manual_profile"] is None
+        assert not server.state.audit.filter(action="profile.set")
+
+    def test_预检no_data如实交代(self, server, admin):
+        # 不喂 flame_b：目标档位涉及但探头没数据的指标要列出来，
+        # 不许把「没数据」伪装成「没风险」
+        frame = self._frame()
+        del frame["flame_b"]
+        server.state.tick(frame)
+        data = data_of(server, "POST", "/api/profile", session=admin,
+                       profile="closed", dry_run=True)
+        assert "flame_b" in data["no_data"]
+        assert "hood_temp" not in data["no_data"]
+
+    def test_真切换立即生效并重判联动(self, server, admin):
+        state = server.state
+        params_before = data_of(server, "GET", "/api/params", session=admin)
+        ticks_before = state.ticks
+        state.tick(self._frame(hood_temp=205.0))  # 营业档上限 280：不触发
+        data = data_of(server, "POST", "/api/profile", session=admin,
+                       profile="closed")
+        assert data["dry_run"] is False
+        assert data["profile"] == "closed"
+        assert data["previous"] == params_before["profile"]
+        assert data["manual"] is True
+        # 切档当场重判了一帧（与采样线程的下一帧同语义）
+        assert state.ticks == ticks_before + 2
+        assert isinstance(data["fired"], list)
+        assert isinstance(data["actions"], list)
+        # 下一帧 tick 不许把手动档冲回排班档——接管必须持续
+        state.tick(self._frame())
+        assert state.runtime.engine.profile == "closed"
+        assert state.runtime.manual_profile == "closed"
+        # 审计 + 事件流留痕
+        entry = server.state.audit.filter(action="profile.set")[-1]
+        assert entry.target == "closed"
+        assert entry.after["profile"] == "closed"
+        kinds = [row["kind"] for row in state.events(limit=50)]
+        assert "profile" in kinds
+
+    def test_切到收紧档后新判据当场出结论(self, server, admin):
+        """runtime 级：罩温 205 在营业档（280）安全，切到收档（200）就该报。
+
+        显式推进墙钟绕过 3 秒默认持续时长——真实现场每秒一帧，切档后
+        3 秒内新判据就会出结论；测试里把两帧的墙钟拉开 10 秒是同一件事。
+
+        先显式钉到营业档：冷启动档位随真实墙钟变（2026-12-04 实测清晨/深夜
+        冷启动即 closed，205 在第一帧就开始计时、第二帧 fire 并闩锁，断言的
+        第三帧反而为空——按时间开关的测试等于批量 flaky）。钉死初始档后
+        「营业→收档切换才出结论」的语义才与运行时刻无关。
+        """
+        state = server.state
+        state.runtime.set_profile_manual("business")
+        base_now = state.monotonic()
+        base_wall = state.wall_epoch()
+        state.offline.tick(self._frame(hood_temp=205.0),
+                           now=base_now, wall_epoch=base_wall)
+        # 直调 runtime 接管，避免中间夹一帧演示帧打乱去抖计时
+        server.state.runtime.set_profile_manual("closed")
+        # 第一帧开始计时，第二帧过了持续时长才确认——现场 3 秒即出结论
+        state.offline.tick(self._frame(hood_temp=205.0),
+                           now=base_now + 10, wall_epoch=base_wall + 10)
+        step = state.offline.tick(self._frame(hood_temp=205.0),
+                                  now=base_now + 20, wall_epoch=base_wall + 20)
+        hood = [v for v in step.verdicts if v.metric == "hood_temp"]
+        assert hood and hood[0].event == "fired"
+        assert "fan_on" in step.actions
+        # 收档档触发清理工单（kitchen_rules.json closed 档配置）
+        assert any(v.metric == "hood_temp" and v.ticket == "cleanup"
+                   for v in step.verdicts)
+
+    def test_auto交还排班且manual清空(self, server, admin):
+        data_of(server, "POST", "/api/profile", session=admin, profile="closed")
+        data = data_of(server, "POST", "/api/profile", session=admin,
+                       profile="auto")
+        assert data["manual"] is False
+        assert data["profile"] == data["schedule_profile"]
+        params = data_of(server, "GET", "/api/params", session=admin)
+        assert params["manual_profile"] is None
+        assert params["profile"] == params["schedule_profile"]
+
+    def test_重复切同档幂等(self, server, admin):
+        first = data_of(server, "POST", "/api/profile", session=admin,
+                        profile="prep")
+        second = data_of(server, "POST", "/api/profile", session=admin,
+                         profile="prep")
+        assert first["profile"] == second["profile"] == "prep"
+        assert len(server.state.audit.filter(action="profile.set")) >= 2
+
+    def test_配置热更新保留人工接管(self, server, admin):
+        data_of(server, "POST", "/api/profile", session=admin, profile="closed")
+        # 参数保存触发 apply_config：接管状态不许被配置下发冲掉
+        before = data_of(server, "GET", "/api/params", session=admin)
+        rule = next(row for row in before["rules"]
+                    if row["profile"] == "closed" and row["upper_bound"] is not None)
+        data_of(server, "PUT", "/api/params", session=admin,
+                rules=[{"id": rule["id"], "upper_bound": rule["upper_bound"]}])
+        params = data_of(server, "GET", "/api/params", session=admin)
+        assert params["manual_profile"] == "closed"
+        assert params["profile"] == "closed"
+
+    def test_接管中排班档位仍可观测(self, server, admin):
+        """接管后 schedule_profile 继续报「排班本该在哪档」，交接看板用。"""
+        data_of(server, "POST", "/api/profile", session=admin, profile="closed")
+        params = data_of(server, "GET", "/api/params", session=admin)
+        assert params["profile"] == "closed"
+        assert params["schedule_profile"] in ("business", "prep", "closed")
+        runtime = server.state.runtime.snapshot()
+        assert runtime["manual_profile"] == "closed"
+        assert runtime["schedule_profile"] == params["schedule_profile"]
 
 
 # =========================================================== 演示与审计

@@ -237,17 +237,31 @@ def test_expected_table_count_matches_design_doc():
 
 
 def test_design_doc_table_list_matches_code():
-    """03_数据库设计.md 里列出的表名必须与 EXPECTED_TABLES 一致，防止文档与代码脱钩。"""
-    # kitchen-system/03_设计文档/03_数据库设计.md
-    doc = migrate.MIGRATIONS_DIR.parents[2] / "03_设计文档" / "03_数据库设计.md"
-    if not doc.is_file():  # 工程目录被单独拷走时跳过
-        pytest.skip("找不到设计文档")
+    """库设计文档的表清单必须与 EXPECTED_TABLES 一致，防止文档与代码脱钩。
+
+    2026-12-01 治理裁决后，库设计的唯一现行本是代码工程侧的
+    `docs/03_数据库设计.md`（受 CI 数字守卫校验）；根目录 `03_设计文档/` 下
+    同名文件已降级为 L3 指针（superseded_by 指向现行本），仅承担证据链。
+    因此这里读现行本，而不是那个只剩几行的指针——读指针会拿到空表清单。
+    """
+    project_root = migrate.MIGRATIONS_DIR.parent  # kitchen 工程根
+    doc = project_root / "docs" / "03_数据库设计.md"
+    assert doc.is_file(), f"库设计现行本缺失：{doc}"
+
     text = doc.read_text(encoding="utf-8")
     documented = set(re.findall(r"^\| `([a-z_]+)` \|", text, flags=re.M))
     documented.discard("detector_events")  # 扩字段表，不是新建表
     assert documented == set(migrate.EXPECTED_TABLES), (
         f"文档有代码无：{sorted(documented - set(migrate.EXPECTED_TABLES))}；"
         f"代码有文档无：{sorted(set(migrate.EXPECTED_TABLES) - documented)}")
+
+    # 指针文件若随完整仓库存在，必须仍正确指向现行本（治理链路不得断）。
+    # 工程目录被单独拷走时上层没有 03_设计文档/，此时跳过这一段是预期的。
+    pointer = project_root.parents[1] / "03_设计文档" / "03_数据库设计.md"
+    if pointer.is_file():
+        pointer_text = pointer.read_text(encoding="utf-8")
+        assert "superseded_by: 02_项目代码/kitchen/docs/03_数据库设计.md" in pointer_text, (
+            "03_设计文档/03_数据库设计.md 的 superseded_by 未指向现行本，治理链路断了")
 
 
 def test_every_business_table_has_primary_key(db: sqlite3.Connection):

@@ -14,7 +14,7 @@
  * 权限：`finance.read` / `finance.write` 仅 manager。非店长看到的是提示卡，
  * 不是一堆 403 报错。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { api } from '../api/client'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
@@ -147,11 +147,12 @@ function changeEntryKind(value) {
   load()
 }
 
-/** 趋势柱高按区间内最大营业额归一，零数据时不画 0 高度以外的东西。 */
+/** 趋势柱按区间内最大营业额归一到 scaleY 分数（0.03 下限避免零柱消失）。 */
 const trendMax = computed(() => Math.max(
   1, ...(overview.value?.trend || []).map((row) => Math.max(0, row.revenue))))
-function barHeight(row) {
-  return `${Math.max(3, Math.round(Math.max(0, row.revenue) / trendMax.value * 100))}%`
+function barScale(row) {
+  const ratio = Math.max(0, row.revenue) / trendMax.value
+  return Math.max(0.03, Math.round(ratio * 100) / 100)
 }
 /**
  * 演示环境无支付链路，trend 里虽有 7 天日期但营业额全为 0。
@@ -166,17 +167,39 @@ const hasFinancialActivity = computed(() => Boolean(overview.value) && (
   Boolean(overview.value.dishes?.length) || Boolean(entries.value.length)))
 const canShowEmpty = computed(() => !stale.value && !loading.value)
 
-async function saveCost(row) {
-  const raw = window.prompt(
-    `设置「${row.name}」的标准成本（元/份）\n当前：${money(row.cost)}（${row.cost_source === 'manual' ? '手工录入' : '按售价 35% 估算'}）\n只影响之后确认的账目，历史账面不重算。`,
-    String(row.cost))
-  if (raw === null) return
-  const value = Number(raw)
+/**
+ * 标准成本：行内编辑替代 window.prompt。
+ *
+ * 原生 prompt 是阻塞式同步弹窗——不可键盘聚焦校验、无法定位到字段、样式与
+ * ConfirmDialog 体系完全割裂，触屏上还是「浏览器先弹一个自家对话框」。
+ * 行内编辑把输入框放进数据所在的那一行，Esc 取消、回车提交，错误用 toast
+ * 但输入焦点留在原地。
+ */
+const editingCostId = ref(0)
+const costDraft = ref(null)
+/** 函数 ref：v-for 内的字符串 ref 会收集成数组，函数 ref 直接拿元素本身。 */
+let costInputEl = null
+function setCostInput(el) { costInputEl = el }
+
+function startCost(row) {
+  editingCostId.value = row.dish_id
+  costDraft.value = row.cost
+  nextTick(() => costInputEl?.focus())
+}
+
+function cancelCost() {
+  editingCostId.value = 0
+  costDraft.value = null
+}
+
+async function commitCost(row) {
+  const value = Number(costDraft.value)
   if (!Number.isFinite(value) || value < 0) { toastWarn('请输入不小于 0 的金额'); return }
   busy.value = true
   try {
     await api.post('/api/finance/costs', { dish_id: row.dish_id, cost: value })
     toastOk('标准成本已保存，之后确认的账目按新成本计')
+    cancelCost()
     await load()
   } catch (err) {
     toastError(err, '保存失败')
@@ -351,7 +374,7 @@ onMounted(load)
               <div v-for="row in overview.trend" :key="row.date" class="bar-col">
                 <div class="bar-val mono">{{ row.revenue ? Number(row.revenue).toFixed(0) : '' }}</div>
                 <div class="bar-track">
-                  <div class="bar-fill" :style="{ height: barHeight(row) }"></div>
+                  <div class="bar-fill" :style="{ transform: `scaleY(${barScale(row)})` }"></div>
                 </div>
                 <div class="bar-day tiny muted">{{ row.date.slice(5) }}</div>
               </div>
@@ -445,11 +468,26 @@ onMounted(load)
               最低的排最前，优先核对这几道菜。
             </div>
             <div v-for="row in dishes.slice(0, 8)" :key="row.dish_id" class="kv-row">
-              <span class="tiny grow">{{ row.name }} <span class="muted">· 售价 {{ money(row.price) }}</span></span>
-              <span class="mono tiny">{{ money(row.cost) }}</span>
-              <span class="tag plain">{{ row.cost_source === 'manual' ? '手工' : '估算' }}</span>
-              <button v-if="canWrite" class="btn ghost sm" :disabled="busy"
-                      @click="saveCost(row)">设置</button>
+              <template v-if="editingCostId === row.dish_id">
+                <span class="tiny grow">{{ row.name }} <span class="muted">· 售价 {{ money(row.price) }} · 现口径 {{ row.cost_source === 'manual' ? '手工' : '估算 35%' }}</span></span>
+                <input
+                  :ref="setCostInput" v-model.number="costDraft" class="input sm num" type="number"
+                  min="0" step="0.01" style="width: 110px"
+                  :aria-label="`${row.name} 的标准成本（元/份）`"
+                  :disabled="busy"
+                  @keyup.enter="commitCost(row)" @keyup.esc="cancelCost"
+                />
+                <span class="tiny muted">元/份</span>
+                <button class="btn sm" :disabled="busy" @click="commitCost(row)">保存</button>
+                <button class="btn ghost sm" :disabled="busy" @click="cancelCost">取消</button>
+              </template>
+              <template v-else>
+                <span class="tiny grow">{{ row.name }} <span class="muted">· 售价 {{ money(row.price) }}</span></span>
+                <span class="mono tiny">{{ money(row.cost) }}</span>
+                <span class="tag plain">{{ row.cost_source === 'manual' ? '手工' : '估算' }}</span>
+                <button v-if="canWrite" class="btn ghost sm" :disabled="busy"
+                        @click="startCost(row)">设置</button>
+              </template>
             </div>
             <div v-if="!canWrite" class="tiny muted" style="margin-top: 8px">
               仅店长可修改标准成本。
@@ -538,7 +576,7 @@ onMounted(load)
   border: 1px solid rgba(0, 0, 0, 0.05);
   box-shadow: var(--shadow);
   display: flex; flex-direction: column; gap: 6px;
-  transition: box-shadow 160ms ease;
+  transition: box-shadow var(--dur-1) var(--ease-out);
 }
 :root[data-theme="dark"] .kpi { border-color: var(--line); }
 .kpi:hover { box-shadow: var(--shadow-lg); }
@@ -564,8 +602,12 @@ onMounted(load)
 .bar-val { font-size: var(--fs-2xs); height: 15px; color: var(--text-2); }
 .bar-track { width: 100%; flex: 1; display: flex; align-items: flex-end; }
 .bar-fill {
-  width: 100%; border-radius: 5px 5px 2px 2px;
-  background: var(--accent); opacity: .82; transition: height 240ms ease;
+  /* 柱高变化走 scaleY（origin 底部）：height transition 每帧触发布局，
+     transform 只走合成层。占满 track 高度、用缩放表达比例。 */
+  width: 100%; height: 100%; border-radius: 5px 5px 2px 2px;
+  background: var(--accent); opacity: .82;
+  transform-origin: bottom center;
+  transition: transform var(--dur-2) var(--ease-out);
 }
 .bar-day { margin-top: 6px; font-size: var(--fs-2xs); white-space: nowrap; }
 .segmented {
@@ -575,7 +617,7 @@ onMounted(load)
 .segmented button {
   border: none; background: none; color: var(--text-2); cursor: pointer;
   min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-xs); font-weight: 500;
-  transition: background 130ms ease, color 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .segmented button:hover { color: var(--text); }
 .segmented button.active {

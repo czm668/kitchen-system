@@ -98,14 +98,25 @@ const canFollowup = computed(() => can('guest.followup'))
 
 function stateOf(value) { return STATE[value] || { label: value, tone: 'plain' } }
 
+/**
+ * 证据外链/图片只放行 http(s)。`ev.url` 来自顾客提交，若被塞进
+ * `javascript:` 或 `data:` URL，直接进 href 会成为注入入口。
+ */
+function safeUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim()) ? url : ''
+}
+
 function actionText(handling) {
   return ((handling && handling.actions) || []).map((a) => a.detail || a.type).join('；')
 }
 
-async function load() {
+/** silent（轮询）不弹 toast：已有数据时静默保留旧数据，只有首屏无数据才走错误态。 */
+async function load({ silent = false } = {}) {
   const token = loadScope.begin()
-  loading.value = true
-  loadError.value = ''
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     const [stat, list, llm, qc] = await Promise.all([
       api.get('/api/guest/overview'),
@@ -119,6 +130,7 @@ async function load() {
     runs.value = (llm.runs || []).slice().reverse()
     quality.value = qc
     qa.value = qc.qa || qa.value
+    loadError.value = ''
     if (!complaints.value.some((row) => row.id === selectedId.value)) {
       selectedId.value = complaints.value.length ? complaints.value[0].id : 0
       profileScope.invalidate()
@@ -126,10 +138,13 @@ async function load() {
     }
   } catch (err) {
     if (!loadScope.isCurrent(token)) return
-    loadError.value = err.message || '客诉数据加载失败'
-    toastError(err, '客诉数据加载失败')
+    // 已有数据时静默失败：保留旧数据与当前错误横幅不覆盖布局
+    if (!silent || !overview.value) {
+      loadError.value = err.message || '客诉数据加载失败'
+      if (!silent) toastError(err, '客诉数据加载失败')
+    }
   } finally {
-    if (loadScope.isCurrent(token)) loading.value = false
+    if (loadScope.isCurrent(token) && !silent) loading.value = false
   }
   if (loadScope.isCurrent(token)) await loadProfile()
 }
@@ -410,9 +425,10 @@ onMounted(load)
             <input v-if="canReview && selected.needs_evidence" v-model="checked[ev.id]"
                    type="checkbox" />
             <span class="tag plain">{{ ev.kind }}</span>
-            <a v-if="ev.kind === 'photo' && ev.url" :href="ev.url" target="_blank"
+            <a v-if="ev.kind === 'photo' && safeUrl(ev.url)" :href="safeUrl(ev.url)" target="_blank"
+               rel="noopener noreferrer"
                class="ev-photo" title="查看原图">
-              <img :src="ev.url" alt="证据图片" width="44" height="44"
+              <img :src="safeUrl(ev.url)" alt="证据图片" width="44" height="44"
                    loading="lazy" decoding="async" />
             </a>
             <span class="tiny grow">{{ ev.content }}</span>
@@ -567,7 +583,7 @@ onMounted(load)
 
           <!-- 审批轨迹 -->
           <div class="label" style="margin-top: 16px">处理轨迹</div>
-          <div v-for="(h, i) in selected.history" :key="i" class="tiny muted">
+          <div v-for="(h, i) in selected.history" :key="`${h.time}-${h.action}-${i}`" class="tiny muted">
             {{ fmtDateTime(h.time) }} · {{ h.actor }} · {{ h.action }} → {{ h.state }}
           </div>
         </div>
@@ -610,7 +626,7 @@ onMounted(load)
             在线 {{ overview.ai.live || 0 }} · 规则 {{ overview.ai.rule || 0 }} ·
             降级 {{ overview.ai.degraded || 0 }}
           </div>
-          <div v-for="(run, i) in runs.slice(0, 8)" :key="i" class="run-row tiny">
+          <div v-for="run in runs.slice(0, 8)" :key="run.id ?? `${run.scenario}-${run.latency_ms}`" class="run-row tiny">
             <span class="mono">{{ run.scenario }}</span>
             <span class="tag plain">{{ run.mode }}</span>
             <span class="muted">{{ run.latency_ms }}ms</span>

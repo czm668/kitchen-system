@@ -22,6 +22,13 @@
 不检查"取用自旧工程 001–013"这类历史说明（口径不同）。部署 README 中明确标注的
 阶段历史快照章节保留当时数字，不作为当前口径校验。
 
+**第三层：治理守卫**（2026-12-01 启用，治理体系 L0–L3 事实分级）
+- L0（项目根 `00_当前状态.md`，仓库根的上一级）必须唯一存在、front-matter 合规
+  （status=active、effective_date 为 YYYY-MM-DD 且不超过 14 天、owner 非空）；
+- 旧入口（`00_从这里开始.md` / `00_总索引.md`）必须带 `status: superseded` 且
+  `superseded_by` 指向 L0；
+- L0 内叙述的 pytest / 总接口数字必须等于 requirements.json（L0 自己也不许漂移）。
+
 用法：
     python tools/consistency_check.py        # 只检查，不改文件
     python tools/consistency_check.py --fix  # 把 README / 矩阵数字改对（仍需人工看 diff）
@@ -33,6 +40,7 @@ import argparse
 import json
 import re
 import subprocess
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -398,6 +406,79 @@ def apply_fix_matrix(matrix: str, src: dict[str, Any]) -> str:
     return text
 
 
+# ---------------------------------------------------------------------------
+# 第三层：治理守卫（L0 入口唯一性 / 时效 / SUPERSEDED 链）
+# ---------------------------------------------------------------------------
+
+PROJECT_ROOT = ROOT.parent.parent          # kitchen-system/（仓库根的上一级）
+L0_NAME = "00_当前状态.md"
+L0_MAX_AGE_DAYS = 14
+_SUPERSEDED_ENTRIES = ("00_从这里开始.md", "00_总索引.md")
+
+
+def _front_matter(path: Path) -> tuple[dict[str, str], bool]:
+    """读取 md 文件的 YAML-ish front-matter；无 front-matter 时返回 ({}, False)。"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*\r?\n", text, re.DOTALL)
+    if not m:
+        return {}, False
+    fm: dict[str, str] = {}
+    for line in m.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            fm[key.strip()] = value.strip()
+    return fm, True
+
+
+def check_governance(src: dict[str, Any]) -> list[str]:
+    """治理守卫：L0 唯一且未过期；旧入口必须 SUPERSEDED 指向 L0；L0 叙述数字必须等于数据源。"""
+    issues: list[str] = []
+    expected_pytest = int(src["scale"]["pytest_cases"])
+    expected_endpoints = int(src["scale"]["total_endpoints"])
+
+    l0_candidates = sorted(PROJECT_ROOT.glob(L0_NAME))
+    if not l0_candidates:
+        issues.append("治理：L0 缺失（项目根无 00_当前状态.md），拒绝推断现状")
+    else:
+        if len(l0_candidates) > 1:
+            issues.append(f"治理：L0 多份并存 {[p.name for p in l0_candidates]}，现行事实不唯一")
+        l0 = l0_candidates[0]
+        fm, has_fm = _front_matter(l0)
+        if not has_fm:
+            issues.append("治理：L0 缺 front-matter（status / effective_date / owner）")
+        else:
+            if fm.get("status") != "active":
+                issues.append(f"治理：L0 status={fm.get('status')!r}，应为 'active'")
+            if not fm.get("owner"):
+                issues.append("治理：L0 缺 owner（答辩责任人）")
+            eff = fm.get("effective_date", "")
+            try:
+                age = (date.today() - date.fromisoformat(eff)).days
+                if age > L0_MAX_AGE_DAYS:
+                    issues.append(f"治理：L0 effective_date={eff} 已过期 {age} 天"
+                                  f"（上限 {L0_MAX_AGE_DAYS}），需治理员复核更新")
+            except ValueError:
+                issues.append(f"治理：L0 effective_date={eff!r} 不是 YYYY-MM-DD")
+        text = l0.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"(\d+)\s*项\s*pytest", text):
+            if int(m.group(1)) != expected_pytest:
+                issues.append(f"治理：L0 pytest 写 {m.group(1)}，应为 {expected_pytest}")
+        for m in re.finditer(r"(\d+)\s*个\s*HTTP\s*接口", text):
+            if int(m.group(1)) != expected_endpoints:
+                issues.append(f"治理：L0 总接口写 {m.group(1)}，应为 {expected_endpoints}")
+
+    for name in _SUPERSEDED_ENTRIES:
+        p = PROJECT_ROOT / name
+        if not p.is_file():
+            continue
+        fm, has_fm = _front_matter(p)
+        if not has_fm or fm.get("status") != "superseded":
+            issues.append(f"治理：{name} 未打 SUPERSEDED（缺 front-matter 或 status != superseded）")
+        elif fm.get("superseded_by") != L0_NAME:
+            issues.append(f"治理：{name} superseded_by={fm.get('superseded_by')!r}，应指向 {L0_NAME}")
+    return issues
+
+
 def check(fix: bool = False) -> int:
     src = _load_source()
     readme_path = ROOT / "README.md"
@@ -412,12 +493,14 @@ def check(fix: bool = False) -> int:
     source_issues = check_source_vs_code(src)
     doc_issues = check_docs_vs_source(src, readme, matrix)
     doc_issues.extend(check_deploy_vs_source(src, deploy_readme, compose))
+    governance_issues = check_governance(src)
 
-    if not source_issues and not doc_issues:
+    if not source_issues and not doc_issues and not governance_issues:
         s = src["scale"]
         print(f"consistency: OK (主路由={s['main_routes']}, 扩展={s['extension_routes']}, "
               f"总接口={s['total_endpoints']}, 迁移={s['migrations']:03d}, "
-              f"pytest={s['pytest_cases']}, AI场景={src['ai']['total_scenarios']})")
+              f"pytest={s['pytest_cases']}, AI场景={src['ai']['total_scenarios']}, "
+              f"治理=L0 OK)")
         return 0
 
     if source_issues:
@@ -430,10 +513,17 @@ def check(fix: bool = False) -> int:
         deploy_readme_path.write_text(fixed_deploy, encoding="utf-8")
         compose_path.write_text(fixed_compose, encoding="utf-8")
         print(f"已按数据源修正 README / 矩阵 / 部署文档的 {len(doc_issues)} 处数字，请人工检查 diff")
+        if governance_issues:
+            print("治理守卫问题不会自动修复（需治理员改 L0 / 打标）：\n"
+                  + "\n".join("  - " + i for i in governance_issues))
+            return 1
         return 0
     if doc_issues:
         print("README / 矩阵 / 部署文档与数据源漂移：\n"
               + "\n".join("  - " + i for i in doc_issues))
+    if governance_issues:
+        print("治理守卫（L0 / SUPERSEDED）漂移：\n"
+              + "\n".join("  - " + i for i in governance_issues))
     return 1
 
 

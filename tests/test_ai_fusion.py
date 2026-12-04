@@ -186,7 +186,7 @@ def test_violation_rule_maps_kind_and_never_changes_ticket():
     out = AiService(None, provider=BrokenProvider()).advise(
         "violation_explain", {"kind": "smoking", "station_id": 2, "power_cut": True})
     assert out["advice_only"] is True
-    assert "T1" in out["slot_boundary"]
+    assert "T2" in out["slot_boundary"]
     assert out["prompt_version"] == "violation-explain-proposal-v2"
     for forbidden in ("approve", "decision", "amount", "restore_power", "close_ticket"):
         assert forbidden not in out
@@ -210,6 +210,11 @@ def test_闭环1_建议绝不触发派单(tmp_path):
     """AI 给出「尽快派单」建议后，订单/工位状态零变化——建议层没有执行路径。"""
     server = make_server(tmp_path)
     lead = login(server, "lead01")          # 组长：ai.advise + order.write 都有
+    # 占满工位，让下单后的 AI 自动派单跳过，才能单独验证「建议层不写入」。
+    data_of(server, "POST", "/api/stations/occupy", session=lead,
+            station_id=1, staff_id=1)
+    data_of(server, "POST", "/api/stations/occupy", session=lead,
+            station_id=2, staff_id=3)
     order = data_of(server, "POST", "/api/orders", session=lead,
                     items=[{"code": "D-QJRS", "qty": 1}])["order"]
     item_id = order["items"][0]["id"]
@@ -235,12 +240,18 @@ def test_闭环2_确认后走既有通道执行且留痕(tmp_path):
     source=ai_hint 区分「AI 建议触发」与「手动直接派单」。"""
     server = make_server(tmp_path)
     lead = login(server, "lead01")
+    # 先占满工位使自动派单跳过，保留人工确认后经既有通道派单的验证路径。
+    data_of(server, "POST", "/api/stations/occupy", session=lead,
+            station_id=1, staff_id=1)
+    data_of(server, "POST", "/api/stations/occupy", session=lead,
+            station_id=2, staff_id=3)
     order = data_of(server, "POST", "/api/orders", session=lead,
                     items=[{"code": "D-QJRS", "qty": 1}])["order"]
     item_id = order["items"][0]["id"]
     data_of(server, "POST", "/api/ai/advise/dispatch", session=lead,
             queue=[item_id], idle_stations=[1], free_staff=[1],
             staff_pool_enabled=True)
+    data_of(server, "POST", "/api/stations/release", session=lead, station_id=1)
 
     out = data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
                   session=lead, station_id=1, source="ai_hint")

@@ -56,7 +56,7 @@
 }
 
 /* 骨架的呼吸感只在允许动效时给；reduced-motion 下 theme.css 会统一关掉动画 */
-.blk, .skel-panel, .bar { animation: skel-in 160ms ease-out both; }
+.blk, .skel-panel, .bar { animation: skel-in var(--dur-1) var(--ease-out) both; }
 @keyframes skel-in {
   from { opacity: 0; }
   to { opacity: 1; }

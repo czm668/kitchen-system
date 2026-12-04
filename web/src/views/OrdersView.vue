@@ -78,11 +78,14 @@ const shown = computed(() => {
 const idleStations = computed(() => stations.value.filter(
   (station) => station.state === 'idle'))
 
-async function load() {
+/** silent（轮询/事件刷新）只置 error/stale 不弹 toast、不碰 loading，见 TicketsView.load 注释。 */
+async function load({ silent = false } = {}) {
   const token = scope.begin()
-  loading.value = true
-  error.value = ''
-  stale.value = false
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+    stale.value = false
+  }
   try {
     const [orderData, dishData, stationData] = await Promise.all([
       api.get('/api/orders'),
@@ -103,13 +106,15 @@ async function load() {
         }
       }
     }
+    error.value = ''
+    stale.value = false
   } catch (err) {
     if (!scope.isCurrent(token)) return
     error.value = err.message || '订单加载失败'
     stale.value = loaded.value
-    toastError(err, '订单加载失败')
+    if (!silent) toastError(err, '订单加载失败')
   } finally {
-    if (scope.isCurrent(token)) loading.value = false
+    if (scope.isCurrent(token) && !silent) loading.value = false
   }
 }
 
@@ -416,7 +421,7 @@ onBeforeUnmount(() => scope.invalidate())
   cursor: pointer;
   font-size: var(--fs-xs);
   font-weight: 500;
-  transition: background 130ms ease, color 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }

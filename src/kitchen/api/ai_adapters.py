@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
+from ..process.models import ItemState
 from .actions import dispatch
 from .guest_api import GUEST_ACTIONS
 
@@ -90,9 +91,23 @@ class ApiDispatchFacts:
 
         def rows():
             for station in board.idle_stations(kind):
-                yield {"id": station.id, "code": station.code}
+                yield {"id": station.id, "code": station.code,
+                       "pending_load": self._station_load(station.id)}
 
         return rows()
+
+    def _station_load(self, station_id: int) -> int:
+        """该工位已派待上灶的子项数——候选排序用它均衡，避免全堆到 ST1。"""
+        orders = getattr(self._state, "orders", None)
+        if orders is None or not hasattr(orders, "orders"):
+            return 0
+        try:
+            return sum(1 for order in orders.orders()
+                       for item in order.items
+                       if item.state is ItemState.DISPATCHED
+                       and item.station_id == int(station_id))
+        except Exception:  # pragma: no cover - 读视图异常不能挡住派单
+            return 0
 
     def now_epoch(self) -> float:
         return float(self._state.wall_epoch())

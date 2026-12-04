@@ -103,10 +103,11 @@ def main() -> int:
         out.append(render_frame(terminal.screen_queue()))
         out.append("")
 
-    # 取第一个子项做工序演示
-    orders = terminal.snapshot.get("orders") or []
-    items = [item for order in orders for item in order.get("items", ())]
-    item_id = items[0]["id"] if items else 0
+    # 取刚下的这一单的子项做工序演示。必须从下单返回值取，不能从 terminal
+    # 快照里 items[0] 猜——make_state 开了 demo_enabled 会播种演示单，快照里
+    # 排在前面的往往是已结束的种子单，拿它去称重会报「已结束制作」400。
+    new_order = _payload["data"]["order"]
+    item_id = new_order["items"][0]["id"]
 
     # ---------------------------------------------------------- ③ 首刷拦截
     out.append(line("step", "③ 09:10 张三刷卡 → 未晨检被拦（#8 先问卷后准入）"))

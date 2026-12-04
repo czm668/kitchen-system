@@ -6,7 +6,8 @@
  * 「两个页面同一个读数不一样」——评审第一眼就会问「哪个是真的」。
  */
 
-const DASH = '—'
+/** null / undefined / NaN / 空串 一律显示破折号，**不显示 0**。 */
+export const DASH = '—'
 
 /** null / undefined / NaN / 空串 一律显示破折号，**不显示 0**。 */
 export function isBlank(value) {
@@ -88,6 +89,11 @@ export function fmtAgo(value) {
   if (diff < 60) return `${diff.toFixed(0)} 秒前`
   if (diff < 3600) return `${(diff / 60).toFixed(0)} 分钟前`
   if (diff < 86400) return `${(diff / 3600).toFixed(0)} 小时前`
+  /* 超过 10 年的「以前」只可能是坏数据（epoch 0、把秒当毫秒、
+     设备上电秒数混进时间戳字段）——显示成一段真实的时长只会制造
+     「20790 天前开单」这种鬼故事。返回破折号，让调用方走自己的
+     「未记录」文案。 */
+  if (diff > 86400 * 3650) return DASH
   return `${(diff / 86400).toFixed(0)} 天前`
 }
 

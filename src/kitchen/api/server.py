@@ -39,6 +39,10 @@
 
     python -m kitchen.api.server --port 8848 --static web/dist
 
+接真机 MQTT 遥测（关掉内置假采样，数据进同一个看板/运行时库）::
+
+    python -m kitchen.api.server --db var/runtime.db --broker 192.168.1.3:1883
+
 不带 `--static` 时只提供 API（前端用 `vite dev` 的 proxy 连过来）。
 """
 from __future__ import annotations
@@ -858,6 +862,21 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _parse_broker(addr: str) -> tuple[str, int]:
+    """解析 `host[:port]`；空地址抛 ValueError（调用方只在非空时调用）。"""
+    host, _, port_text = addr.partition(":")
+    host = host.strip() or "127.0.0.1"
+    port = int(port_text or 1883)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"broker 端口越界（1..65535）：{port}")
+    return host, port
+
+
+def _sampling_interval(broker: str) -> float:
+    """接真 broker 时把内置假采样推到极慢，避免真帧/假帧混进同一帧流。"""
+    return 3600.0 if broker.strip() else 1.0
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     import argparse
 
@@ -882,6 +901,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     parser.add_argument("--db-url", default=os.environ.get("KITCHEN_DB_URL", ""),
                         help="运行时库 URL（A18；mysql://user:pass@host:port/db）。"
                              "也可用 KITCHEN_DB_URL 环境变量；非空时优先于 --db 走 MySQL")
+    parser.add_argument("--broker", default="",
+                        help="MQTT broker 地址 host[:port]（如 192.168.1.3:1883）。"
+                             "指定后订阅固件遥测/事件帧，并自动关闭内置假数据采样；"
+                             "留空 = 沿用进程内仿真采样（既有行为）")
+    parser.add_argument("--mqtt-device-id", default="",
+                        help="网关订阅的设备 ID（默认取 AppState.device_id，"
+                             "须与固件上报的 device_id 一致）")
     parser.add_argument("--schedule", action="store_true",
                         help="开启定时任务托管（A3：留样到期扫描 + 证件每日扫描）")
     parser.add_argument("--vision-mjpeg-url",
@@ -908,6 +934,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     )
     root = Path(__file__).resolve().parents[3]
     static = (root / args.static) if not os.path.isabs(args.static) else Path(args.static)
+    # 接真 broker 时必须关掉内置采样线程：否则仿真帧和固件真帧会混进同一个
+    # 看板/运行时库，出现「假数据打架真数据」（A10 联调教训）。用一个足够大的
+    # 间隔让它实际不触发，而不是另起一个开关字段——tick_interval 本来就是
+    # 采样节奏的单一来源，不引入第二套语义。
+    # 即使同时给了 --demo，也以 broker 为准关闭假采样：真数据与仿真帧
+    # 不可共存于同一帧流（--demo 只保留演示订单播种，不影响遥测来源）。
     config = AppStateConfig(
         var_dir=Path(args.var),
         time_scale=args.time_scale,
@@ -915,6 +947,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         db_url=args.db_url or None,
         scheduler_enabled=args.schedule,
         demo_enabled=args.demo or args.seed_demo or args.time_scale != 1.0,
+        tick_interval=_sampling_interval(args.broker),
     )
     state = AppState(
         config=config,
@@ -939,9 +972,27 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
             log.info("运行时库已有 %d 条订单快照，跳过自动播种演示单"
                      "（需要就点「生成演示订单」或加 --seed-demo）", prior_orders)
     vision_runtime = None
+    mqtt_gateway = None
 
     try:
         state.start()
+        if args.broker:
+            # 真 broker 接入：topic 用 state.device_id，和固件上报的 device_id
+            # 必须一致（固件默认 kitchen-node-01，可用 --mqtt-device-id 覆盖）。
+            from ..mqtt import MqttGateway, PahoTransport
+
+            broker_host, broker_port = _parse_broker(args.broker)
+            gw_transport = PahoTransport(
+                broker_host, broker_port, client_id="kitchen-api-gateway",
+            )
+            mqtt_gateway = MqttGateway(
+                state, gw_transport,
+                device_id=args.mqtt_device_id or None,
+            )
+            mqtt_gateway.start()
+            log.info("MQTT 网关已接入：broker=%s:%d，设备=%s，"
+                     "订阅上行 telemetry/events（内置假采样已关闭）",
+                     broker_host, broker_port, mqtt_gateway.device_id)
         if bool(args.vision_mjpeg_url) != bool(args.vision_rois_json):
             raise ValueError("视觉 MJPEG 地址与 ROI 配置必须同时提供")
         if args.vision_mjpeg_url:
@@ -965,6 +1016,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         )
     except Exception:
         # 构造会起后台采样/定时器并占用资源；失败路径也必须关闭，不能泄漏线程。
+        if mqtt_gateway is not None:
+            mqtt_gateway.close()
         if vision_runtime is not None:
             vision_runtime.stop()
         state.stop()
@@ -980,6 +1033,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         log.info("收到中断，正在停止")
     finally:
         server.stop()
+        if mqtt_gateway is not None:
+            mqtt_gateway.close()
         if vision_runtime is not None:
             vision_runtime.stop()
         state.stop()

@@ -22,6 +22,7 @@
 import { onMounted, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { auth, login } from '../stores/auth'
+import { withViewTransition, applyThemeAttr } from '../utils/theme'
 
 /** 演示模式开关：构建期决定，运行期无法切换，避免生产被 query 参数打开 */
 const IS_DEMO = import.meta.env.VITE_DEMO_MODE === '1'
@@ -31,6 +32,9 @@ const password = ref('')
 const busy = ref(false)
 const localError = ref('')
 const showPwd = ref(false)
+// 模板 ref 替代 document.querySelector：类型安全，也不怕别处恰好有同名 class
+const usernameInput = ref(null)
+const submitBtn = ref(null)
 
 // 仅演示模式使用；生产构建时 rollup 会把这块静态数据摇掉
 const DEMO = IS_DEMO ? [
@@ -49,29 +53,25 @@ const dark = ref(localStorage.getItem('kitchen.theme') === 'dark')
 
 function toggleTheme() {
   dark.value = !dark.value
-  localStorage.setItem('kitchen.theme', dark.value ? 'dark' : 'light')
-  if (dark.value) document.documentElement.setAttribute('data-theme', 'dark')
-  else document.documentElement.removeAttribute('data-theme')
+  const next = dark.value ? 'dark' : 'light'
+  localStorage.setItem('kitchen.theme', next)
+  withViewTransition(() => applyThemeAttr(next))
 }
 
-/** 三条卖点仅进入演示构建；生产不显示产品宣传与权限模型。 */
-const FEATURES = IS_DEMO ? [
-  {
-    icon: 'shield',
-    title: '本地保护优先',
-    text: '燃气、超温、长时无人三条通道在设备端闭环，不排队等云端。',
-  },
-  {
-    icon: 'link',
-    title: '断网可运行',
-    text: '网络中断时保护逻辑照常执行，恢复后补齐数据，不丢一段曲线。',
-  },
-  {
-    icon: 'sliders',
-    title: '全程留痕',
-    text: '每次阈值变更、远程动作、人工复核都写审计，能追溯到人。',
-  },
-] : []
+/**
+ * 品牌墙上的「班次交接单」。
+ *
+ * 刻意不用营销文案：产品自己的运行模型就是最好的品牌墙。三行联锁仪表行
+ * 讲的是**设备端事实**（不依赖控制台登录，未登录也能如实展示），不是
+ * 实时状态——实时状态登录后在总览看，这里不冒充。
+ */
+const HANDOVER_CHANNELS = [
+  { code: 'CH1', label: '燃气阀', note: '突变保护 · 设备端闭环' },
+  { code: 'CH2', label: '排风', note: '超温联锁 · 设备端闭环' },
+  { code: 'CH3', label: '工位电', note: '双人复核 · 不得单人复位' },
+]
+const handoverDate = new Date().toLocaleDateString('zh-CN',
+  { year: 'numeric', month: '2-digit', day: '2-digit' })
 
 async function submit() {
   if (busy.value) return
@@ -98,23 +98,20 @@ function fill(item) {
   localError.value = ''
   auth.error = ''
   // 填完直接把焦点送到按钮：现场点两下就能进系统
-  document.querySelector('.login-submit')?.focus()
+  submitBtn.value?.focus()
 }
 
 onMounted(() => {
   // 焦点直接落在账号框：现场演示时少点一次是一次
-  document.querySelector('input[name=username]')?.focus()
+  usernameInput.value?.focus()
 })
 </script>
 
 <template>
   <div class="login-page" :class="{ 'is-demo': IS_DEMO }">
     <div v-if="IS_DEMO" class="demo-watermark" aria-hidden="true">演示环境 · 非生产</div>
-    <!-- ---------------------------------------------------------- 品牌墙 -->
+    <!-- ---------------------------------------------------------- 品牌墙（班次交接单） -->
     <aside class="brand-panel">
-      <div class="bp-grid" aria-hidden="true"></div>
-      <div class="bp-glow" aria-hidden="true"></div>
-
       <div class="bp-main">
         <header class="bp-top">
           <div class="bp-mark"><Icon name="brand" :size="20" /></div>
@@ -125,31 +122,23 @@ onMounted(() => {
         </header>
 
         <div v-if="IS_DEMO" class="bp-body">
-          <p class="bp-eyebrow">KITCHEN OPERATIONS CONSOLE · DEMO</p>
-          <h2 class="bp-title">让每一口灶<br />都在该在的状态里</h2>
-          <p class="bp-sub">面向连锁后厨的实时排产、三通道联锁与食安合规控制台。</p>
-
-          <ul class="bp-feats">
-            <li v-for="f in FEATURES" :key="f.title">
-              <span class="bp-ico"><Icon :name="f.icon" :size="15" /></span>
-              <div class="bp-feat-text">
-                <b>{{ f.title }}</b>
-                <p>{{ f.text }}</p>
-              </div>
+          <div class="ho-head">
+            <span class="ho-title">班次交接单</span>
+            <span class="ho-date mono">{{ handoverDate }}</span>
+          </div>
+          <ul class="ho-channels">
+            <li v-for="ch in HANDOVER_CHANNELS" :key="ch.code" class="ho-row">
+              <span class="ho-code mono">{{ ch.code }}</span>
+              <span class="ho-label">{{ ch.label }}</span>
+              <span class="ho-leader" aria-hidden="true"></span>
+              <span class="ho-note">{{ ch.note }}</span>
             </li>
           </ul>
+          <p class="ho-note-foot">
+            联锁状态为设备端事实，不依赖控制台登录；实时读数登录后在总览查看。
+          </p>
         </div>
       </div>
-
-      <!-- 设备通道仅在演示构建展示，生产登录页不暴露内部通道模型。 -->
-      <footer v-if="IS_DEMO" class="bp-foot">
-        <div class="bp-chans" aria-label="演示通道说明，非实时状态">
-          <span class="bp-chan"><Icon name="flame" :size="13" /><b>CH1</b> 燃气阀</span>
-          <span class="bp-chan"><Icon name="fan" :size="13" /><b>CH2</b> 排风</span>
-          <span class="bp-chan"><Icon name="plug" :size="13" /><b>CH3</b> 工位电</span>
-        </div>
-        <p class="bp-note">通道说明非实时状态；本地保护不依赖网络与控制台登录。</p>
-      </footer>
     </aside>
 
     <!-- ---------------------------------------------------------- 表单 -->
@@ -178,7 +167,7 @@ onMounted(() => {
           <div class="field">
             <label for="u">账号</label>
             <input
-              id="u" name="username" v-model="username" class="input"
+              id="u" ref="usernameInput" name="username" v-model="username" class="input"
               autocomplete="username" autocapitalize="none" spellcheck="false" :disabled="busy"
               required placeholder="请输入账号"
             />
@@ -209,7 +198,7 @@ onMounted(() => {
             <span>{{ localError || auth.error }}</span>
           </p>
 
-          <button class="btn primary block login-submit" type="submit" :disabled="busy">
+          <button ref="submitBtn" class="btn primary block login-submit" type="submit" :disabled="busy">
             <span v-if="busy" class="btn-spinner" aria-hidden="true"></span>
             {{ busy ? '正在登录…' : '登录' }}
           </button>
@@ -305,33 +294,12 @@ onMounted(() => {
   min-height: 0;
 }
 
-/* 细网格：36px 一格，从左上向右下淡出。给纯色底一点「仪表台」的质感，
-   又不至于像贴了一张壁纸。 */
-.bp-grid {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-  background-size: 36px 36px;
-  -webkit-mask-image: radial-gradient(118% 105% at 24% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 84%);
-  mask-image: radial-gradient(118% 105% at 24% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 84%);
-  pointer-events: none;
-}
-/* 光晕必须**在元素内部就走完衰减**：早先写成 `at 32% 100%`，渐变中心正好落在
-   盒子下边缘，颜色还没到透明就被裁掉，屏幕上出现一条水平的硬切线。 */
-.bp-glow {
-  position: absolute;
-  z-index: -1;
-  left: -20%;
-  right: -20%;
-  top: -26%;
-  height: 94%;
-  background: radial-gradient(46% 50% at 34% 42%, rgba(10, 132, 255, 0.30), rgba(10, 132, 255, 0) 74%);
-  pointer-events: none;
-}
-
+/* ------------------------------------------------------------ 班次交接单
+   品牌墙不铺网格纹理、不打光晕、不喊口号：一张竖排的单据，mono 班次号 +
+   三行联锁仪表行（点线引导到说明），像灶台上夹着的交接本。产品自己的
+   运行模型就是品牌。
+   （旧版的 .bp-grid 网格纹理与 .bp-glow 光晕已随模板一并移除，
+   这是「检定仪表台」身份里最先砍掉的两样 AI 味装饰。） */
 .bp-top { display: flex; align-items: center; gap: 12px; }
 .bp-mark {
   width: 38px; height: 38px;
@@ -347,63 +315,48 @@ onMounted(() => {
 .bp-wordmark span { font-size: 12px; color: var(--bp-text-2); }
 
 .bp-body { max-width: 440px; }
-.bp-eyebrow {
-  margin: 0 0 14px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: rgba(122, 173, 255, 0.92);
+.ho-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bp-line);
+  margin-bottom: 4px;
 }
-.bp-title {
-  margin: 0;
-  font-size: clamp(26px, 2.35vw, 34px);
-  line-height: 1.28;
-  font-weight: 620;
-  letter-spacing: -0.018em;
-}
-.bp-sub {
-  margin: 14px 0 0;
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--bp-text-2);
-  max-width: 380px;
-}
+.ho-title { font-size: 13px; font-weight: 650; letter-spacing: 0.06em; color: var(--bp-text); }
+.ho-date { font-size: 12px; color: var(--bp-text-2); letter-spacing: 0.04em; }
 
-.bp-feats { list-style: none; margin: 30px 0 0; padding: 0; display: grid; gap: 16px; }
-.bp-feats li { display: flex; gap: 12px; align-items: flex-start; }
-.bp-ico {
-  width: 32px; height: 32px;
+.ho-channels { list-style: none; margin: 0; padding: 0; }
+.ho-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--bp-line);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ho-code {
   flex: none;
-  border-radius: 9px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--bp-fill);
-  border: 1px solid var(--bp-line);
-  color: #cfe2ff;
-}
-.bp-feat-text b { font-size: 13.5px; font-weight: 600; }
-.bp-feat-text p {
-  margin: 3px 0 0;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--bp-text-2);
-}
-
-.bp-foot { display: flex; flex-direction: column; gap: 10px; }
-.bp-chans { display: flex; flex-wrap: wrap; gap: 8px; }
-.bp-chan {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--bp-line);
-  background: var(--bp-fill);
   font-size: 12px;
-  color: var(--bp-text-2);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  /* 检定章蓝的亮档（与深色主题 --accent-ink 同源），不再用旧苹果蓝 */
+  color: #7fc2e2;
+  min-width: 34px;
 }
-.bp-chan b { color: var(--bp-text); font-weight: 600; font-size: 11px; letter-spacing: 0.03em; }
-.bp-note {
-  margin: 0;
+.ho-label { flex: none; font-weight: 600; color: var(--bp-text); }
+/* 点线引导：视线从「通道」沿虚线滑到「判据」，单据的排法 */
+.ho-leader {
+  flex: 1;
+  min-width: 24px;
+  border-bottom: 1px dotted rgba(255, 255, 255, 0.22);
+  transform: translateY(-3px);
+}
+.ho-note { flex: none; max-width: 62%; text-align: right; color: var(--bp-text-2); font-size: 12px; }
+.ho-note-foot {
+  margin: 14px 0 0;
   font-size: 12px;
   line-height: 1.6;
   color: rgba(192, 198, 210, 0.88);
@@ -438,7 +391,7 @@ onMounted(() => {
   background: var(--panel);
   color: var(--text-2);
   cursor: pointer;
-  transition: color 130ms ease, border-color 130ms ease, background 130ms ease;
+  transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 .theme-toggle:hover { color: var(--text); border-color: var(--line-strong); }
 
@@ -502,7 +455,7 @@ onMounted(() => {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  transition: background 130ms ease, color 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .pwd-toggle:hover { background: var(--panel-2); color: var(--text-2); }
 .pwd-toggle[disabled] { opacity: 0.4; cursor: not-allowed; }
@@ -577,7 +530,7 @@ onMounted(() => {
   background: none;
   cursor: pointer;
   text-align: left;
-  transition: background 130ms ease, box-shadow 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
 .demo-row + .demo-row { border-top: 1px solid var(--line); }
 /* hover 用投影浮起，键盘焦点必须另给焦点环：两条规则合写会让 Tab 过来时只剩
@@ -609,8 +562,7 @@ onMounted(() => {
   .login-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .brand-panel { padding: 18px 24px; border-right: none; }
   .bp-main { flex: none; gap: 0; }
-  .bp-body, .bp-foot, .bp-grid { display: none; }
-  .bp-glow { top: -160%; height: 340%; opacity: 0.42; }
+  .bp-body { display: none; }
   .form-panel { align-items: center; padding: 40px 24px 48px; }
 }
 

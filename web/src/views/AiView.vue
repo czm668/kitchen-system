@@ -6,6 +6,7 @@ import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
+import { registerDirtyGuard, snapshot } from '../utils/dirtyDraft'
 
 const loading = ref(true)
 const overview = ref({ provider: {}, scenarios: [], totals: {} })
@@ -51,12 +52,23 @@ const canUndo = computed(() => execution.value.rollback_of && !rolledBack.value 
 
 const config = ref(null)
 const form = ref({ mode: 'rule', api_key: '', base_url: 'https://api.deepseek.com',
-  model: 'deepseek-chat', scenario_rollout: {} })
+  model: 'deepseek-chat', auto_confirm_t2: false, require_human_t2: false, scenario_rollout: {} })
 const preview = ref(null)
 const probe = ref(null)
 const configBusy = ref(false)
 const baselineForm = ref({ shift_id: '', observed_at: '', staff_count: null,
   human_interventions: null, proposals: null, open_tickets: null })
+
+/**
+ * Provider 配置表单的脏草稿守卫（与 Recipes/ControlView 同一约定）。
+ * 用「当前表单快照 ≠ 载入时快照」判脏，程序化回填不会误报；改了一半切页
+ * 或关标签会被拦下来确认，不再静默丢失。
+ */
+let savedConfigSnapshot = ''
+let unregisterConfigGuard = null
+function isConfigDirty() {
+  return Boolean(savedConfigSnapshot) && snapshot(form.value) !== savedConfigSnapshot
+}
 
 async function saveBaseline() {
   if (configBusy.value) return
@@ -166,8 +178,11 @@ async function loadConfig() {
     form.value.mode = config.value.mode
     form.value.base_url = config.value.base_url
     form.value.model = config.value.configured_model
+    form.value.auto_confirm_t2 = !!config.value.auto_confirm_t2
+    form.value.require_human_t2 = !!config.value.require_human_t2
     form.value.scenario_rollout = Object.fromEntries(sceneOptions.map(([key]) =>
       [key, config.value.scenario_rollout?.[key] ?? 100]))
+    savedConfigSnapshot = snapshot(form.value)
   } catch (err) {
     if (configScope.isCurrent(token)) toastError(err)
   }
@@ -250,9 +265,17 @@ function modeLabel(mode) { return mode === 'live' ? '在线模型' : 'OFFLINE_RU
 function pct(value) { return `${Math.round((value || 0) * 100)}%` }
 
 const clock = setInterval(() => { displayNow.value = Date.now() }, 1000)
-onMounted(async () => { await load(); if (canConfig.value) await loadConfig() })
+onMounted(async () => {
+  await load()
+  if (canConfig.value) {
+    await loadConfig()
+    unregisterConfigGuard = registerDirtyGuard(
+      isConfigDirty, 'AI Provider 配置有未保存的修改，确定放弃并离开吗？')
+  }
+})
 onUnmounted(() => {
   clearInterval(clock)
+  unregisterConfigGuard?.()
   loadScope.invalidate()
   frontlineScope.invalidate()
   configScope.invalidate()
@@ -280,7 +303,7 @@ onUnmounted(() => {
           </div>
           <div v-if="evidenceOpen" class="evidence">
             <strong>依据 / 版本 / 审计编号</strong>
-            <p v-for="(e, i) in receipt.evidence" :key="i">{{ e.text }}</p>
+            <p v-for="(e, i) in receipt.evidence" :key="`${i}-${String(e.text || '').slice(0, 24)}`">{{ e.text }}</p>
             <p>{{ receipt.advice?.prompt_version }} · {{ receipt.advice?.model }} · {{ execution.audit_id || '仅归档，无执行审计号' }}</p>
           </div>
         </template>
@@ -312,8 +335,12 @@ onUnmounted(() => {
           <label>模型<input v-model="form.model" /></label>
           <label v-for="[key, label] in sceneOptions" :key="key">{{ label }}灰度 %<input v-model.number="form.scenario_rollout[key]" type="number" min="0" max="100" step="1" /></label>
         </div>
+        <p>
+          <label><input type="checkbox" v-model="form.require_human_t2" /> 人工复核模式：派单/催菜/指派/客诉等软件动作改为需人工点确认</label><br />
+          <small>默认关闭 = 软件动作全自动执行（可在看板直接纠正）。红线只管物理/不可逆动作：关阀、断电、恢复供电、退款、结算、改阈值——这类动作从不出现在可执行动作表，任何情况下都不会被 AI 执行。需要更严格复核时才勾选此项。</small>
+        </p>
         <div class="actions"><button class="btn" :disabled="configBusy" @click="previewConfig">预览差异与出站字段</button><button class="btn" :disabled="configBusy" @click="testConfig">测试连接</button><button class="btn" :disabled="configBusy" @click="saveConfig">预检并保存</button><button class="btn ghost" :disabled="!config.rollback_available" @click="rollbackConfig">回滚上一版</button><button class="btn ghost" @click="resetProvider">人工复位</button></div>
-        <details v-if="preview" open class="evidence"><summary>保存前字段级清单（不落库）</summary><pre>{{ JSON.stringify(preview.diff, null, 2) }}</pre><ul><li v-for="(field, i) in preview.outbound_fields" :key="i">{{ field.path }}：{{ field.description }}</li></ul></details>
+        <details v-if="preview" open class="evidence"><summary>保存前字段级清单（不落库）</summary><pre>{{ JSON.stringify(preview.diff, null, 2) }}</pre><ul><li v-for="field in preview.outbound_fields" :key="field.path">{{ field.path }}：{{ field.description }}</li></ul></details>
         <p v-if="probe" :class="probe.ok ? 'ok-text' : 'danger-text'">{{ probe.state }} · {{ probe.ok ? '预检通过' : probe.error }}</p>
         <details class="evidence"><summary>录入实际上班观察基线</summary>
           <p class="muted">填上线前同口径原始计数；空表不代表零，禁止填演示数冒充实测。</p>
@@ -329,7 +356,7 @@ onUnmounted(() => {
         </details>
       </details>
 
-      <details class="panel secondary"><summary>场景价签、运行状态与审计</summary><label>首屏场景<select v-model="scene" @change="loadFrontline"><option v-for="[key, label] in sceneOptions" :key="key" :value="key">{{ label }}</option></select></label><label v-if="scene === 'compliance_qa'">核查项<input v-model="question" placeholder="留样 / 消毒 / 健康证" /></label><label v-if="scene === 'violation_explain'">工位<input v-model="stationId" type="number" min="1" /></label><div class="scenario-grid"><div v-for="s in overview.scenarios" :key="s.scenario" class="scenario"><b>{{ s.title }}</b><span>{{ s.slot_boundary }}</span><small>{{ s.prompt_version }} · 在线 {{ s.live }} / 规则 {{ s.rule }}</small></div></div><div v-for="(r, i) in runs" :key="i" class="run"><span>{{ r.scenario }}</span><span>{{ r.prompt_version }}</span><span>{{ r.status }}</span><span>{{ r.latency_ms }}ms</span></div></details>
+      <details class="panel secondary"><summary>场景价签、运行状态与审计</summary><label>首屏场景<select v-model="scene" @change="loadFrontline"><option v-for="[key, label] in sceneOptions" :key="key" :value="key">{{ label }}</option></select></label><label v-if="scene === 'compliance_qa'">核查项<input v-model="question" placeholder="留样 / 消毒 / 健康证" /></label><label v-if="scene === 'violation_explain'">工位<input v-model="stationId" type="number" min="1" /></label><div class="scenario-grid"><div v-for="s in overview.scenarios" :key="s.scenario" class="scenario"><b>{{ s.title }}</b><span>{{ s.slot_boundary }}</span><small>{{ s.prompt_version }} · 在线 {{ s.live }} / 规则 {{ s.rule }}</small></div></div><div v-for="r in runs" :key="r.id ?? `${r.scenario}-${r.created_at ?? r.latency_ms}`" class="run"><span>{{ r.scenario }}</span><span>{{ r.prompt_version }}</span><span>{{ r.status }}</span><span>{{ r.latency_ms }}ms</span></div></details>
     </template>
   </div>
 </template>

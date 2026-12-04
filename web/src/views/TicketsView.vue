@@ -58,6 +58,7 @@ const TYPE_LABEL = {
   unattended: '长时无人',
   gas_disposal: '燃气处置',
   cleanup: '清理',
+  capability_degraded: '能力降级',
 }
 const LEVEL_LABEL = { 1: '提示', 2: '警告', 3: '严重' }
 
@@ -140,23 +141,34 @@ function closable(row) {
   return typeof row.id === 'number' || String(row.id).startsWith('rule-')
 }
 
-async function load() {
+/**
+ * `silent`：由 useLiveRefresh 的兜底轮询/事件刷新调用（每 30s 一次）。
+ * 静默轮询失败时只置 error/stale——页面顶部出现「数据已过期」横幅，
+ * **不弹 toast**：断网时每 30 秒弹一条「加载失败」会把 toast 宿主刷成瀑布，
+ * 用户唯一的可用信息（旧数据）反而被挡住。手动刷新（silent=false）才 toast。
+ */
+async function load({ silent = false } = {}) {
   const token = scope.begin()
-  loading.value = true
-  error.value = ''
-  stale.value = false
+  if (!silent) loading.value = true
+  if (!silent) {
+    error.value = ''
+    stale.value = false
+  }
   try {
     const data = await api.get('/api/tickets')
     if (!scope.isCurrent(token)) return
     tickets.value = data.tickets || []
     loaded.value = true
+    error.value = ''
+    stale.value = false
   } catch (err) {
     if (!scope.isCurrent(token)) return
     error.value = err.message || '工单加载失败'
     stale.value = loaded.value
-    toastError(err, '工单加载失败')
+    if (!silent) toastError(err, '工单加载失败')
   } finally {
-    if (scope.isCurrent(token)) loading.value = false
+    // 静默轮询不碰 loading：手动刷新进行中时不被轮询提前关掉
+    if (scope.isCurrent(token) && !silent) loading.value = false
   }
 }
 
@@ -273,7 +285,7 @@ onMounted(load)
                 <td colspan="6">
                   <div class="group-line">
                     <div class="grow">
-                      <strong>{{ row.metric }} · {{ row.children.length }} 条同类传感器故障</strong>
+                      <strong>{{ row.metric_label || row.metric }} · {{ row.children.length }} 条同类传感器故障</strong>
                       <div class="tiny muted">已合并展示，原始工单与逐条操作仍保留</div>
                     </div>
                     <span class="tag" :class="row.overdue ? 'danger' : ((row.level || 1) >= 2 ? 'danger' : 'warn')">
@@ -298,7 +310,8 @@ onMounted(load)
               </td>
               <td data-label="内容">
                 <div class="pre-wrap">{{ row.message || row.detail || '—' }}</div>
-                <div v-if="row.metric" class="tiny muted mono">指标 {{ row.metric }}</div>
+                <div v-if="row.metric_label" class="tiny muted">指标 {{ row.metric_label }}</div>
+                <div v-else-if="row.metric" class="tiny muted mono">指标 {{ row.metric }}</div>
                 <div v-if="row.forbid_outbound" class="tiny" style="color: var(--danger)">
                   已阻止出库
                 </div>
@@ -345,7 +358,7 @@ onMounted(load)
       :open="!!closeTarget"
       title="关闭工单"
       :target="closeTarget ? `#${closeTarget.id} ${closeTarget.message || ''}` : ''"
-      description="关单表示现场已处置完毕。故障不会自动关单，因为「自动关了」会让记录里看不出这次故障发生过。"
+      description="关单表示现场已处置完毕。故障不会自动关单，因为「自动关了」会让记录里看不出这次故障发生过。已由他人接单处置的工单，须由另一人复核关单（处置与复核不得为同一人）。"
       :phrase="closeTarget ? `关单 #${closeTarget.id}` : ''"
       confirm-text="确认关单"
       :busy="busy === String(closeTarget?.id)"
@@ -383,7 +396,7 @@ onMounted(load)
   font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
-  transition: background 130ms ease, color 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }

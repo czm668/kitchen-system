@@ -273,12 +273,22 @@ def build_degrade(
 
 
 def _metric_label(item: Mapping[str, Any] | Any) -> str:
-    """故障项 → 给人看的短名（`SensorFault` 与已展平的 dict 都吃）。"""
+    """故障项 → 给人看的短名（`SensorFault` 与已展平的 dict 都吃）。
+
+    键名先换成中文名（freezer_temp → 冷冻温度）：降级能力清单是给现场
+    看的，原始键名只保留在机器字段里。
+    """
+    from ..telemetry import METRIC_META
+
+    def zh(key: str) -> str:
+        meta = METRIC_META.get(key)
+        return str(meta["label"]) if meta else key
+
     if isinstance(item, Mapping):
-        metric = str(item.get("metric") or item.get("key") or "?")
+        metric = zh(str(item.get("metric") or item.get("key") or "?"))
         label = item.get("label")
         return f"{metric}（{label}）" if label else metric
-    metric = getattr(item, "metric", "?")
+    metric = zh(str(getattr(item, "metric", "?")))
     kind = getattr(item, "kind", None)
     return f"{metric}（{getattr(kind, 'label', '故障')}）"
 

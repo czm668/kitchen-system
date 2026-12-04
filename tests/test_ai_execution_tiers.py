@@ -145,7 +145,9 @@ def test_compliance_creates_remediation_ticket_for_real_gap(monkeypatch):
         opened = state.rule_tickets.tickets()
         assert len(opened) == 1
         assert "留样" in opened[0].message
-        assert any(e.action == "ai.compliance_qa_execute" and e.source == "ai_hint"
+        assert any(e.action in ("ai.compliance_qa_execute",
+                                "ai.compliance_qa_auto_execute")
+                   and e.source == "ai_hint"
                    for e in state.audit.entries())
 
 
@@ -243,21 +245,20 @@ def test_violation_creates_recheck_ticket_from_real_ticket(monkeypatch):
 
 
 # ---------------------------------------------------------------- T2 执行
-def test_urge_and_assign_have_no_safe_inverse_and_need_confirmation():
-    """assign/urge 无 unack/unurge 受控通道：必须 T2 + 确认 + 目标域权限。
+def test_urge_and_assign_are_software_actions_not_physical_red_line():
+    """assign/urge 是纯软件状态变更（可在看板人工纠正），不属物理红线。
 
-    绝不登记成可自动执行 + 30s 撤回——那只会记 rolled_back 假成功，
-    而工单仍 acknowledged、urge_count 仍 +1，原状态并未恢复。
+    默认自动执行，但因为没有 unack/unurge 无损逆操作，不提供 30s 假撤回窗口；
+    权限校验仍在 execute_proposal 按目标域强制。物理/不可逆动作不在动作表内。
     """
     from kitchen.ai.policy import decide_policy
 
     for kind, perm in (("assign_ticket", "ticket.write"), ("urge_item", "order.write")):
         spec = ACTION_REGISTRY[kind]
         assert spec.price_tag == "T2", kind
-        assert spec.needs_confirm is True, kind
         assert spec.permission == perm, kind
 
-    # 含 assign 的混案：未确认 -> NEED_HUMAN，无撤回窗口、无 proposal_digest。
+    # 含 assign 的混案：默认自动执行，无撤回窗口、无 proposal_digest。
     proposal = {
         "evidence_refs": ["e1"],
         "actions": [{"type": "open_ticket", "metric": "m", "rule_id": "r"},
@@ -265,9 +266,13 @@ def test_urge_and_assign_have_no_safe_inverse_and_need_confirmation():
     }
     pol = decide_policy("anomaly_explain", {"category": "燃气"}, proposal, {},
                         confirmed=False)
-    assert pol["policy_decision"] == "NEED_HUMAN"
+    assert pol["policy_decision"] == "ALLOW"
     assert pol["price_tag"] == "T2"
     assert pol["rollback_ttl_s"] == 0 and pol["proposal_digest"] == ""
+    # 人工复核模式打开时仍可退回确认。
+    pol_review = decide_policy("anomaly_explain", {"category": "燃气"}, proposal, {},
+                               confirmed=False, require_human_t2=True)
+    assert pol_review["policy_decision"] == "NEED_HUMAN"
 
     # 纯 open_ticket 案才保留 T1 的 30s 撤回窗口。
     pure = {"evidence_refs": ["e1"],
@@ -279,41 +284,42 @@ def test_urge_and_assign_have_no_safe_inverse_and_need_confirmation():
     assert pol_open["rollback_ttl_s"] == 30 and pol_open["proposal_digest"]
 
 
-def test_urge_without_confirmation_leaves_urge_count_unchanged():
-    """派单场景离线兜底含 urge 时，未确认不得累加催菜数。"""
-    with tempfile.TemporaryDirectory() as d:
-        state = make_state(Path(d))
-        order = state.orders.place_order(items=[(1, 1)])
-        iid = order.items[0].id
-        before = state.orders.item(iid)[1].urge_count
-        session = force_session("lead-1", "lead")
-        out = scene_act(state, "dispatch_hint", session=session)
-        # 派单兜底为 dispatch_item(T2)：未确认零写入。
-        assert out["execution"]["pending_confirmation"] is True
-        assert state.orders.item(iid)[1].urge_count == before
-
-
-def test_dispatch_without_confirmation_writes_nothing():
+def test_urge_auto_executes_in_default_mode():
+    """默认模式：软件动作（含催菜）自动执行，无需人工确认。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
         order = state.orders.place_order(items=[(1, 1)])
         iid = order.items[0].id
         session = force_session("lead-1", "lead")
         out = scene_act(state, "dispatch_hint", session=session)
-        assert out["execution"]["pending_confirmation"] is True
-        assert out["execution"]["executed"] is False
-        assert state.orders.item(iid)[1].state.value == "pending"
+        ex = out["execution"]
+        assert ex.get("pending_confirmation") is not True
+        assert ex["auto_executed_by_policy"] is True
+        # 派单兜底动作是 dispatch_item：自动执行后订单进入 dispatched。
+        assert state.orders.item(iid)[1].state.value == "dispatched"
 
 
-def test_dispatch_after_confirmation_goes_through_existing_channel():
+def test_dispatch_auto_executes_in_default_mode():
+    """默认模式：派单是软件动作，自动经既有通道执行。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
         order = state.orders.place_order(items=[(1, 1)])
         iid = order.items[0].id
         session = force_session("lead-1", "lead")
-        preview = scene_act(state, "dispatch_hint", session=session)
-        assert preview["execution"]["pending_confirmation"] is True
-        out = scene_act(state, "dispatch_hint", session=session, confirmed=True)
+        out = scene_act(state, "dispatch_hint", session=session)
+        ex = out["execution"]
+        assert ex.get("pending_confirmation") is not True
+        assert ex["executed"] is True
+        assert state.orders.item(iid)[1].state.value == "dispatched"
+
+
+def test_dispatch_goes_through_existing_channel():
+    with tempfile.TemporaryDirectory() as d:
+        state = make_state(Path(d))
+        order = state.orders.place_order(items=[(1, 1)])
+        iid = order.items[0].id
+        session = force_session("lead-1", "lead")
+        out = scene_act(state, "dispatch_hint", session=session)
         ex = out["execution"]
         assert ex["verified"] is True and ex["executed"] is True
         assert ex["actions"][0]["result"] == "dispatched"
@@ -322,14 +328,13 @@ def test_dispatch_after_confirmation_goes_through_existing_channel():
                    for e in state.audit.entries())
 
 
-def test_dispatch_requires_target_domain_permission_even_when_confirmed():
+def test_dispatch_requires_target_domain_permission_in_auto_mode():
+    """自动执行不等于越权：viewer 无 order.write，仍必须被挡住、零写入。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
         state.orders.place_order(items=[(1, 1)])
         viewer = force_session("watch", "viewer")
-        preview = scene_act(state, "dispatch_hint", session=viewer)
-        assert preview["execution"]["pending_confirmation"] is True
-        out = scene_act(state, "dispatch_hint", session=viewer, confirmed=True)
+        out = scene_act(state, "dispatch_hint", session=viewer)
         ex = out["execution"]
         assert ex["actions"][0]["result"] == "blocked"
         assert "order.write" in ex["actions"][0]["error"]
@@ -400,7 +405,7 @@ def test_hallucinated_compliance_check_key_is_rejected():
 
 
 # ---------------------------------------------------------------- HTTP 边界
-def test_act_route_enforces_permission_and_confirmation():
+def test_act_route_enforces_permission_and_auto_executes():
     with tempfile.TemporaryDirectory() as d:
         server = make_server(Path(d))
         server.state.orders.place_order(items=[(1, 1)])
@@ -411,17 +416,11 @@ def test_act_route_enforces_permission_and_confirmation():
             "POST", "/api/ai/act/dispatch_hint", data={}, session=viewer)
         assert status in (401, 403)
 
+        # lead 有 order.write：默认自动执行，无需确认。
         status, body = server.router.call(
             "POST", "/api/ai/act/dispatch_hint", data={}, session=lead)
         assert status == 200
-        assert body["data"]["execution"]["pending_confirmation"] is True
-        assert server.state.orders.item(1)[1].state.value == "pending"
-
-        status, body = server.router.call(
-            "POST", "/api/ai/act/dispatch_hint",
-            data={"confirmed": True, "manual_confirmed": True,
-                  "station_id": 999}, session=lead)
-        assert status == 200
+        assert body["data"]["execution"]["auto_executed_by_policy"] is True
         assert server.state.orders.item(1)[1].state.value == "dispatched"
 
 
@@ -456,24 +455,18 @@ def test_act_route_ignores_forged_facts_in_body():
         session = force_session("lead-1", "lead")
         forged = {"queue": [{"item_id": 999}], "dispatch_candidates": [
             {"item_id": 999, "station_id": 999}]}
-        status, preview = server.router.call(
-            "POST", "/api/ai/act/dispatch_hint",
-            data=forged, session=session)
-        assert status == 200
-        assert preview["data"]["execution"]["pending_confirmation"] is True
-
+        # 请求体里的伪造 facts 被忽略：后端从真实运行态取数并自动执行。
         status, body = server.router.call(
             "POST", "/api/ai/act/dispatch_hint",
-            data={**forged, "confirmed": True, "manual_confirmed": True},
-            session=session)
+            data=forged, session=session)
         assert status == 200
         digest = body["data"]["facts_digest"]
         assert all(row["item_id"] != 999 for row in digest["candidates"])
         assert body["data"]["execution"]["actions"][0]["item_id"] == 1
 
 
-def test_act_route_json_false_keeps_t2_pending_with_zero_writes():
-    """真正的 JSON false 是合法布尔值，但双确认不成立，必须零动作零工单。"""
+def test_act_route_json_false_still_auto_executes_in_default_mode():
+    """JSON false 是合法布尔；默认自动模式下不影响软件动作的自动执行。"""
     with tempfile.TemporaryDirectory() as d:
         server = make_server(Path(d))
         server.state.orders.place_order(items=[(1, 1)])
@@ -483,9 +476,9 @@ def test_act_route_json_false_keeps_t2_pending_with_zero_writes():
             data={"confirmed": False, "manual_confirmed": False}, session=session)
         assert status == 200
         execution = body["data"]["execution"]
-        assert execution["pending_confirmation"] is True
-        assert execution["actions"] == [] and execution["tickets"] == []
-        assert server.state.orders.item(1)[1].state.value == "pending"
+        assert execution.get("pending_confirmation") is not True
+        assert execution["auto_executed_by_policy"] is True
+        assert server.state.orders.item(1)[1].state.value == "dispatched"
         assert not server.state.rule_tickets.tickets()
 
 

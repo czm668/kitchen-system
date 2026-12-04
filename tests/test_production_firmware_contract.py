@@ -163,14 +163,35 @@ def test_qos1_uplink_waits_for_matching_puback_without_retain() -> None:
     assert "packet[2] != static_cast<uint8_t>(messageId >> 8)" in publisher
     assert "packet[3] != static_cast<uint8_t>(messageId)" in publisher
     assert "WiFiClient uplinkClient" in production
-    assert "client.connect(MQTT_BROKER, MQTT_PORT, 50)" in production
+    # 2026-12-03 真机破案：50ms TCP 超时几乎必失败且静默重试，改为 10s；
+    # keepalive 0 -> 30s（断链后 broker 才能及时清理会话）。真机证据
+    # var/uplink_final_20261203.log（connTry=1 / sent=177 / ackOk=177）。
+    assert "client.connect(MQTT_BROKER, MQTT_PORT, 10000)" in production
+    assert "0x00, 0x1E" in publisher
     assert "connectAttempted && now - lastConnectAttemptMs < 5000" in production
     assert "offlineQueue.flush(uplink)" in production
     assert "void uplinkTask(void *)" in production
-    assert 'xTaskCreatePinnedToCore(uplinkTask, "uplink", 4096, nullptr, 1, nullptr, 0)' in production
+    assert 'xTaskCreatePinnedToCore(uplinkTask, "uplink", 8192, nullptr, 1, nullptr, 0)' in production
     assert "xSemaphoreTake(queueAccessMux, 0)" in production
     assert "enqueueOffline(\"telemetry\", payload, false)" in production
     assert "envelope, 1)" not in flush
+
+
+def test_uplink_task_stack_covers_flush_peak_usage() -> None:
+    """flush() 在 uplink 任务栈上同时存在 QueueRecord 与 envelope 各 512+160 字节，
+    另有 readRecord() 内多个 String 临时量与 snprintf 开销。真机实测：栈 4096 字时
+    Core 0 'Stack canary watchpoint triggered (uplink)' 周期性崩溃重启（120s 内 12 次）。
+    本断言是红绿回归：旧栈值必失败，并覆盖 flush 栈预算的构成要素。"""
+    production = source()
+    flush = production[production.index("bool flush(Qos1Publisher"):production.index("uint16_t pending()")]
+    assert "QueueRecord record;" in flush
+    assert "readRecord(logicalIndex(0), record)" in flush
+    assert re.search(r"char envelope\[QUEUE_PAYLOAD_CAPACITY\s*\+\s*160\]", flush)
+    match = re.search(r'xTaskCreatePinnedToCore\(uplinkTask,\s*"uplink",\s*(\d+),', production)
+    assert match, "uplink task creation not found"
+    assert int(match.group(1)) >= 8192, (
+        f"uplink task stack {match.group(1)} words is below the flush() peak budget; "
+        "this value caused Core 0 stack-canary crashes on real hardware")
 
 
 def test_qos1_publish_puts_packet_identifier_before_raw_payload() -> None:
@@ -189,14 +210,20 @@ def test_qos1_connect_counts_credential_length_prefixes() -> None:
     production = source()
     publisher = production[production.index("class Qos1Publisher"):production.index("Qos1Publisher uplink")]
     connect = publisher[publisher.index("bool connect()"):]
-    assert "if (hasPass && !hasUser) return false" in connect
+    # 拒绝路径现走 ULOG 埋点块（语义不变：有密码无用户必须拒绝）
+    assert "if (hasPass && !hasUser)" in connect
+    assert "if (!client.connect(MQTT_BROKER, MQTT_PORT, 10000))" in connect
     assert "(hasUser ? strlen(MQTT_USERNAME) + 2 : 0)" in connect
     assert "(hasPass ? strlen(MQTT_PASSWORD) + 2 : 0)" in connect
 
 
 def test_queue_envelope_keeps_gateway_fields_at_top_level() -> None:
     production = source()
-    assert '"{\\"device_id\\":\\"%s\\",\\"seq\\":%u,%s}"' in production
+    # 2026-12-03 真机破案：payload+1 自闭合，格式串结尾多一个 '}' 使整帧
+    # JSON 非法、被网关 transport 静默丢弃（PUBACK 正常但看板零入库）。
+    # 契约反向钉死：正确格式必须在，带毒变体不得回来。
+    assert '"{\\"device_id\\":\\"%s\\",\\"seq\\":%u,%s"' in production
+    assert '\\"seq\\":%u,%s}"' not in production
     assert '"payload":%s' not in production
     assert 'enqueueOffline("telemetry", payload, false)' in production
 
@@ -406,13 +433,19 @@ def test_verified_sensor_fixes_are_preserved() -> None:
     assert "(raw & 0x0003) != 0" in production
     assert "HX711_TARE_RAW = -38279.3f" in production
     assert "HX711_COUNTS_PER_GRAM = 205.563f" in production
+    # 2026-12-03 用户拍板"固件空载置零"：±20g 容差带内负值归零（实测空载
+    # 漂移 -2.6~-3.0g）；带外负值保留上报不掩盖真故障。weight_g=0.0 已入库。
+    assert "HX711_ZERO_BAND_GRAMS = 20.0f" in production
     assert "hx711.getLastError() != HX711_OK || raw == 0.0f" in production
 
 
 def test_unverified_sensors_and_gpio48_are_disabled_by_default() -> None:
     production = source()
     example = (FIRMWARE.parent / "secrets.h.example").read_text(encoding="utf-8")
-    assert "#define MQ2_ENABLED 0" in production
+    # MQ-2 已于 2026-12-03 完成 60s 基线标定（median=76）并真机发布验证
+    # （gas_level=0.011 稳定入库），出厂码置 1；secrets.h.example 作为
+    # 新设备模板仍默认 0，待各自标定后再开。
+    assert "#define MQ2_ENABLED 1" in production
     assert "#define BUZZER_ENABLED 0" in production
     assert "#define MQ2_ENABLED 0" in example
     assert "#define BUZZER_ENABLED 0" in example

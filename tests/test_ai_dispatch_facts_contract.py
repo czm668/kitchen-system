@@ -84,17 +84,23 @@ def test_dispatch_facts_exact_port_snapshot_without_app_state():
         ],
         "dispatch_candidates": [
             {"item_id": 2, "station_id": 21, "kind": "wok",
-             "urgency_score": 17.0, "minutes_to_due": -5.0, "urge_count": 2},
+             "urgency_score": 17.0, "minutes_to_due": -5.0, "urge_count": 2,
+             "pending_load": 0},
             {"item_id": 2, "station_id": 22, "kind": "wok",
-             "urgency_score": 17.0, "minutes_to_due": -5.0, "urge_count": 2},
+             "urgency_score": 17.0, "minutes_to_due": -5.0, "urge_count": 2,
+             "pending_load": 0},
             {"item_id": 1, "station_id": 11, "kind": "stove",
-             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1},
+             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1,
+             "pending_load": 0},
             {"item_id": 1, "station_id": 12, "kind": "stove",
-             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1},
+             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1,
+             "pending_load": 0},
             {"item_id": 1, "station_id": 13, "kind": "stove",
-             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1},
+             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1,
+             "pending_load": 0},
             {"item_id": 1, "station_id": 14, "kind": "stove",
-             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1},
+             "urgency_score": 4.0, "minutes_to_due": 20.0, "urge_count": 1,
+             "pending_load": 0},
         ],
         "evidence": [
             {"id": "item_1",
@@ -102,21 +108,21 @@ def test_dispatch_facts_exact_port_snapshot_without_app_state():
                      "2026-11-29T12:20:00+00:00（距交期 20.0 分钟），催菜 1 次，"
                      "优先分 4.0，空闲工位 [11, 12, 13, 14, 15]"},
             {"id": "cand_1_11",
-             "text": "候选：#1 → ST11（ST11 / stove，当前空闲，优先分 4.0）"},
+             "text": "候选：#1 → ST11（ST11 / stove，当前空闲，待上灶 0 项，优先分 4.0）"},
             {"id": "cand_1_12",
-             "text": "候选：#1 → ST12（ST12 / stove，当前空闲，优先分 4.0）"},
+             "text": "候选：#1 → ST12（ST12 / stove，当前空闲，待上灶 0 项，优先分 4.0）"},
             {"id": "cand_1_13",
-             "text": "候选：#1 → ST13（ST13 / stove，当前空闲，优先分 4.0）"},
+             "text": "候选：#1 → ST13（ST13 / stove，当前空闲，待上灶 0 项，优先分 4.0）"},
             {"id": "cand_1_14",
-             "text": "候选：#1 → ST14（ST14 / stove，当前空闲，优先分 4.0）"},
+             "text": "候选：#1 → ST14（ST14 / stove，当前空闲，待上灶 0 项，优先分 4.0）"},
             {"id": "item_2",
              "text": "待派 #2 清蒸鱼×1，要求 wok 工位，交期 "
                      "2026-11-29T11:55:00+00:00（距交期 -5.0 分钟），催菜 2 次，"
                      "优先分 17.0，空闲工位 [21, 22]"},
             {"id": "cand_2_21",
-             "text": "候选：#2 → ST21（ST21 / wok，当前空闲，优先分 17.0）"},
+             "text": "候选：#2 → ST21（ST21 / wok，当前空闲，待上灶 0 项，优先分 17.0）"},
             {"id": "cand_2_22",
-             "text": "候选：#2 → ST22（ST22 / wok，当前空闲，优先分 17.0）"},
+             "text": "候选：#2 → ST22（ST22 / wok，当前空闲，待上灶 0 项，优先分 17.0）"},
         ],
         "evidence_ids": [
             "item_1", "cand_1_11", "cand_1_12", "cand_1_13", "cand_1_14",
@@ -217,7 +223,7 @@ def test_dispatch_facts_preserve_raw_evidence_and_normalized_rows():
         "催菜 2 次，优先分 4.0，空闲工位 [7]"
     )
     assert facts["evidence"][1]["text"] == (
-        "候选：#01 → ST07（None / stove，当前空闲，优先分 4.0）"
+        "候选：#01 → ST07（None / stove，当前空闲，待上灶 0 项，优先分 4.0）"
     )
 
 
@@ -273,7 +279,7 @@ def test_api_dispatch_adapter_exposes_raw_rows_and_stations():
     }]
     assert port.order_due_at(1) == datetime(2026, 11, 29, 12, 20, 0)
     assert port.dish_station_kind(10) == "stove"
-    assert list(port.idle_stations("stove")) == [{"id": 11, "code": "ST11"}]
+    assert list(port.idle_stations("stove")) == [{"id": 11, "code": "ST11", "pending_load": 0}]
     assert port.now_epoch() == NOW
 
 

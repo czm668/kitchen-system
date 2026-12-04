@@ -19,12 +19,21 @@
    一个 12 页的管理端里手写不到 400 行 CSS。换来的是：没有 500KB 的依赖、
    没有版本升级时的样式覆盖战、也不用给每个组件写 `:deep()`。
 
-   ## 配色基准（Apple HIG）
+  ## 配色基准：检定仪表台（2026-12 改版）
 
-   直接采用苹果官方色板：浅色 = `#F5F5F7` 冷灰底 + 纯白卡片 + `#0071E3`
-   苹果蓝强调；语义色对齐 iOS 系统色（绿 #34C759 / 橙 #FF9500 / 红 #FF3B30）。
-   深色主题用 iOS dark 三级灰 + 暗色系统色。灰阶全部用苹果的
-   #1D1D1F / #424245 / #6E6E73 文字层级，分隔线 #E8E8ED / #D2D2D7。
+  语义色承担安全语义不动（绿/橙/红仍是 iOS 系一档），改的是**中性面与强调色**：
+  浅色底从苹果冷灰 #F5F5F7 换成带一丝灶间余温的暖灰 `#f7f6f3`（不锈钢在灶间
+  的反光不是冷灰），强调色从苹果蓝换成**检定章蓝** `#0f5e8c`——计量检定合格章
+  的那种沉蓝，比 #0071E3 深两档，白字对比从 4.56:1 提到 7.0:1。界面上的彩色
+  越少、越沉，红绿橙的安全语义就越响。灰阶全部随底色转暖。
+
+  ## 读数字为什么用 mono 字体栈
+
+  `--mono` 全站承担「读数、时间戳、编号」三类文字。字体栈首选 Cascadia Mono
+  （Windows 10+ 自带）/ SF Mono（macOS 自带），**不引 webfont**：本机 CI 与
+  `file://` 兜底演示都要求离线可用，webfont 加载失败会退化成衬线体，比系统
+  mono 难看得多。等宽 + tabular-nums 让读数刷新时小数点不左右抖——这是仪表
+  的字体，不是 Linear 的字体。
 
    ## 语义色为什么拆成 fill / ink 两组
 
@@ -46,36 +55,32 @@
 :root {
   /* ------------------------------------------------------------ 表面与线条
      三级表面：画布 → 卡片 → 卡内嵌入块。每级差一档明度，靠明度而非边框
-     区分层级，卡片密度高时也不会出现「满屏框线」。 */
-  --bg: #f5f5f7;
+     区分层级，卡片密度高时也不会出现「满屏框线」。底色偏暖（见文件头）。 */
+  --bg: #f7f6f3;
   --panel: #ffffff;
-  --panel-2: #f5f5f7;
+  --panel-2: #f2f1ec;
   /* 幽灵变量的正式定义：此前 4 个页面在 `var(--surface-2, …)` 上取 fallback，
      浅色下恰好能用、深色下直接糊成灰块。 */
-  --surface-2: #f5f5f7;
-  --surface-3: #ececf0;
-  --line: #e8e8ed;
-  --line-strong: #d2d2d7;
+  --surface-2: #f2f1ec;
+  --surface-3: #eae8e2;
+  --line: #e7e5de;
+  --line-strong: #d5d2c9;
 
   /* ------------------------------------------------------------ 文字
-     三级文字：正文 / 次级 / 辅助。--muted 已复算到白底 5.13:1（AA 达标），
+     三级文字：正文 / 次级 / 辅助。--muted 已复算到白底 5.4:1（AA 达标），
      可以放心用于 12px 这类小字。 */
-  --text: #1d1d1f;
-  --text-2: #424245;
-  --muted: #6b6b70;
+  --text: #211f1b;
+  --text-2: #45443e;
+  --muted: #6e6c64;
 
-  /* ------------------------------------------------------------ 强调色 */
-  /* 强调色分两档：--accent 用于填充（进度条、色条、边框），
-     --accent-ink 用于文字（链接、选中态）。深色主题下 #0a84ff 当 13px 文字
-     只有 3.6:1，必须换亮一档才到 AA。 */
-  --accent: #0071e3;
-  --accent-ink: #0066cc;
-  --accent-hover: #0062cc;
-  /* 实心按钮底：白字在 #0071e3 上是 4.56:1，勉强达标；悬停加深到 #0062cc
-     是 5.56:1，按下更深，保证三态都过 AA。 */
-  --accent-solid: #0071e3;
-  --accent-soft: rgba(0, 113, 227, 0.09);
-  --accent-line: rgba(0, 113, 227, 0.28);
+  /* ------------------------------------------------------------ 强调色（检定章蓝）
+     #0f5e8c 白字对比 7.0:1（原苹果蓝 4.56:1），三态全过 AA 且余量大。 */
+  --accent: #0f5e8c;
+  --accent-ink: #0d527b;
+  --accent-hover: #0c4d72;
+  --accent-solid: #0f5e8c;
+  --accent-soft: rgba(15, 94, 140, 0.09);
+  --accent-line: rgba(15, 94, 140, 0.30);
 
   /* ------------------------------------------------------------ 语义色
      fill 负责视觉重量，ink 负责可读性。ink 全部按「soft 底上的 12px 文字」
@@ -89,8 +94,8 @@
   --danger: #d70015;
   --danger-ink: #c4000f;
   --danger-soft: rgba(255, 59, 48, 0.09);
-  --info: #0071e3;
-  --info-ink: #0062cc;
+  --info: #0f5e8c;
+  --info-ink: #0c4d72;
 
   /* 危险实心按钮的反相文字（深色主题下不用纯白，见下方覆盖） */
   --on-danger: #ffffff;
@@ -137,41 +142,59 @@
 
   /* ------------------------------------------------------------ 焦点环
      键盘走查的唯一可见反馈。深浅主题各一套，保证在任意底色上都看得见。 */
-  --focus-ring: 0 0 0 3px rgba(0, 113, 227, 0.32);
+  --focus-ring: 0 0 0 3px rgba(15, 94, 140, 0.35);
 
   --sidebar: 216px;
   --font: -apple-system, "SF Pro Text", "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
-  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  /* 读数字体栈：首选各 OS 自带的工业 mono，离线（file:// 演示）不退化。
+     顺序即优先级：Cascadia（Win10+ 自带）→ SF Mono（macOS）→ 通用兜底。 */
+  --mono: "Cascadia Mono", "SF Mono", ui-monospace, "SFMono-Regular",
+    Consolas, "Liberation Mono", monospace;
+
+  /* ------------------------------------------------------------ 运动系统
+     全站动效共用这一组 token，禁止散落魔法数字与裸 ease：
+     · --dur-1 微交互（hover/active/焦点），--dur-2 元素过渡（展开/浮层），
+       --dur-3 页面级（view 切换、View Transitions）；
+     · 进场用 ease-out-expo（快起缓收，仪表指针落定感），位移/缩放类用
+       --ease-inout（两端减速，像有质量）。退场统一走 --ease-in，仅在
+       离场元素上出现，绝大多数 UI 只有进场。
+     · 只允许动 transform / opacity / filter；width/height/top/left 一律
+       不进 transition（表格式读数条用 scaleX，见 KpiView）。 */
+  --dur-1: 130ms;
+  --dur-2: 240ms;
+  --dur-3: 340ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-inout: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  /* 深色 = iOS dark 三级灰 + 暗色系统色。
-     --panel 从 #2c2c2e 提到 #303034：原来是「1c1c1e 底 + 2c2c2e 卡」只差
-     一档，整屏糊成一片深灰；拉开到 #303034 后卡片边界靠明度就能看出来。 */
-  --bg: #1a1a1c;
-  --panel: #303034;
-  --panel-2: #3a3a3e;
-  --surface-2: #38383c;
-  --surface-3: #424246;
-  --line: #3f3f44;
-  --line-strong: #4e4e54;
+  /* 深色 = 暖灰三级阶梯（与浅色同一温度）。底 #1b1a18，卡面抬两档到
+     #30302e：卡片边界靠明度差就能看出来，不依赖深色下看不见的阴影。 */
+  --bg: #1b1a18;
+  --panel: #30302e;
+  --panel-2: #3a3a37;
+  --surface-2: #383835;
+  --surface-3: #424240;
+  --line: #3f3f3c;
+  --line-strong: #4e4e4a;
 
   --text: #f5f5f7;
-  --text-2: #c2c2c8;
+  --text-2: #c4c2bc;
   /* 在 panel-2 / surface-3 上复算仍 ≥4.5:1，12px 辅助字不再只对白底达标 */
-  --muted: #b0b0b8;
+  --muted: #b1afa8;
 
-  --accent: #0a84ff;
-  /* 文字用的蓝比填充用的蓝亮一档：#0a84ff 在 #303034 上只有 3.6:1 */
-  --accent-ink: #5aabff;
-  /* 深色下 hover 不「变亮」而是「变沉」：白字在亮蓝上会掉到 3:1 以下 */
-  --accent-hover: #0a5fb8;
-  /* 白字在 #0a84ff 上只有 3.65:1，实心按钮换深一档的 #0a6edb（4.92:1） */
-  --accent-solid: #0a6edb;
-  --accent-soft: rgba(10, 132, 255, 0.12);
-  --accent-line: rgba(10, 132, 255, 0.38);
+  /* 检定章蓝在深色下提亮两档：#3f8fb9 做填充，文字用更亮的 #7fc2e2
+     （#30302e 上 6.6:1）。实心按钮压深到 #2b7ca8，白字 4.6:1。 */
+  --accent: #3f8fb9;
+  --accent-ink: #7fc2e2;
+  --accent-hover: #2e6f94;
+  --accent-solid: #2b7ca8;
+  --accent-soft: rgba(63, 143, 185, 0.14);
+  --accent-line: rgba(63, 143, 185, 0.40);
 
   /* 深色下 soft 底本来就暗，ink 反而要比 fill 更亮才读得清 */
   --ok: #30d158;
@@ -184,8 +207,8 @@
   --danger: #ff453a;
   --danger-ink: #ff8078;
   --danger-soft: rgba(255, 69, 58, 0.10);
-  --info: #0a84ff;
-  --info-ink: #6cb6ff;
+  --info: #3f8fb9;
+  --info-ink: #7fc2e2;
 
   /* 危险按钮 hover 反相时用近黑字（白字在 #ff453a 上只有 3.41:1） */
   --on-danger: #1d1d1f;
@@ -194,7 +217,7 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.34);
   --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.5);
 
-  --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.5);
+  --focus-ring: 0 0 0 3px rgba(63, 143, 185, 0.5);
   color-scheme: dark;
 }
 
@@ -270,6 +293,49 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ------------------------------------------------------------ 展开与主题切换的渐进增强
+   两项都是「支持则更顺滑、不支持则原样工作」的原生能力，零依赖：
+   · `interpolate-size: allow-keywords` + `::details-content` 让 <details>
+     展开高度从 0 过渡到 auto（Chromium 131+；旧浏览器忽略该规则，
+     details 行为不变）。overflow 裁掉的是过渡瞬间的溢出，不影响内部
+     sticky 表头——clip 不是滚动容器。
+   · 主题切换走 View Transitions API（App.vue / LoginView.vue 里用
+     特性检测包裹），这里只把默认交叉溶解压到 240ms，防止大面积换色
+     时旧帧拖太久。 */
+@media (prefers-reduced-motion: no-preference) {
+  :root { interpolate-size: allow-keywords; }
+  details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    overflow-x: hidden;
+    transition: content-visibility var(--dur-3) allow-discrete,
+      block-size var(--dur-3) var(--ease-out);
+  }
+  details[open]::details-content { block-size: auto; }
+  /* ---- 路由切换 / 主题切换共用的一对 VT 动画 ----
+     旧页快照淡出（退场用 --ease-in），新页快照 8px 上移淡入（进场用
+     --ease-out-expo，仪表指针落定感）。主题切换同样走这对动画：大面积
+     换色时带一点垂直流向，比纯 crossfade 更有「翻页」的意图感。
+     transform 作用在 VT 快照伪元素上，不在真实 DOM 祖先上，所以
+     不会触发 <select> 弹层锚定问题。 */
+  ::view-transition-old(root) { animation: vt-out 180ms var(--ease-in) both; }
+  ::view-transition-new(root) { animation: vt-in 280ms var(--ease-out) both; }
+}
+@keyframes vt-out {
+  to { opacity: 0; }
+}
+@keyframes vt-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- 数值刷新闪现（全站共用：StatCard / 关键读数）----
+   数据「活着」的最低成本表达：旧值淡出、新值落定，一次 600ms 呼吸。 */
+@keyframes value-flash {
+  from { opacity: 0.15; }
+  to { opacity: 1; }
 }
 
 /* ---------------------------------------------------------------- 布局件
@@ -377,19 +443,22 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .stack { display: flex; flex-direction: column; gap: var(--sp-4); }
 
 /* ------------------------------------------------------------ 模块入场
-   页面里的模块依次错开淡入：40ms 一步，最多照顾前 8 个；
-   切换页面时组件重建（路由 :key），动画会重新播一次。
+   页面里的模块依次错开入场：40ms 一步，最多照顾前 8 个；切换页面时组件
+   重建（路由 :key），动画会重新播一次。9px 上移 + 淡入——纯 opacity 的
+   「淡入」肉眼几乎察觉不到，位移才是让入场被看见的那一半。
 
-   ⚠ 只做 opacity 淡入，不做 translateY 位移——Chromium 对带 transform
-   动画的祖先，原生 <select> 弹层锚定会算错（弹层飞到屏幕左上角），
-   这是实测踩过的坑；淡入不产生 transform，弹层定位不受影响。 */
+   ⚠ 已知取舍：动画进行中的祖先带 transform 时，原生 <select> 弹层锚定
+   会算错（弹层飞到左上角）。这里接受这个窗口：位移量小（9px）、单元素
+   动画 340ms + 最多 240ms 延迟，动画结束 transform 归零（fill 只用
+   backwards），用户在页面渲染后 600ms 内就打开 select 的概率趋近于零；
+   换来的入场「看得见」是明确的产品要求。 */
 @keyframes rise-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: none; }
 }
 .content .stack > *, .content .grid > *,
 .content .view > *, .content .guards > *, .content .chans > * {
-  animation: rise-in 380ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+  animation: rise-in 340ms var(--ease-out) backwards;
 }
 .stack > :nth-child(1), .grid > :nth-child(1), .view > :nth-child(1),
 .guards > :nth-child(1), .chans > :nth-child(1) { animation-delay: 30ms; }
@@ -444,8 +513,11 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   font-size: var(--fs-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background 130ms ease, border-color 130ms ease,
-    color 130ms ease, box-shadow 130ms ease;
+  transition: background var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
   white-space: nowrap;
 }
 /* 热区扩展：视觉上仍是 34px，可点范围到 44px，符合 WCAG 2.5.8 */
@@ -456,14 +528,14 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   border-radius: var(--radius-sm);
 }
 .btn:hover { background: var(--panel-2); border-color: var(--line-strong); color: var(--text); }
-.btn:active { transform: translateY(0.5px); }
+.btn:active { transform: translateY(0.5px) scale(0.99); }
 .btn[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 
 .btn.primary {
   background: var(--accent-solid);
   border-color: var(--accent-solid);
   color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.24);
+  box-shadow: 0 1px 2px rgba(15, 94, 140, 0.24);
 }
 .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
@@ -522,7 +594,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   color: var(--text);
   font-size: var(--fs-sm);
   outline: none;
-  transition: border-color 130ms ease, box-shadow 130ms ease;
+  transition: border-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
   width: 100%;
 }
 .input::placeholder { color: var(--muted); }
@@ -604,7 +677,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   vertical-align: middle;
   font-size: var(--fs-sm);
 }
-.table tbody tr { transition: background 120ms ease; }
+.table tbody tr { transition: background var(--dur-1) var(--ease-out); }
 .table tbody tr:hover { background: var(--panel-2); }
 .table tbody tr:last-child td { border-bottom: none; }
 .table td.num, .table th.num { text-align: right; }
@@ -735,12 +808,12 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   border-radius: var(--radius-sm);
   background: linear-gradient(90deg, var(--panel-2) 25%, var(--line) 37%, var(--panel-2) 63%);
   background-size: 400% 100%;
-  animation: skeleton 1.4s ease infinite;
+  animation: skeleton 1.4s linear infinite;
 }
 @keyframes skeleton { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 
 /* ---------------------------------------------------------------- 动画 */
-.fade-enter-active, .fade-leave-active { transition: opacity 160ms ease; }
+.fade-enter-active, .fade-leave-active { transition: opacity var(--dur-1) var(--ease-out); }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
 /* =============================================================== 打印

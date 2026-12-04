@@ -191,9 +191,8 @@ def test_ai_dispatch_keeps_web_channel_and_ai_hint_source(tmp_path):
     item_id = order.items[0].id
     session = force_session("lead-1", "lead")
 
-    preview = scene_act(state, "dispatch_hint", session=session)
-    assert preview["execution"]["pending_confirmation"] is True
-    result = scene_act(state, "dispatch_hint", session=session, confirmed=True)
+    # T2 软件动作现在默认自动执行，一次调用即经既有通道派单。
+    result = scene_act(state, "dispatch_hint", session=session)
 
     assert result["execution"]["executed"] is True
     assert state.orders.item(item_id)[1].state.value == "dispatched"

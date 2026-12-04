@@ -103,7 +103,9 @@ class TestSensors:
         report = build_degrade(sensor_faults=faults, wall_epoch=TS)
         assert report.severity == "degraded"
         reason = report.capability("sensor_integrity").reason
-        assert "fridge_temp" in reason and "超量程" in reason
+        # 2026-12-03 裁决：给人看的清单用中文名（冷藏温度），原始键名只留机器字段
+        assert "冷藏温度" in reason and "超量程" in reason
+        assert "fridge_temp" not in reason
 
     def test_接受SensorFault对象(self):
         class FakeFault:
@@ -113,7 +115,8 @@ class TestSensors:
                 label = "读数卡死"
 
         report = build_degrade(sensor_faults=[FakeFault()], wall_epoch=TS)
-        assert "hood_temp" in report.capability("sensor_integrity").reason
+        reason = report.capability("sensor_integrity").reason
+        assert "排烟罩温度" in reason and "读数卡死" in reason
 
     def test_配置降级时报警能力也降级(self):
         report = build_degrade(config_degraded=True, wall_epoch=TS)

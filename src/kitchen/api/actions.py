@@ -76,6 +76,23 @@ def place_order(state, session: Session, params, body) -> dict[str, Any]:
            after={"state": order.state.value, "items": len(order.items)})
     state.emit("order", {"order_no": order.order_no, "state": order.state.value,
                          "by": session.subject})
+    # 下单后自动派单：由 AI 按实时工位忙闲与交期裁决，有空闲工位就经既有
+    # 派单通道执行，值班员不必再切到 AI 页点一次「执行」。
+    # AI 是下单的增强而非前置条件：失败只留审计，绝不让已经成功的下单回滚。
+    try:
+        from ..ai.service import scene_act
+        receipt = scene_act(state, "dispatch_hint", actor=session.subject,
+                            session=session)
+        execution = receipt.get("execution") or {}
+        _audit(state, session, "ai.auto_dispatch", target=order.order_no,
+               after={"status": execution.get("status"),
+                      "executed": bool(execution.get("executed")),
+                      "policy_decision": execution.get("policy_decision"),
+                      "price_tag": execution.get("price_tag")},
+               source="ai_hint")
+    except Exception as exc:  # noqa: BLE001 - AI 增强失败不得影响下单
+        _audit(state, session, "ai.auto_dispatch", target=order.order_no,
+               after={"error": str(exc)[:200]}, result="error", source="ai_hint")
     return {"order": _order_brief(state, order.id)}
 
 
@@ -657,6 +674,25 @@ def ack_ticket(state, session: Session, params, body) -> dict[str, Any]:
     return {"ticket": ticket.to_payload()}
 
 
+def _review_conflict(ticket, subject: str) -> str:
+    """处置与复核分离检查。返回拒绝原因，空串 = 放行。
+
+    工单被接单（acknowledged）后，接单人就是处置人；处置人自己关自己的单
+    等于自己给自己验收，食安闭环的「谁复核」就失去了意义。所以处置人关单
+    必须由另一人复核。未接单的工单没有处置人，关单人即处置人，放行但要在
+    备注里留痕（谁没走接单就关了单）。
+    """
+    if ticket is None or ticket.state != "acknowledged":
+        return ""
+    reviewer = str(getattr(ticket, "reviewer", "") or "")
+    if reviewer and reviewer == str(subject or ""):
+        return (
+            f"工单由 {reviewer} 接单处置，须由他人复核后关单"
+            "（处置与复核不得为同一人）"
+        )
+    return ""
+
+
 def close_ticket(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "ticket.write")
     note = str(body.get("note") or "").strip()
@@ -665,9 +701,17 @@ def close_ticket(state, session: Session, params, body) -> dict[str, Any]:
     ticket_id = str(params["ticket_id"])
     if ticket_id.startswith("rule-"):
         before = state.rule_tickets.ticket(int(ticket_id[5:]))
+        blocked = _review_conflict(before, session.subject)
+        if blocked:
+            raise ValueError(blocked)
         ticket = state.rule_tickets.close(
             int(ticket_id[5:]), reviewer=session.subject,
             note=note, wall_epoch=state.wall_epoch())
+        if before is not None and before.state == "open":
+            ticket = state.rule_tickets.annotate(
+                int(ticket_id[5:]),
+                f"未接单直接关单：关单人 {session.subject} 即处置人",
+                wall_epoch=state.wall_epoch())
         _audit(state, session, "ticket.close", target=f"#{ticket_id}",
                before={"state": None if before is None else before.state},
                after={"state": ticket.state}, detail=note,
@@ -675,10 +719,19 @@ def close_ticket(state, session: Session, params, body) -> dict[str, Any]:
         state.emit("ticket", {"id": ticket_id, "state": ticket.state})
         return {"ticket": ticket.to_payload()}
     before = state.health.ticket(int(ticket_id))
+    blocked = _review_conflict(before, session.subject)
+    if blocked:
+        raise ValueError(blocked)
+    # 处置说明保持用户输入原文；「未接单直接关单」另记一条独立备注，
+    # 不拼接进 note（原文要给前端与审计原样引用）。
+    unhandled = before is not None and before.state == "open"
     ticket = state.health.close(
         int(ticket_id), reviewer=session.subject,
         note=note, wall_epoch=state.wall_epoch(),
     )
+    if unhandled:
+        ticket = state.health.annotate(
+            ticket.id, f"未接单直接关单：关单人 {session.subject} 即处置人")
     _audit(state, session, "ticket.close", target=f"#{ticket_id}",
            before={"state": None if before is None else before.state},
            after={"state": ticket.state}, detail=note)
@@ -826,6 +879,109 @@ def set_time_scale(state, session: Session, params, body) -> dict[str, Any]:
     return payload
 
 
+def _tier_fire_check(state, target: str) -> dict[str, Any]:
+    """目标档位下用最新遥测预演判定：哪些判据会立即越界、哪些探头没数据。
+
+    这是「切档前告知后果」的数据源（前端弹确认框用）。直接复用
+    `Rule.matches()` 的比较语义，只做**数值对比**，不动引擎的窗口/去抖
+    状态——预演必须无副作用，切换才是唯一入口。持续类判据（duration）
+    即使当前读数越界也要保持才触发，条目里带 `duration_sec` 让前端如实转述。
+    """
+    telemetry = state.telemetry.latest()
+    would_fire: list[dict[str, Any]] = []
+    no_data: list[str] = []
+    seen_metrics: set[str] = set()
+    for rule in state.runtime.engine.get_rules():
+        if rule.profile_kind != "tier" or not rule.enabled:
+            continue
+        # profile=None 的规则是全档位规则，目标档位同样生效
+        if rule.profile is not None and rule.profile != target:
+            continue
+        metric = rule.metric
+        seen_metrics.add(metric)
+        reading = telemetry.get(metric)
+        value = reading.get("v") if reading else None
+        if value is None or (reading or {}).get("stale"):
+            continue  # 没数据的在 no_data 里统一交代
+        if rule.matches(float(value)):
+            would_fire.append({
+                "rule_id": rule.id, "metric": metric, "kind": rule.kind,
+                "level": rule.level, "value": value,
+                "upper_bound": rule.upper, "lower_bound": rule.lower,
+                "duration_sec": rule.duration_sec,
+                "actions": list(rule.actions),
+            })
+    return {
+        "would_fire": would_fire,
+        "no_data": [m for m in seen_metrics if telemetry.get(m, {}).get("v") is None
+                    or telemetry.get(m, {}).get("stale")],
+    }
+
+
+def set_profile(state, session: Session, params, body) -> dict[str, Any]:
+    """档位人工接管（POST /api/profile）。
+
+    - `dry_run=true`：只预检不切换，返回「切过去哪些判据会立即越界」；
+    - `profile="auto"`：交还排班表自动切档；
+    - 其它：立即切档并**当场重判一帧**——range/tier 类判据当场出结论、
+      当场联动排风/关阀，而不是等下一秒的采样线程；duration/window 类
+      判据仍要持续越界才触发（去抖计时不会因为切档而重置）。
+    """
+    require(session.role, "param.write")
+    raw = body.get("profile")
+    dry_run = bool(body.get("dry_run"))
+    if raw in (None, "", "auto"):
+        target: str | None = None
+    elif isinstance(raw, str) and raw.strip():
+        target = raw.strip()
+    else:
+        raise ValueError("profile 必须是档位名（business/prep/closed）或 'auto'")
+    known = state.runtime.tier_profiles()
+    if target is not None and target not in known:
+        raise ValueError(f"未知档位 {target!r}，可用：{sorted(known)}")
+    # 预演对象：auto 时算的是「排班此刻应得的档位」（接管中交还的后果预览）
+    resolved = target if target is not None else state.runtime.profile_at()
+    check = _tier_fire_check(state, resolved)
+    if dry_run:
+        return {
+            "dry_run": True,
+            "profile": target,
+            "resolved_profile": resolved,
+            "current_profile": state.runtime.engine.profile,
+            "schedule_profile": state.runtime.profile_at(),
+            **check,
+        }
+    with state._lock:
+        previous = state.runtime.set_profile_manual(target)
+        step = state.tick()
+    fired = [
+        {"rule_id": verdict.rule_id, "metric": verdict.metric,
+         "event": verdict.event, "level": verdict.level,
+         "message": verdict.message, "actions": list(verdict.actions)}
+        for verdict in step.verdicts if verdict.event != "released"
+    ]
+    payload = {
+        "dry_run": False,
+        "profile": state.runtime.engine.profile,
+        "previous": previous,
+        "manual": target is not None,
+        "schedule_profile": state.runtime.profile_at(),
+        "fired": fired,
+        "actions": list(step.actions),
+        "would_fire": check["would_fire"],
+        "no_data": check["no_data"],
+    }
+    _audit(state, session, "profile.set", target=target or "auto",
+           before={"profile": previous}, after={"profile": payload["profile"]},
+           detail="人工接管档位" if target is not None else "交还排班自动")
+    state.emit("profile", {
+        "profile": payload["profile"], "previous": previous,
+        "manual": payload["manual"], "schedule_profile": payload["schedule_profile"],
+        "by": session.subject,
+    })
+    return payload
+
+
 def set_online(state, session: Session, params, body) -> dict[str, Any]:
     require(session.role, "param.write")
     online = bool(body.get("online", True))
@@ -937,6 +1093,7 @@ ACTIONS: dict[str, Any] = {
     "trace.code": save_trace,
     "param.save": save_params,
     "param.time_scale": set_time_scale,
+    "profile.set": set_profile,
     "network.set": set_online,
     "queue.flush": flush_queue,
     "demo.seed_orders": seed_orders,

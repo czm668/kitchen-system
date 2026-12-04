@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import textwrap
@@ -39,8 +38,10 @@ def _make_item(server, session, code: str = "D-QJRS") -> int:
     order = data_of(server, "POST", "/api/orders", session=session,
                     items=[{"code": code, "qty": 1}], source="miniapp")["order"]
     item_id = order["items"][0]["id"]
-    data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
-            session=session, station_id=1)
+    # 下单后 AI 已自动派单；只在没有空闲工位、仍是 pending 时才手工派一次。
+    if order["items"][0]["state"] == "pending":
+        data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
+                session=session, station_id=1)
     # 进入 cooking 才能出餐（mark_ready 的状态机只收 cooking/pending）
     data_of(server, "POST", f"/api/orders/items/{item_id}/state",
             session=session, state="cooking")
@@ -139,10 +140,15 @@ class TestRuntimeRecovery:
             import os
             import sys
             from pathlib import Path
+
+            # 便携 Python 是 python311._pth 模式，会忽略 PYTHONPATH；
+            # src 路径由父进程作为 argv[1] 显式传入，这里注入 sys.path。
+            sys.path.insert(0, sys.argv[1])
+
             from kitchen.api.state import AppState, AppStateConfig
 
             state = AppState(config=AppStateConfig(
-                var_dir=Path(sys.argv[1]) / "var"))
+                var_dir=Path(sys.argv[2]) / "var"))
             state._runtime_flush_interval = 60
             order = state.orders.place_order(items=[("D-QJRS", 1)])
             item_id = order.items[0].id
@@ -164,12 +170,14 @@ class TestRuntimeRecovery:
             os._exit(0)
         """)
         root = Path(__file__).resolve().parents[1]
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
-            part for part in (str(root / "src"), env.get("PYTHONPATH", "")) if part)
+        # 便携 Python 的 _pth 模式忽略 PYTHONPATH，改由脚本内 sys.path.insert
+        # 注入 src（argv[1]）；tmp_path 顺延为 argv[2]。
+        # timeout=120：子进程是便携 Python 冷启动 + AppState 全量导入；全量回归
+        # 时本机还有 broker/演示服务/真机打点在跑，30s 曾被负载击穿造成批量跑
+        # flaky 而单跑必过（2026-12-04 定位），放宽到 120s 只容忍慢不掩盖失败。
         result = subprocess.run(
-            [sys.executable, "-c", script, str(tmp_path)], cwd=root, env=env,
-            capture_output=True, text=True, timeout=30, check=True)
+            [sys.executable, "-c", script, str(root / "src"), str(tmp_path)],
+            cwd=root, capture_output=True, text=True, timeout=120, check=True)
         before = json.loads(result.stdout)
         assert before["session"] is True
         assert before["occupancy"] is True

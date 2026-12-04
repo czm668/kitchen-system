@@ -92,7 +92,10 @@ export async function request(method, path, body) {
 
     if (response.status === 401) {
       setToken('')
-      listeners.forEach((fn) => fn())
+      // 一个监听者抛错不能中断其余监听者（否则 auth 清了状态、别的模块没清）
+      listeners.forEach((fn) => {
+        try { fn() } catch (err) { console.error('onUnauthorized 监听者执行失败:', err) }
+      })
       throw new ApiError(401, payload?.detail || '登录已过期，请重新登录', payload?.error)
     }
     if (!response.ok || payload?.ok === false) {

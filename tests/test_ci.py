@@ -119,6 +119,41 @@ def test_PR模板与CI关卡清单保持同步():
     assert "RL001/RL002/RL003" in template
 
 
+def test_空间预算CI分层门禁阻断高置信违规且上传报告():
+    from tools import ci
+
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: 空间预算分层门禁（高置信指标阻断）", 1)[1].split("      - name:", 1)[0]
+    upload = workflow.split("      - name: 上传空间预算报告", 1)[1].split("      - name:", 1)[0]
+    assert "if: always()" in step
+    assert "continue-on-error" not in step
+    assert "python tools/space_budget.py" in step
+    assert "--profile ci --mode auto" in step
+    assert "--output var/space-budget-ci.json" in step
+    assert "github.event.pull_request.base.sha" in step
+    assert "github.event.before" in step
+    assert 'git cat-file -e "${SPACE_BUDGET_BASE}:space-budget-baseline.json"' in step
+    assert 'git show "${SPACE_BUDGET_BASE}:space-budget-baseline.json"' in step
+    assert "--baseline var/space-budget-baseline.json" in step
+    assert "${SPACE_BUDGET_HEAD}:space-budget-baseline.json" not in step
+    assert "if: always()" in upload
+    assert "name: space-budget-ci" in upload
+    assert "path: var/space-budget-ci.json" in upload
+    assert all("space_budget.py" not in " ".join(argv) for _name, argv, _skip in ci.STAGES)
+
+
+def test_每日空间预算基线采集独立且保留30天():
+    workflow = (ROOT / ".github" / "workflows" / "space-budget-baseline.yml").read_text(encoding="utf-8")
+    assert 'cron: "0 14 * * *"' in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "--profile ci --mode baseline" in workflow
+    assert "--no-hard-gate" in workflow
+    assert "--output var/space-budget-daily.json" in workflow
+    assert "retention-days: 30" in workflow
+    assert "if: always()" in workflow
+    assert "python tools/ci.py" not in workflow
+
+
 def test_gitattributes_保留Linux脚本与视觉证据的字节约束():
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     for rule in ("*.sh text eol=lf", "*.py text eol=lf", "*.yml text eol=lf",

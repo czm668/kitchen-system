@@ -8,8 +8,6 @@ import { api, getToken, onUnauthorized, setToken } from '../api/client'
 export const auth = reactive({
   token: getToken(),
   session: null,
-  /** 是否已经尝试过用 token 换 session（避免刷新页面时闪一下登录框） */
-  ready: false,
   loading: false,
   error: '',
 })
@@ -52,7 +50,6 @@ export async function login(username, password) {
     setToken(data.token)
     auth.token = data.token
     auth.session = data.session
-    auth.ready = true
     return data
   } catch (err) {
     auth.error = err.message || '登录失败'
@@ -82,7 +79,6 @@ export async function logout() {
  */
 export async function bootstrap() {
   if (!auth.token) {
-    auth.ready = true
     return false
   }
   try {
@@ -94,7 +90,5 @@ export async function bootstrap() {
     auth.token = ''
     auth.session = null
     return false
-  } finally {
-    auth.ready = true
   }
 }

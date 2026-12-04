@@ -1,0 +1,20 @@
+{
+  "schema": "space-budget-exceptions-v1",
+  "exceptions": [
+    {
+      "path": "weights/kitchen.pt",
+      "rule": "binary_policy",
+      "kind": "standard",
+      "reason": "当前发布模型，视觉 CI 需要",
+      "owner": "chenzhiming",
+      "approver": "chenzhiming",
+      "approval": {
+        "method": "maintainer",
+        "reference": "initial-baseline"
+      },
+      "created": "2026-11-30",
+      "expires": "2027-01-31",
+      "renewal_history": []
+    }
+  ]
+}

@@ -7,13 +7,14 @@
 |---|---|---|
 | `ai.read` | 观察员及以上 | 看面板、事件账与审计 |
 | `ai.advise` | 组长及以上 | 请求 L1 判断，防脚本刷模型 |
-| `ai.execute` / `ai.confirm_t2` | 组长及以上 | 执行链 / T2 双确认 |
+| `ai.execute` / `ai.confirm_t2` | 组长及以上 | 执行链 / T2 人工复核入口（默认关） |
 | `ai.rollback` | 组长及以上 | 30 秒内撤回 T1 |
 | `ai.audit.export` | 仅店长 | 导出 AI 审计 |
 | `ai.config` | 仅店长 | 配置读取与变更；无权限连脱敏视图也不下发 |
 
 `advise` 仅产 L1 判断；`frontline` 与 `act` 由 L2 按价签决定是否写入。
-T2 必须双确认，T3 不登记。仅管理端暴露，顾客小程序与 TFT 无此路由。
+T2 默认自动执行（`require_human_t2=true` 时转人工复核），T3 不登记。
+仅管理端暴露，顾客小程序与 TFT 无此路由。
 """
 from __future__ import annotations
 
@@ -105,13 +106,13 @@ def register_ai_routes(router) -> None:
                _adviser("compliance_qa"), permission=write)
     router.add("POST", "/api/ai/advise/violation",
                _adviser("violation_explain"), permission=write)
-    # 首页零点击闭环：后端取数，T0/T1 自动，T2 才待人。
+    # 首页零点击闭环：后端取数，T0/T1/T2 默认全自动，T3 不可达。
     router.add("POST", "/api/ai/frontline", _frontline, permission=write)
     router.add("POST", "/api/ai/rollback/{proposal_hash}", _rollback,
                permission="ai.rollback")
     # 深度参与样板：不接受前端 facts，后端从真实运行态取数。
     router.add("POST", "/api/ai/advise/anomaly/act", _anomaly_act, permission=write)
-    # 通用执行闭环：T2 须 confirmed+manual_confirmed+目标域权限。
+    # 通用执行闭环：T2 默认自动（过目标域权限）；require_human_t2=true 时须确认。
     execute = "ai.execute"
     router.add("POST", "/api/ai/act/{scenario}", _scene_act, permission=execute)
 
@@ -134,7 +135,7 @@ def _scene_act(state, session, params, data) -> dict[str, Any]:
         raise ValueError(f"未知 AI 执行场景：{scenario!r}")
     payload = dict(data or {})
     confirmed = _json_bool(payload, "confirmed")
-    # T2 双确认缺一项即预览；T1 不受影响，由 L2 自动裁决。
+    # 人工复核模式下 T2 两确认缺一即预览；默认全自动，T1 不受影响。
     manual = _json_bool(payload, "manual_confirmed")
     confirmed = confirmed and manual
     kwargs = {k: payload[k] for k in (

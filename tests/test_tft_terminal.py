@@ -94,8 +94,10 @@ def _make_item(server, session, code="D-QJRS") -> int:
     order = data_of(server, "POST", "/api/orders", session=session,
                     items=[{"code": code, "qty": 1}], source="miniapp")["order"]
     item_id = order["items"][0]["id"]
-    data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
-            session=session, station_id=1)
+    # 下单后 AI 已自动派单；仍是 pending 才需要手工派。
+    if order["items"][0]["state"] == "pending":
+        data_of(server, "POST", f"/api/orders/items/{item_id}/dispatch",
+                session=session, station_id=1)
     data_of(server, "POST", f"/api/orders/items/{item_id}/state",
             session=session, state="cooking")
     return item_id

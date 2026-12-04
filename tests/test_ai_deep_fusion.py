@@ -68,6 +68,7 @@ def test_offline_closure_creates_ticket_assigns_and_audits():
     """断网也要能跑通"建单 → 指派 → 留痕"——这是答辩默认路径。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
+        state.llm_provider.set_require_human_t2(True)
         _seed_runtime(state)
         session = force_session("lead", "lead")
         preview = anomaly_act(state, actor="组长甲", session=session,
@@ -111,6 +112,7 @@ def test_t2_confirmation_rejects_a_changed_provider_proposal():
     """预览 A 后模型改口 B：确认必须失效，不能把 B 当成已审方案执行。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
+        state.llm_provider.set_require_human_t2(True)
         _seed_runtime(state)
         session = force_session("lead", "lead")
         refs = ["gas_level_peak", "hood_temp_trend", "sct_current_trend"]
@@ -148,6 +150,7 @@ def test_t2_confirmation_rejects_changed_request_context_without_writes():
     """同一方案但 points 改变，必要上下文已不同，必须重新预览。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
+        state.llm_provider.set_require_human_t2(True)
         _seed_runtime(state)
         session = force_session("lead", "lead")
         state.llm_provider.swap(_FakeLiveProvider({
@@ -172,6 +175,7 @@ def test_t2_confirmation_requires_and_accepts_exact_preview_binding():
     """无预览不能直接执行；错误 digest 被拒，精确 token/digest 才能放行。"""
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
+        state.llm_provider.set_require_human_t2(True)
         _seed_runtime(state)
         session = force_session("lead", "lead")
         state.llm_provider.swap(_FakeLiveProvider({
@@ -299,6 +303,7 @@ class _FakeLiveProvider:
 def test_online_provider_proposal_executes_after_verification():
     with tempfile.TemporaryDirectory() as d:
         state = make_state(Path(d))
+        state.llm_provider.set_require_human_t2(True)
         _seed_runtime(state)
         facts = gather_anomaly_facts(state)
         good = {
@@ -328,6 +333,7 @@ def test_act_route_requires_t2_confirmation_and_ignores_forged_body_facts():
     """含不可通逆的指派，未确认零写入；前端伪造 facts 进不来。"""
     with tempfile.TemporaryDirectory() as d:
         server = make_server(Path(d))
+        server.state.llm_provider.set_require_human_t2(True)
         _seed_runtime(server.state)
         session = force_session("lead-1", "lead")
         status, body = server.router.call(
@@ -353,6 +359,7 @@ def test_act_confirm_route_still_writes_with_explicit_confirm():
     """双确认后才走既有工单/指派通道，且不伪造 T1 撤回窗口。"""
     with tempfile.TemporaryDirectory() as d:
         server = make_server(Path(d))
+        server.state.llm_provider.set_require_human_t2(True)
         _seed_runtime(server.state)
         session = force_session("lead-1", "lead")
         status, preview = server.router.call(

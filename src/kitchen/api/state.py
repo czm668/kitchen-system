@@ -712,6 +712,39 @@ class AppState:
         for ticket in self.health.due_escalations(now=moment):
             self.health.escalate(ticket.id, now=moment)
             self._emit("fault-escalate", ticket.to_payload())
+        self._sync_degrade_ticket()
+
+    def _sync_degrade_ticket(self) -> None:
+        """降级状态 → 独立工单（capability_degraded）。
+
+        `degrade()` 只产出三端横幅，安全能力降级（视觉断、配置滞后）没有
+        工单载体：待办里看不见、没人接单、SLA 悬空。交给
+        `rule_tickets.sync_degrade` 去重——状态变化才动单，同一条降级不会
+        每秒刷一张。失败只记日志：工单同步是旁路，不能拖死采集主路径。
+
+        **节流（每 30 tick 一次）**：`_degrade()` → `vision_status()` 是
+        重计算（锁内遍历工位采样覆盖度），演示加速时一个用例 tick 数万次，
+        每 tick 都算曾让全量 pytest 从 478s 涨到 70min+（2026-12-03 实测
+        回退）。降级是分钟级事实，30 秒粒度足够；指纹机制保证不漏不重。
+        """
+        if self._ticks % 30:
+            return
+        try:
+            report = self._degrade()
+        except Exception:  # noqa: BLE001 - 旁路失败不能拖死 tick
+            log.warning("降级工单同步失败", exc_info=True)
+            return
+        unavailable = [
+            str(cap.get("label") or cap.get("key") or "?")
+            for cap in report.get("capabilities") or ()
+            if cap.get("state") != "full"
+        ]
+        self.rule_tickets.sync_degrade(
+            severity=str(report.get("severity") or "normal"),
+            headline=str(report.get("headline") or ""),
+            unavailable=unavailable,
+            wall_epoch=self.wall_epoch(),
+        )
 
     def _recover_persisted_ids(self) -> None:
         """Align all producers before the server starts accepting requests."""

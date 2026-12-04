@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import Any, Sequence
 
 from ..domain import CST
+from ..telemetry import METRIC_META
 from ..process.dispatch import FLAME_THRESHOLD
 from ..process.models import ItemState, Order, OrderItem
 from ..staff.models import MORNING_TEMP_LIMIT_C
@@ -199,6 +200,23 @@ def gantt_view(state, query: dict[str, Any]) -> dict[str, Any]:
             "flame_verified": occ.flame_verified,
         })
     rows.sort(key=lambda row: (row["station_id"], row["start_epoch"] or 0))
+    # 已派待上灶：派单只把子项标成 dispatched 并记录目标工位，并不会产生
+    # 占用会话，所以甘特图上永远看不到它。单列出来，否则「AI 已经派单了」
+    # 在看板上的表现就是「什么都没有」——这正是用户感知不到自动化的原因。
+    reservations = []
+    for order in state.orders.orders():
+        for item in order.items:
+            if item.state is not ItemState.DISPATCHED:
+                continue
+            reservations.append({
+                "item_id": item.id,
+                "station_id": item.station_id,
+                "dish": item.dish_name,
+                "order_no": order.order_no,
+                "qty": int(item.qty),
+                "state": item.state.value,
+            })
+    reservations.sort(key=lambda row: (row["station_id"] or 0, row["item_id"]))
     # 转派留痕：从订单事件里挑出「换了人」的那几条（detail.reassigned_to）
     handovers = []
     for order in state.orders.orders():
@@ -212,8 +230,12 @@ def gantt_view(state, query: dict[str, Any]) -> dict[str, Any]:
     return {
         "total": len(rows),
         "segments": rows,
+        "reservations": reservations,
+        "reserved_total": len(reservations),
         "handovers": handovers[-30:],
-        "note": "" if rows else "还没有上灶记录（派单后刷卡上灶才会出现）",
+        "note": ("" if rows else
+                 (f"已派 {len(reservations)} 项待上灶，刷卡上灶后才会出现在时间轴"
+                  if reservations else "还没有上灶记录（派单后刷卡上灶才会出现）")),
     }
 
 
@@ -574,6 +596,14 @@ def ticket_view(state, query: dict[str, Any]) -> dict[str, Any]:
     states = _split(query.get("state"))
     if states:
         rows = [row for row in rows if row.get("state") in states]
+    # 指标键 → 人话名（freezer_temp → 冷冻温度）。工单中心面向现场运维，
+    # 原始键名只留给排查（payload 的 metric 字段保留）。
+    for row in rows:
+        metric = str(row.get("metric") or "")
+        if metric:
+            meta = METRIC_META.get(metric)
+            if meta:
+                row["metric_label"] = str(meta["label"])
     rows.sort(key=lambda row: (row.get("state") == "closed", -float(row.get("level") or 0)))
     return {
         "total": len(rows),
@@ -707,6 +737,10 @@ def param_view(state, query: dict[str, Any]) -> dict[str, Any]:
         "version": config.version,
         "degraded": config.degraded,
         "profile": state.runtime.engine.profile,
+        # 人工接管状态：manual_profile 非 None 表示排班表被覆盖中，
+        # 前端据此显示「接管中」横幅与「恢复排班自动」入口
+        "manual_profile": state.runtime.manual_profile,
+        "schedule_profile": state.runtime.profile_at(),
         "slots": [slot.describe() for slot in config.schedule.slots],
         "rules": rows,
         "total": len(rows),

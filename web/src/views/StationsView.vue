@@ -33,6 +33,7 @@ import { can } from '../stores/auth'
 import { chartTheme, hexA } from '../utils/chart'
 import { fmtDuration, fmtTime, STATION_STATE, describe } from '../utils/format'
 import { toastError, toastOk } from '../composables/useToast'
+import { createRequestScope } from '../utils/requestScope'
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -50,6 +51,11 @@ const writable = computed(() => can('order.write'))
 
 const segments = computed(() => gantt.value?.segments || [])
 const handovers = computed(() => gantt.value?.handovers || [])
+/** 已派待上灶：派单不会产生占用会话，甘特图上看不到，必须单列。 */
+const reservations = computed(() => gantt.value?.reservations || [])
+function reservedFor(stationId) {
+  return reservations.value.filter((row) => row.station_id === stationId)
+}
 
 /** 工位列表：图上纵轴顺序固定按 id，不随时间跳。 */
 const stationRows = computed(() => {
@@ -146,22 +152,42 @@ const option = computed(() => {
   }
 })
 
-async function load() {
-  loading.value = true
-  try {
-    const [ganttData, stationData, staffData] = await Promise.all([
-      api.get('/api/stations/gantt'),
-      api.get('/api/stations'),
-      api.get('/api/staff'),
-    ])
-    gantt.value = ganttData
-    stations.value = stationData.stations || []
-    staffList.value = staffData.staff || []
-  } catch (err) {
-    toastError(err, '工位数据加载失败')
-  } finally {
-    loading.value = false
-  }
+/**
+ * 轮询并发防护：8s 一次的甘特轮询此前裸奔——慢响应晚到会用旧快照覆盖
+ * 新数据，且每次轮询把 loading 置 true，刷新按钮每 8s 闪一次禁用。
+ * 现在与 EnvironmentView 同一模式：requestScope 防陈旧覆盖，单飞防堆积，
+ * 静默轮询不碰 loading、失败不弹 toast（手动刷新才弹）。
+ */
+const scope = createRequestScope()
+let inFlight = null
+
+async function load({ silent = false } = {}) {
+  if (inFlight) return inFlight
+  const token = scope.begin()
+  if (!silent) loading.value = true
+  const pending = (async () => {
+    try {
+      const [ganttData, stationData, staffData] = await Promise.all([
+        api.get('/api/stations/gantt'),
+        api.get('/api/stations'),
+        api.get('/api/staff'),
+      ])
+      if (!scope.isCurrent(token)) return
+      gantt.value = ganttData
+      stations.value = stationData.stations || []
+      staffList.value = staffData.staff || []
+    } catch (err) {
+      if (!scope.isCurrent(token)) return
+      if (!silent) toastError(err, '工位数据加载失败')
+    } finally {
+      if (scope.isCurrent(token)) {
+        inFlight = null
+        loading.value = false
+      }
+    }
+  })()
+  inFlight = pending
+  return pending
 }
 
 const exhaust = computed(() => gantt.value?.exhaust || null)
@@ -216,9 +242,13 @@ let timer = null
 onMounted(() => {
   load()
   // 甘特要跟着时间走：不刷新的话「进行中」的段不会延长，看起来像卡住了
-  timer = setInterval(load, 8000)
+  timer = setInterval(() => load({ silent: true }), 8000)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+  scope.invalidate()
+  inFlight = null
+})
 </script>
 
 <template>
@@ -257,6 +287,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
           </template>
           <div v-else-if="station.reserved_name" class="idle small muted">
             已预约给 {{ station.reserved_name }}
+          </div>
+          <div v-if="reservedFor(station.id).length" class="reserved-box">
+            <div class="tiny muted">已派待上灶 · {{ reservedFor(station.id).length }} 项</div>
+            <div v-for="row in reservedFor(station.id)" :key="row.item_id" class="reserved-row">
+              <span class="reserved-dish">{{ row.dish }}×{{ row.qty }}</span>
+              <span class="tiny muted mono">{{ row.order_no }} · #{{ row.item_id }}</span>
+            </div>
           </div>
           <div v-if="writable" class="st-acts">
             <template v-if="station.occupancy">
@@ -346,7 +383,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 <style scoped>
 /* 占用态用左侧色条表示，不整圈染边框：两张工位卡并排时，
    整圈红/橙边会显得像两条警告横幅，而这里只是「有人在用」。 */
-.station { border-left: 3px solid var(--line-strong); transition: border-color 160ms ease; }
+.station { border-left: 3px solid var(--line-strong); transition: border-color var(--dur-1) var(--ease-out); }
 .station.busy { border-left-color: var(--warn); }
 .station.reserved { border-left-color: var(--accent); }
 
@@ -355,6 +392,15 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .occ-main strong { font-size: var(--fs-md); }
 .occ-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
 .idle { margin-bottom: 2px; }
+.reserved-box {
+  margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--accent);
+  border-radius: 6px; background: var(--surface-2);
+}
+.reserved-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 4px; font-size: var(--fs-sm);
+}
+.reserved-dish { font-weight: 600; }
 .flame-text { margin: 10px 0 0; line-height: 1.5; }
 .st-acts { display: flex; align-items: center; gap: 8px; }
 .st-acts .input.xs { width: auto; min-width: 110px; max-width: 260px; flex: 0 1 260px; height: 32px; text-align: left; }

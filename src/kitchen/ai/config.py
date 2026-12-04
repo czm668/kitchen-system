@@ -151,6 +151,18 @@ def validate_config(payload: Mapping[str, Any], *,
     use_proxy = str(payload.get("use_proxy", old.get("use_proxy", False))
                     ).strip().lower() in _TRUTHY
 
+    # T2 自动确认：显式布尔开关，缺省沿用旧值，最终缺省 False（红线默认保持）。
+    # 不接受字符串 "false"/数字等模糊真值，避免误把红线打开。
+    if "auto_confirm_t2" in payload and not isinstance(payload["auto_confirm_t2"], bool):
+        raise ValueError("auto_confirm_t2 必须是 JSON 布尔值")
+    auto_confirm_t2 = bool(payload.get("auto_confirm_t2", old.get("auto_confirm_t2", False)))
+
+    # 人工复核模式：显式布尔，默认 false（T2 软件动作自动执行）。
+    if "require_human_t2" in payload and not isinstance(payload["require_human_t2"], bool):
+        raise ValueError("require_human_t2 必须是 JSON 布尔值")
+    require_human_t2 = bool(payload.get("require_human_t2",
+                                        old.get("require_human_t2", False)))
+
     rollout_raw = payload.get("scenario_rollout", old.get("scenario_rollout", {}))
     if rollout_raw is None:
         rollout_raw = {}
@@ -173,7 +185,9 @@ def validate_config(payload: Mapping[str, Any], *,
 
     return {
         "mode": mode, "api_key": key, "base_url": base_url, "model": model,
-        "timeout_sec": timeout, "use_proxy": use_proxy,
+        "timeout_sec": timeout,         "use_proxy": use_proxy,
+        "auto_confirm_t2": auto_confirm_t2,
+        "require_human_t2": require_human_t2,
         "scenario_rollout": rollout,
     }
 
@@ -189,6 +203,10 @@ def _current_config(path: Path | str | None) -> dict[str, Any]:
         "model": os.environ.get("KITCHEN_LLM_MODEL", DEFAULT_MODEL),
         "timeout_sec": os.environ.get("KITCHEN_LLM_TIMEOUT_SEC", 15.0),
         "use_proxy": os.environ.get("KITCHEN_LLM_USE_PROXY", False),
+        "auto_confirm_t2": str(os.environ.get("KITCHEN_AI_AUTO_CONFIRM_T2", "")
+                               ).strip().lower() in _TRUTHY,
+        "require_human_t2": str(os.environ.get("KITCHEN_AI_REQUIRE_HUMAN_T2", "")
+                                ).strip().lower() in _TRUTHY,
         "scenario_rollout": {},
     }
 
@@ -207,6 +225,10 @@ def config_view(path: Path | str | None, provider: Any) -> dict[str, Any]:
         "source": "runtime" if saved else (
             "env" if os.environ.get("KITCHEN_LLM_API_KEY") else "env-or-rule"),
         "persisted": bool(path is not None and Path(path).is_file()),
+        "auto_confirm_t2": bool(getattr(provider, "auto_confirm_t2", False)
+                                or current.get("auto_confirm_t2", False)),
+        "require_human_t2": bool(getattr(provider, "require_human_t2", False)
+                                 or current.get("require_human_t2", False)),
         "scenario_rollout": dict(current.get("scenario_rollout") or {}),
         "provider_status": (provider.status() if hasattr(provider, "status") else {
             "state": ("OFFLINE_RULE" if getattr(provider, "mode", "rule") == "rule"
@@ -250,7 +272,7 @@ def _masked_config(config: Mapping[str, Any]) -> dict[str, Any]:
 def diff_config(current: Mapping[str, Any], candidate: Mapping[str, Any]) -> list[dict[str, Any]]:
     """字段级 diff，key 只回脱敏前后值；绝不把新 key 泄露在预览响应。"""
     keys = ("mode", "api_key", "base_url", "model", "timeout_sec", "use_proxy",
-            "scenario_rollout")
+            "auto_confirm_t2", "require_human_t2", "scenario_rollout")
     before, after = _masked_config(current), _masked_config(candidate)
     return [
         {"field": key, "before": before.get(key), "after": after.get(key),
@@ -383,6 +405,10 @@ def _activate_config(provider: RuntimeProvider, cfg: Mapping[str, Any], *,
                         pass
     provider.swap(make_provider(_provider_env(cfg)))
     provider.set_rollout(cfg["scenario_rollout"])
+    if hasattr(provider, "set_auto_confirm_t2"):
+        provider.set_auto_confirm_t2(cfg.get("auto_confirm_t2", False))
+    if hasattr(provider, "set_require_human_t2"):
+        provider.set_require_human_t2(cfg.get("require_human_t2", False))
 
 
 def apply_config(provider: Any, payload: Mapping[str, Any], *,

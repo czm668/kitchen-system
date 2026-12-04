@@ -19,3 +19,4 @@ assets/vision-v4/SOURCES.json text eol=lf
 tools/vision_assets.py text eol=lf
 tools/vision_repro.py text eol=lf
 src/kitchen/ai/vision_manifest.py text eol=lf
+space-budget*.json text eol=lf

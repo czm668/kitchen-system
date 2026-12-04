@@ -1,0 +1,154 @@
+{
+  "schema": "space-budget-config-v1",
+  "mode": "auto",
+  "timezone": "Asia/Shanghai",
+  "schedule": {
+    "baseline_until": "2026-12-07",
+    "soft_until": "2026-12-14",
+    "strict_from": null
+  },
+  "profiles": {
+    "local": {
+      "workspace_root": "..",
+      "external_asset_roots": [
+        "../kitchen-assets",
+        "../../硬件文档"
+      ]
+    },
+    "ci": {
+      "workspace_root": ".",
+      "external_asset_roots": []
+    }
+  },
+  "thresholds": {
+    "head_tracked_bytes": {
+      "warn": 62914560,
+      "fail": 83886080
+    },
+    "tracked_files": {
+      "warn": 800,
+      "fail": 1200
+    },
+    "max_file_bytes": {
+      "warn": 8388608,
+      "fail": 10485760
+    },
+    "commit_added_bytes": {
+      "warn": 5242880,
+      "fail": 10485760
+    },
+    "workspace_total_bytes": {
+      "warn": 1288490189,
+      "fail": null
+    },
+    "var_bytes": {
+      "warn": 734003200,
+      "fail": null
+    },
+    "git_objects_bytes": {
+      "warn": 524288000,
+      "fail": null
+    },
+    "node_modules_bytes": {
+      "warn": 209715200,
+      "fail": 524288000
+    },
+    "database_bytes": {
+      "warn": 157286400,
+      "fail": null
+    }
+  },
+  "trend": {
+    "baseline_file": "space-budget-baseline.json",
+    "thresholds": {
+      "head_tracked_bytes": {
+        "warn": 1048576,
+        "fail": 5242880
+      },
+      "tracked_files": {
+        "warn": 20,
+        "fail": 100
+      },
+      "max_file_bytes": {
+        "warn": 1048576,
+        "fail": 5242880
+      }
+    }
+  },
+  "hard_gate": {
+    "enabled_from": "2026-12-01",
+    "metrics": [
+      "head_tracked_bytes",
+      "tracked_files",
+      "max_file_bytes",
+      "commit_added_bytes"
+    ],
+    "binary_policy": true
+  },
+  "binary_policy": {
+    "default": "deny",
+    "allow": [
+      {
+        "prefix": "docs/",
+        "extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".svg",
+          ".pdf"
+        ],
+        "max_bytes": 8388608
+      },
+      {
+        "prefix": "miniapp/assets/",
+        "extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".svg",
+          ".webp",
+          ".gif"
+        ],
+        "max_bytes": 2097152
+      },
+      {
+        "prefix": "web/public/",
+        "extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".svg",
+          ".webp",
+          ".gif",
+          ".ico",
+          ".woff",
+          ".woff2",
+          ".ttf",
+          ".otf"
+        ],
+        "max_bytes": 5242880
+      }
+    ]
+  },
+  "clone_policy": {
+    "strict_from": "2026-12-31",
+    "allow": []
+  },
+  "exceptions_file": "space-budget-exceptions.json",
+  "external_assets_manifest": "space-budget-assets.json",
+  "report": {
+    "largest_files": 20,
+    "exclude_paths": [
+      "var/space-budget.json"
+    ]
+  },
+  "governance_paths": [
+    "space-budget.json",
+    "space-budget-baseline.json",
+    "space-budget-exceptions.json",
+    "space-budget-assets.json",
+    "tools/space_budget.py",
+    "tools/space_budget_calibrate.py",
+    ".github/workflows/space-budget-baseline.yml"
+  ]
+}

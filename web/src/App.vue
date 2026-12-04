@@ -15,7 +15,7 @@
  * 的时间和设备判事的时间不一致时，「明明过了半小时为什么还没超时」就成了
  * 无法解释的问题。所以顶栏显示的是 `overview.server_time`，与设备同源。
  */
-import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
 import DegradeBanner from './components/DegradeBanner.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -29,6 +29,7 @@ import { auth, bootstrap, can, login, logout, whoami } from './stores/auth'
 import { live, startLive, stopLive, connectionText, trippedGuards, injecting, lastInject } from './stores/live'
 import { fmtInt } from './utils/format'
 import { confirmDirtyLeave, hasDirtyDraft } from './utils/dirtyDraft'
+import { withViewTransition, applyThemeAttr } from './utils/theme'
 
 /**
  * 路由表。`group` 只影响侧栏归组，不参与路由匹配。
@@ -181,6 +182,9 @@ const clockText = computed(() => {
   }
   return new Date(nowTick.value).toTimeString().slice(0, 8)
 })
+/* 冒号拆成独立节点做 1Hz 呼吸：读数「活着」的最低成本表达，纯 opacity。
+   读屏器走外层 aria-label，内部节点 aria-hidden，不受动画影响。 */
+const clockParts = computed(() => clockText.value.split(':'))
 
 const guardText = computed(() => {
   const list = trippedGuards.value
@@ -210,7 +214,13 @@ function onHashChange() {
     window.history.replaceState(null, '', activePath.value || DEFAULT_ROUTE.path)
     return
   }
-  activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
+  // 切页走 View Transitions（旧页淡出 / 新页上移淡入，见 theme.css vt-in/out）。
+  // 回调必须等 Vue 把新页面真正渲染进 DOM：await nextTick 后快照才是新页。
+  // 不支持或 reduced-motion 时 withViewTransition 直接同步赋值，行为同旧版。
+  withViewTransition(async () => {
+    activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
+    await nextTick()
+  })
 }
 
 function onBeforeUnload(event) {
@@ -223,14 +233,14 @@ function onBeforeUnload(event) {
 function applyTheme(value) {
   theme.value = value
   localStorage.setItem('kitchen.theme', value)
-  const root = document.documentElement
-  // 浅色是默认（米绿底）：不设属性；只有深色才挂 data-theme="dark"
-  if (value === 'dark') root.setAttribute('data-theme', 'dark')
-  else root.removeAttribute('data-theme')
+  // 浅色是默认（暖灰底）：不设属性；只有深色才挂 data-theme="dark"
+  applyThemeAttr(value)
 }
 
 function toggleTheme() {
-  applyTheme(theme.value === 'dark' ? 'light' : 'dark')
+  // 换色走 View Transitions（交叉溶解）；不支持或 reduced-motion 时立即生效。
+  // 注意回调里只做属性翻转，不做其它状态写入——transition 回调是同步快照。
+  withViewTransition(() => applyTheme(theme.value === 'dark' ? 'light' : 'dark'))
 }
 
 async function onLogout() {
@@ -372,8 +382,8 @@ watch(signedIn, (signed) => {
         </div>
 
         <div class="meta">
-          <span class="clock mono" :title="'服务端时间（与设备判据同源）'">
-            {{ clockText }}
+          <span class="clock mono" role="timer" :aria-label="`服务端时间 ${clockText}（与设备判据同源）`">
+            <span aria-hidden="true" class="clock-digits"><template v-for="(part, i) in clockParts" :key="i"><span v-if="i" class="colon">:</span><span class="clock-seg">{{ part }}</span></template></span>
           </span>
           <span v-if="live.overview?.time_scale > 1" class="tag warn mono">
             <span class="speed-word">演示加速</span> ×{{ live.overview.time_scale }}
@@ -462,9 +472,8 @@ watch(signedIn, (signed) => {
   padding: 0 10px 6px;
   font-size: var(--fs-2xs);
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.02em;
   color: var(--muted);
-  text-transform: uppercase;
   opacity: 0.75;
 }
 .nav-item {
@@ -482,7 +491,7 @@ watch(signedIn, (signed) => {
   text-align: left;
   font-size: var(--fs-sm);
   font-weight: 500;
-  transition: background 130ms ease, color 130ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .nav-item:hover { background: var(--panel-2); color: var(--text); }
 /* 选中态：浅蓝底 + 左侧 2.5px 竖条。竖条比整块染色更容易在余光里定位。 */
@@ -544,7 +553,7 @@ watch(signedIn, (signed) => {
   /* 它是浮在品牌区之上的一层，必须明确"我在上面"——否则看起来像标签被压花了 */
   box-shadow: var(--shadow-lg);
   transform: translateY(-200%);
-  transition: transform 140ms ease;
+  transition: transform var(--dur-1) var(--ease-out);
 }
 .skip-link:focus,
 .skip-link:focus-visible { transform: none; color: #fff; }
@@ -598,6 +607,16 @@ watch(signedIn, (signed) => {
   border-radius: var(--radius-sm);
   background: var(--panel-2);
 }
+/* 冒号 1Hz 呼吸：整个界面里唯一的常驻动效，让「实时」可被余光感知。
+   只动 opacity（合成层），reduced-motion 下被全局规则压到 0.01ms。 */
+.clock .colon {
+  display: inline-block;
+  animation: colon-breathe 2s var(--ease-inout) infinite;
+}
+@keyframes colon-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
 .user {
   display: flex;
   align-items: center;
@@ -632,15 +651,16 @@ watch(signedIn, (signed) => {
   box-shadow: none;
 }
 
-/* 切页入场：3px 上移 + 淡入，只动 opacity/transform（合成层，不触发重排）。
-   刻意压到 180ms——超过 250ms 就会从"顺滑"变成"卡"。reduced-motion 下
-   theme.css 的全局规则会把它降到 0.01ms，等于不播。 */
+/* 切页入场：只做 opacity 淡入。曾用 translateY(3px)，但 theme.css 有实测结论：
+   带 transform 动画的祖先会让原生 <select> 弹层锚定算错（弹层飞到屏幕左上角），
+   180ms 的风险窗口也是风险——统一 opacity-only，与模块入场同一口径。
+   压到 200ms 以内，reduced-motion 下全局规则把它降到 0.01ms，等于不播。 */
 .content > * {
-  animation: view-in 180ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: view-in 200ms var(--ease-out) both;
 }
 @keyframes view-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ------------------------------------------------------------ 启动 */

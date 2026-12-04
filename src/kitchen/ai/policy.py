@@ -2,14 +2,20 @@
 """L2 确定性策略引擎——AI 提议能不能写、谁来写、写什么价签的**唯一裁判**。
 
 设计判据（见 `05_系统记录/20261125_AI重构D1-D14任务清单交接.md`）：
-「AI 的价值 = 人的待办减少量」。所以 L1（LLM）只读，L2 按**动作价签**裁决：
+「AI 的价值 = 人的待办减少量」。所以 L1（LLM）只读，L2 按**动作价签**裁决。
+
+**红线定义（2026-12-01 收窄）**：只有「影响物理世界 / 不可逆 / 可能造成事故」
+的动作才是红线——关阀、断电、恢复供电、退款、结算、改阈值。这类动作
+**不登记进 ACTION_REGISTRY**，任何输入下都 DENY，模型无裁决权。
+派单/催菜/指派/关单/客诉初审/沽清/建整改单都是**纯软件状态变更**，不碰物理
+世界、可由人在看板/台账直接纠正，不构成事故风险，因此默认自动执行。
 
 | price_tag | 语义 | 默认决策 |
 |---|---|---|
 | T0 | 解释/归档/审计，不写业务表 | ALLOW |
-| T1 | 可逆、低风险写入（仅 `open_ticket`：撤回=经既有通道关单，可证原状态恢复），事后 30s 可撤回 | ALLOW（带撤回窗口） |
-| T2 | 改业务状态但可补偿，或**无安全通用逆操作**（派单/接单/关单/停售/客诉初审/**指派/催办**） | NEED_HUMAN（须 confirmed=True） |
-| T3 | 终局不可逆（关阀/退款/结算/改阈值） | DENY（不登记进 ACTION_REGISTRY） |
+| T1 | 可逆写入（建整改单，30s 可撤） | ALLOW（带撤回窗口） |
+| T2 | 软件状态变更、可人工纠正（派单/催菜/指派/关单/客诉初审/沽清） | ALLOW（自动执行；无假撤回） |
+| T3 | 物理/不可逆/致事故（关阀/断电/退款/结算/改阈值） | DENY（不登记进 ACTION_REGISTRY） |
 
 特殊分支：
 - 规则判「其他」/「无异常」或 proposal 为空：直接 `SILENT_ARCHIVE`，
@@ -37,10 +43,12 @@ SILENT_ARCHIVE = "SILENT_ARCHIVE"
 PRICE_TAGS = ("T0", "T1", "T2", "T3")
 
 #: 价签语义默认值（无 confirmed 时）。
+#: T2 默认 ALLOW：注册表内 T2 全是软件状态变更，不构成物理事故风险。
+#: 真正红线 T3 根本不在 ACTION_REGISTRY，走到这里前的白名单校验已 DENY。
 _DEFAULT_DECISION = {
     "T0": ALLOW,
     "T1": ALLOW,
-    "T2": NEED_HUMAN,
+    "T2": ALLOW,
     "T3": DENY,
 }
 
@@ -66,6 +74,8 @@ def decide_policy(
     facts: Mapping[str, Any] | None,
     confirmed: bool = False,
     session_role: str = "",
+    auto_confirm_t2: bool = False,
+    require_human_t2: bool = False,
 ) -> dict[str, Any]:
     """L2 唯一裁决入口。返回字段：
 
@@ -128,24 +138,36 @@ def decide_policy(
         accepted.append(kind)
 
     decision = _DEFAULT_DECISION.get(peak, DENY)
-    if decision == NEED_HUMAN and confirmed:
-        # T2 在 confirmed 后放行——权限仍由 execute_proposal 按 role 校验。
+    # 人工复核模式：显式打开 require_human_t2 时，软件 T2 退回人工确认。
+    # 默认关闭 = T2 自动执行；这只影响软件动作，物理红线动作永远 DENY。
+    if peak == "T2" and require_human_t2 and not confirmed:
+        decision = NEED_HUMAN
+    if decision == NEED_HUMAN and (confirmed or auto_confirm_t2):
+        # 兼容旧路径：若将来某价签仍标 NEED_HUMAN，真人确认或显式开关可放行。
+        # 默认 T2 已 ALLOW，此分支当前不触发。
         decision = ALLOW
 
+    # 自动执行的软件动作统一标记 auto_executed_by_policy，便于审计追溯；
+    # 不等同于物理动作——T3 从不进注册表，这里绝不可能是红线动作。
+    auto_sw = decision == ALLOW and peak in ("T0", "T1", "T2") and not confirmed
     out = {**base,
            "policy_decision": decision,
            "price_tag": peak,
-           "actions": accepted}
+           "actions": accepted,
+           "auto_confirmed_t2": bool(auto_sw and peak == "T2"),
+           "auto_executed_by_policy": bool(auto_sw)}
     if peak == "T1" and decision == ALLOW:
         out["rollback_ttl_s"] = 30
         out["proposal_digest"] = _digest_proposal(proposal)
     if decision == NEED_HUMAN:
         out["reason"] = f"最高价签 {peak}，须人工确认后执行"
+    elif decision == ALLOW and peak == "T2":
+        out["reason"] = "软件状态变更、可人工纠正，自动执行（物理红线动作不在动作表内）"
     elif decision == ALLOW:
         out["reason"] = (f"最高价签 {peak} 自动执行" +
                          ("，30s 内可撤回" if peak == "T1" else ""))
     else:
-        out["reason"] = f"价签 {peak} 不开放自动执行"
+        out["reason"] = f"价签 {peak} 不开放自动执行（物理/不可逆动作）"
     return out
 
 

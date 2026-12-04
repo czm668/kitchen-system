@@ -257,22 +257,28 @@ def gather_dispatch_facts_from_source(
                      f"催菜 {urge_count} 次，优先分 {score}，空闲工位 {station_ids}"),
         })
         for station in stations[:4]:
+            load = int(station.get("pending_load") or 0)
             candidates.append({"item_id": item_id,
                                "station_id": int(station.get("id")),
                                "kind": kind, "urgency_score": score,
                                "minutes_to_due": minutes,
-                               "urge_count": urge_count})
+                               "urge_count": urge_count,
+                               "pending_load": load})
             evidence.append({
                 "id": f"cand_{raw_item_id}_{station.get('id')}",
                 "text": (f"候选：#{raw_item_id} → ST{station.get('id')}"
                          f"（{station.get('code')} / {kind}，当前空闲，"
-                         f"优先分 {score}）"),
+                         f"待上灶 {load} 项，优先分 {score}）"),
             })
     # 让队列与候选都按优先分降序：模型与离线规则拿到的第一项就是最该派的。
     queue.sort(key=lambda row: (-float(row.get("urgency_score") or 0),
                                 float(row.get("due_epoch") or 0)))
+    # 先按子项紧急度，再按工位待上灶负载：同一子项有多个空闲工位时，
+    # 优先派给手上活最少的那个，否则稳定排序会让所有单都堆到 ST1。
     candidates.sort(key=lambda row: (-float(row.get("urgency_score") or 0),
-                                     -int(row.get("item_id") or 0)))
+                                     int(row.get("pending_load") or 0),
+                                     -int(row.get("item_id") or 0),
+                                     int(row.get("station_id") or 0)))
     return {
         "source": "runtime", "scenario": "dispatch_hint",
         "queue": queue, "dispatch_candidates": candidates,

@@ -128,6 +128,11 @@ class KitchenRuntime:
         )
         self._disabled: list[Rule] = []
         self._previous_profile: str | None = None
+        #: 人工接管档位（POST /api/profile）。None = 跟随排班表自动切档；
+        #: 非 None = 排班表被覆盖，直到显式交还（set_profile_manual(None)）。
+        #: 不加这个字段，手动切档会在下一帧被 tick() 的排班重算悄悄冲掉——
+        #: 前端显示收档、引擎实际在营业，这种不一致在安全系统里是致命的。
+        self._manual_profile: str | None = None
         self._validate_profiles = validate_profiles
         self._load_rules()
         # 冷启动先按本地时间定档，之后再跟时间走（不假设自己在营业）
@@ -191,7 +196,10 @@ class KitchenRuntime:
                 tuple(active) != tuple(current_active)
                 or tuple(disabled) != tuple(self._disabled)
             )
-            profile = config.schedule.profile_at(self._wall_clock())
+            profile = (
+                self._manual_profile if self._manual_profile is not None
+                else config.schedule.profile_at(self._wall_clock())
+            )
             if reloaded:
                 self.engine.set_rules(active)
             self.config = config
@@ -203,7 +211,49 @@ class KitchenRuntime:
             return reloaded
 
     # ---------------------------------------------------------------- 判定
+    @property
+    def manual_profile(self) -> str | None:
+        """当前人工接管的档位（None = 排班自动）。只读观测。"""
+        return self._manual_profile
+
+    def tier_profiles(self) -> set[str]:
+        """规则集里出现过的档位（营业/备餐/收档）。人工切档的合法性来源。"""
+        return {
+            rule.profile for rule in self.engine.get_rules()
+            if rule.profile_kind == "tier" and rule.profile is not None
+        }
+
+    def set_profile_manual(self, profile: str | None) -> str:
+        """人工接管/交还档位。立即生效（不等下一帧 tick）。
+
+        - `profile=None`：交还排班自动，档位立刻回到排班表当前应得的档位；
+        - 其它值：必须是规则集里出现过的档位，否则 `RuleError`——切到
+          一个没有规则的档位等于「一条都不判」，比拒绝执行危险得多。
+
+        返回切档前的档位（审计的 before 用）。不触发判定，调用方要
+        「切完立刻重判」就紧接着 `tick()` 一帧（见 `api/actions.set_profile`）。
+        """
+        if profile is not None:
+            known = self.tier_profiles()
+            if profile not in known:
+                raise RuleError(
+                    f"未知档位 {profile!r}，规则集支持：{sorted(known) or '（无档位规则）'}"
+                )
+        with self._config_lock:
+            previous = self.engine.profile
+            self._manual_profile = profile
+            wanted = (
+                profile if profile is not None
+                else self.config.schedule.profile_at(self._wall_clock())
+            )
+            if wanted != previous:
+                self.engine.set_profile(wanted)
+                log.info("档位人工切换：%s → %s（manual=%s）",
+                         previous or "-", wanted or "-", profile or "-")
+        return previous
+
     def profile_at(self, now: float | None = None) -> str:
+        """排班表当前应得的档位（不受人工接管影响，接管横幅对比用）。"""
         return self.config.schedule.profile_at(self._wall_clock() if now is None else now)
 
     def tick(
@@ -225,7 +275,12 @@ class KitchenRuntime:
         # now 可能来自 time.monotonic()；没有显式 wall_epoch 时必须另读墙钟，
         # 不能把开机后经过的秒数拿去猜“现在是几点”。
         wall_now = float(wall_epoch) if wall_epoch is not None else self._wall_clock()
-        wanted = self.config.schedule.profile_at(wall_now)
+        # 人工接管优先：排班表算出来的档位只在「无接管」时生效。
+        # 接管期间排班照样在算（snapshot 的 schedule_profile），但只记录不执行。
+        if self._manual_profile is not None:
+            wanted = self._manual_profile
+        else:
+            wanted = self.config.schedule.profile_at(wall_now)
         previous = self.engine.profile
         changed = wanted != previous
         if changed:
@@ -261,6 +316,8 @@ class KitchenRuntime:
         body.update({
             "device_id": self.device_id,
             "profile": self.engine.profile,
+            "manual_profile": self._manual_profile,
+            "schedule_profile": self.config.schedule.profile_at(self._wall_clock()),
             "profile_slots": [slot.describe() for slot in self.config.schedule.slots],
             "profile_default": self.config.schedule.default,
             "config_source": self.config.source,

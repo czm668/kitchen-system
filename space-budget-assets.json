@@ -1,0 +1,39 @@
+{
+  "schema": "space-budget-assets-v1",
+  "assets": [
+    {
+      "id": "vision-v4-package",
+      "path": "../kitchen-assets/vision-v4/package",
+      "kind": "directory",
+      "required": false,
+      "profiles": [
+        "local"
+      ]
+    },
+    {
+      "id": "vision-v4-dataset",
+      "path": "../kitchen-assets/vision-v4/datasets/vcln",
+      "kind": "directory",
+      "required": false,
+      "profiles": [
+        "local"
+      ],
+      "hash_scope": "validation_tree",
+      "hash_prefixes": [
+        "images/val/",
+        "labels/val/"
+      ],
+      "hash_logical_prefix": "datasets/vision/",
+      "expected_sha256": "1857f7cd6d239ace40579d2e3557b6bed3fd525aef221c332103349a790d948c"
+    },
+    {
+      "id": "hardware-docs",
+      "path": "../../硬件文档",
+      "kind": "directory",
+      "required": false,
+      "profiles": [
+        "local"
+      ]
+    }
+  ]
+}

@@ -19,7 +19,7 @@
  * 视觉模型还没训练（等 GPU/硬件），后端 `violations.available` 为 false。
  * 这里就显示「未接入」，**不显示 0**：0 的意思是「检测过、没有违规」。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
 import StatCard from '../components/StatCard.vue'
 import Icon from '../components/Icon.vue'
@@ -28,7 +28,7 @@ import { live, channels, telemetry, trippedGuards, connectionText, refresh } fro
 import { can } from '../stores/auth'
 import { chartTheme, hexA } from '../utils/chart'
 import { deriveSafetyState } from '../utils/safety'
-import { fmt, fmtDuration, fmtInt, fmtTime, fmtAgo, CHANNEL_STATE, describe } from '../utils/format'
+import { DASH, fmt, fmtDuration, fmtInt, fmtTime, fmtAgo, CHANNEL_STATE, describe } from '../utils/format'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
 
@@ -99,7 +99,8 @@ function ticketStateText(ticket) {
   return '待接单'
 }
 function ticketTimeText(ticket) {
-  return ticket.opened_at ? `${fmtAgo(ticket.opened_at)}开单` : '开单时间未记录'
+  const ago = ticket.opened_at != null ? fmtAgo(ticket.opened_at) : DASH
+  return ago === DASH ? '开单时间未记录' : `${ago}开单`
 }
 function limitText(item) {
   const limit = live.overview?.metric_limits?.[item.id] || {}
@@ -112,19 +113,72 @@ function limitText(item) {
   const rules = limit.rules || []
   return rules.length ? rules.map((rule) => rule.bound_text).join('；') : (limit.protection_max ? `保护上限 ${limit.protection_max}` : '未配置正常区间')
 }
-function readingPercent(item) {
-  if (item.v == null) return 0
-  if (item.id === 'gas_level') return Math.min(100, Math.max(0, item.v / 0.55 * 100))
-  const limit = live.overview?.metric_limits?.[item.id] || {}
-  const bound = limit.max ?? limit.protection_max
-  if (bound == null || bound <= 0) return 0
-  return Math.min(100, Math.max(0, item.v / bound * 100))
+/**
+ * 量程刻度条（检定仪表台的结构签名，2026-12）。
+ *
+ * 旧实现把「读数 / 上限」直接当填充宽度——上限线就是条的右端点，刻线无处可画，
+ * 读数逼近阈值时也看不出「还差多少」。现在把量程放大 30% 作余量：
+ *   · fill = 读数 / (上限 × 1.3)，逼近上限时不会撑满；
+ *   · tick = 保护上限的位置，一根 2px 刻线立在条上。
+ * 读数越过刻线时 readingTone 会把填充转 warn/danger——「逼近刻线」在视觉上
+ * 先于数字报警被看到。刻线位置来自真实 metric_limits 数据，这是只有这个
+ * 项目能画出来的形状（答辩讲「视觉即判据」时它就是证据）。
+ */
+const SCALE_HEADROOM = 1.3
+function readingScale(item) {
+  if (item.v == null) return { fill: 0, tick: 0 }
+  let bound
+  if (item.id === 'gas_level') {
+    bound = 0.55
+  } else {
+    const limit = live.overview?.metric_limits?.[item.id] || {}
+    bound = limit.max ?? limit.protection_max
+  }
+  if (bound == null || bound <= 0) return { fill: 0, tick: 0 }
+  const protection = item.id === 'gas_level'
+    ? 0.55
+    : (live.overview?.metric_limits?.[item.id]?.protection_max ?? bound)
+  const range = bound * SCALE_HEADROOM
+  return {
+    fill: Math.min(100, Math.max(0, item.v / range * 100)),
+    tick: Math.min(98, Math.max(0, protection / range * 100)),
+  }
 }
+/**
+ * 读数着色：从「只判燃气」扩展到一切有保护上限的指标。
+ * 比例 = 读数 / 保护上限（fill/tick 即同分母之比）：
+ *   ≥1 越限 danger；≥0.8 逼近 warn；其余 plain（中性墨色，彩色让给异常）。
+ * 有量程才有判据——没有上限的指标（如 SCT 电流）保持 plain。
+ */
 function readingTone(item) {
   if (item.stale) return 'stale'
   if (item.id === 'gas_level') return item.v >= 0.55 ? 'danger' : item.v >= 0.44 ? 'warn' : 'ok'
-  return 'plain'
+  const { fill, tick } = readingScale(item)
+  if (!tick) return 'plain'
+  const ratio = fill / tick
+  return ratio >= 1 ? 'danger' : ratio >= 0.8 ? 'warn' : 'plain'
 }
+const TONE_CLASS = { danger: 'is-danger', warn: 'is-warn', stale: 'is-stale' }
+
+/* 读数刷新闪现：值变化的那一格做一次 600ms 呼吸（keyframes 全站共用）。
+   5 秒轮询里绝大多数项不变，只有真的动了的那一项会亮一下——
+   「哪块数据刚更新」用余光就能扫到。 */
+const flashing = ref(new Set())
+let prevVals = new Map()
+let flashTimer = null
+watch(telemetry, (items) => {
+  const next = new Set()
+  for (const item of items) {
+    const prev = prevVals.get(item.id)
+    if (prev !== undefined && item.v != null && prev !== item.v) next.add(item.id)
+    prevVals.set(item.id, item.v)
+  }
+  prevVals = new Map(prevVals)
+  if (!next.size) return
+  flashing.value = next
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => { flashing.value = new Set() }, 700)
+})
 
 const kpi = ref(null)
 const loading = ref(true)
@@ -291,6 +345,7 @@ onBeforeUnmount(() => {
   scope.invalidate()
   inFlight = null
   if (timer) clearInterval(timer)
+  clearTimeout(flashTimer)
 })
 </script>
 
@@ -360,13 +415,22 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div class="panel-body tight">
-          <!-- 两列读数网格：8 项排成 4 行，与左侧「三通道」高度接近。
-               单列 8 行时右栏比左栏高出 130px，左栏下方就是一大片空白。 -->
+          <!-- 读数网格：4 行 × 2 列，值优先排版——标签 11px 在上，读数 24px
+               mono 在下（整页最大的字），量程条与判据行收尾。
+               旧排法把读数塞在行右侧 14px 里，和标签、时间戳抢注意力，
+               「关键读数」四个字里最不关键的反而是读数本身。 -->
           <div class="readings">
-            <div v-for="item in keyTelemetry" :key="item.id" class="reading">
-              <div class="reading-main"><span class="r-label">{{ item.label }}</span><span class="r-value"><span class="num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></span><span class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">{{ item.ts ? fmtTime(item.ts) : '未采样' }} · {{ item.age_sec == null ? '无数据' : `${fmt(item.age_sec, { digits: 0 })} 秒前` }} · {{ item.stale ? '数据过期' : '新鲜' }}</span></span></div>
+            <div v-for="item in keyTelemetry" :key="item.id" class="reading"
+                 :class="[TONE_CLASS[readingTone(item)], { flash: flashing.has(item.id) }]">
+              <div class="reading-top">
+                <span class="r-label">{{ item.label }}</span>
+                <span class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">
+                  {{ item.ts ? fmtTime(item.ts) : '未采样' }}{{ item.stale ? ' · 已过期' : '' }}
+                </span>
+              </div>
+              <div class="r-value num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></div>
+              <div v-if="readingScale(item).tick" class="reading-track" aria-hidden="true"><i :class="readingTone(item)" :style="{ transform: `scaleX(${(readingScale(item).fill / 100).toFixed(4)})` }"></i><b class="tick" :style="{ left: `${readingScale(item).tick}%` }"></b></div>
               <div class="reading-rule"><a href="#/environment" title="查看趋势与采样明细">{{ limitText(item) }} · 趋势 →</a></div>
-              <div v-if="['gas_level', 'hood_temp', 'sterilize_temp'].includes(item.id)" class="reading-track" aria-hidden="true"><i :class="readingTone(item)" :style="{ width: `${readingPercent(item)}%` }"></i></div>
             </div>
           </div>
         </div>
@@ -394,8 +458,11 @@ onBeforeUnmount(() => {
 
     <details class="secondary">
       <summary>运营指标（无样本不展示 0，不挤占安全首屏）</summary>
-      <div class="grid grid-4">
+      <!-- 台账行：经营指标刻意低安全一等——无卡片外衣，数字坐在画布上，
+           指标之间用发丝线分隔（票据的排法）。层级靠材质差异表达。 -->
+      <div class="ledger">
         <StatCard
+          ledger
           label="出餐时长（派单→出餐）"
           :value="kpi?.cook_duration?.value == null ? null : fmt(kpi.cook_duration.value, { digits: 0 })"
           unit="秒"
@@ -407,6 +474,7 @@ onBeforeUnmount(() => {
           icon="orders"
         />
         <StatCard
+          ledger
           label="视觉违规数"
           :value="kpi?.violations?.available ? fmtInt(kpi.violations.value) : '未接入'"
           :unit="kpi?.violations?.available ? '次' : ''"
@@ -417,6 +485,7 @@ onBeforeUnmount(() => {
           icon="shield"
         />
         <StatCard
+          ledger
           label="告警处置时长（开单→关单）"
           :value="kpi?.alarm_handle?.value == null ? null : fmt(kpi.alarm_handle.value, { digits: 0 })"
           unit="秒"
@@ -427,6 +496,7 @@ onBeforeUnmount(() => {
           icon="ticket"
         />
         <StatCard
+          ledger
           label="消毒达标率"
           :value="kpi?.disinfection?.value == null ? null : fmt(kpi.disinfection.value, { digits: 1 })"
           unit="%"
@@ -513,7 +583,7 @@ onBeforeUnmount(() => {
 .safety-summary.ok .safety-icon { color: var(--ok-ink); background: var(--ok-soft); }
 .summary-counts { margin-left: auto; display: flex; gap: 0; flex: none; }
 .summary-counts > div { min-width: 86px; padding: 0 14px; text-align: center; border-left: 1px solid var(--line); }
-.summary-counts strong { display: block; font-family: var(--mono); font-size: var(--fs-lg); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.summary-counts strong { display: block; font-family: var(--mono); font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .summary-counts span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-2xs); }
 .todo-list { list-style: none; padding: 0; margin: 0; display: grid; }
 .todo-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px 64px; align-items: center; gap: 12px; padding: 10px 0; line-height: 1.45; border-bottom: 1px solid var(--line); }
@@ -528,14 +598,113 @@ onBeforeUnmount(() => {
 .secondary { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; }
 .secondary > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; }
 .secondary[open] > summary { margin-bottom: 12px; }
-.secondary > .grid { margin-top: 12px; }
+.secondary > .ledger { margin-top: 12px; }
+/* 台账行：数字坐画布，发丝线分隔。窄屏折成两列，行间用上下间距表达分组。 */
+.ledger { display: flex; align-items: stretch; }
+.ledger > * { flex: 1 1 0; min-width: 0; padding-left: var(--sp-4); border-left: 1px solid var(--line); }
+.ledger > *:first-child { padding-left: 0; border-left: none; }
+@media (max-width: 780px) {
+  .ledger { flex-wrap: wrap; row-gap: 14px; }
+  .ledger > * { flex: 1 1 42%; }
+  .ledger > *:nth-child(odd) { padding-left: 0; border-left: none; }
+}
 .demo-watermark { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--warn-ink); font-size: var(--fs-xs); }
 .channel-facts { margin: 4px 0; display: grid; gap: 7px; font-size: var(--fs-xs); }
 .channel-facts > div { display: grid; gap: 3px; }
 .channel-facts dt { color: var(--muted); font-size: var(--fs-2xs); }
 .channel-facts dd { margin: 0; line-height: 1.45; }
-.reading { flex-direction: column; align-items: stretch; gap: 5px; }
-.reading-main { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+/* 文本链接的有效命中高度统一到 WCAG 2.5.8 的 24px 下限；保持轻量链接外观，
+   不把每行读数改成按钮组。行内“处置/复核”同样获得明确热区与 hover 反馈。 */
+.reading-rule a,
+.pending-panel .panel-head > a,
+.event .text small a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  vertical-align: middle;
+}
+.reading-rule a:hover,
+.pending-panel .panel-head > a:hover,
+.event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
+/* 量程刻度条（检定仪表台的结构签名）：填充 scaleX（合成层，刷新不触发布局），
+   刻线立在保护上限位置。条高 8px——3px 的细线在整页里根本看不见，
+   8px 才配得上 24px 的读数本体。首次挂载从 0 播到当前值（600ms），
+   之后数据刷新交给 transition。刻线读数越限时转红——「限位针」。
+   overflow 可见是为了让刻线上下各探出 3px——像量具上的限位针。 */
+@keyframes track-in {
+  from { transform: scaleX(0); }
+}
+.reading-track {
+  position: relative;
+  height: 8px;
+  background: var(--surface-3);
+  border-radius: 4px;
+}
+.reading-track i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 420ms var(--ease-out), background 280ms var(--ease-out);
+  animation: track-in 600ms var(--ease-out) backwards;
+}
+.reading-track i.ok { background: var(--ok); }
+.reading-track i.warn { background: var(--warn); }
+.reading-track i.danger { background: var(--danger); }
+.reading-track .tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-2);
+  opacity: 0.8;
+}
+.reading.is-danger .reading-track .tick { background: var(--danger); opacity: 1; }
+.stale-text { color: var(--danger-ink); font-weight: 600; }
+.event .text { min-width: 0; flex: 1; }
+.event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-2xs); }
+.row select { min-height: 30px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.chans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* 这一行两栏强行等高：左侧只有三张短卡片，右侧是 4 行读数表。
+   等高的收益是「面板底边对齐」，代价是左栏卡片内部要拉开分布——
+   卡片内用 space-between 把状态、名称、触发源分到上中下，看起来是排版，
+   而不是「一块面板下面空了一截」。 */
+.mid { align-items: stretch; }
+.mid > .panel { display: flex; flex-direction: column; }
+.mid > .panel > .chan-body { flex: 1; display: flex; }
+.mid .chans { flex: 1; align-items: stretch; }
+/* 读数网格：4 行 × 2 列。值优先竖排：标签 / 大读数 / 量程条 / 判据行。
+   分割线画在单元格上，不用表格是为了让每格内部自由分四层。 */
+.readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reading {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 11px var(--sp-4) 10px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+.reading:nth-child(2n) { border-right: none; }
+.reading:nth-last-child(-n + 2) { border-bottom: none; }
+.reading-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.r-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .reading-rule { font-size: var(--fs-2xs); line-height: 1.4; color: var(--muted); }
 /* 文本链接的有效命中高度统一到 WCAG 2.5.8 的 24px 下限；保持轻量链接外观，
    不把每行读数改成按钮组。行内“处置/复核”同样获得明确热区与 hover 反馈。 */
@@ -550,51 +719,22 @@ onBeforeUnmount(() => {
 .reading-rule a:hover,
 .pending-panel .panel-head > a:hover,
 .event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
-.reading-track { height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; }
-.reading-track i { display: block; height: 100%; background: var(--accent); }
-.reading-track i.ok { background: var(--ok); }
-.reading-track i.warn { background: var(--warn); }
-.reading-track i.danger { background: var(--danger); }
-.stale-text { color: var(--danger-ink); font-weight: 600; }
-.event .text { min-width: 0; flex: 1; }
-.event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-2xs); }
-.row select { min-height: 30px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.chans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-/* 这一行两栏强行等高：左侧只有三张短卡片，右侧是 4 行读数表。
-   等高的收益是「面板底边对齐」，代价是左栏卡片内部要拉开分布——
-   卡片内用 space-between 把状态、名称、触发源分到上中下，看起来是排版，
-   而不是「一块面板下面空了一截」。 */
-.mid { align-items: stretch; }
-.mid > .panel { display: flex; flex-direction: column; }
-.mid > .panel > .chan-body { flex: 1; display: flex; }
-.mid .chans { flex: 1; align-items: stretch; }
-/* 读数网格：4 行 × 2 列。分割线用 border 画在单元格上，
-   不用表格是为了让「标签 / 数值 + 采样时刻」能在窄格子里两行排下。 */
-.readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.reading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px var(--sp-4);
-  border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  min-width: 0;
+/* 读数本体：24px mono 加粗，全页最大的字。正常 = 墨色（彩色只留给异常），
+   逼近上限 warn 橙、越限 danger 红——颜色本身就是判据的一部分。 */
+.r-value {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
-.reading:nth-child(2n) { border-right: none; }
-.reading:nth-last-child(-n + 2) { border-bottom: none; }
-.r-label {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.r-value { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
-.r-value .num { font-size: var(--fs-base); font-weight: 600; letter-spacing: -0.01em; }
-.r-value em { font-style: normal; font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); margin-left: 2px; }
-.r-time { font-size: var(--fs-2xs); }
+.r-value em { font-style: normal; font-size: var(--fs-xs); font-weight: 450; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
+.reading.is-warn .r-value { color: var(--warn-ink); }
+.reading.is-danger .r-value { color: var(--danger-ink); }
+.reading.is-stale .r-value { color: var(--muted); }
+.r-time { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+/* 刷新闪现：这一格的读数做一次 600ms 呼吸（keyframes 全站共用） */
+.reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
 .chan {
   border: 1px solid var(--line);
   border-left: 3px solid var(--line-strong);
@@ -605,7 +745,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   justify-content: flex-start;
   gap: 7px;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 /* 状态只靠左色条 + 右上标签表达，不整块染色：三张卡片并排时，
    整块淡橙/淡红在深色主题下会糊成一片土褐，反而看不出哪张是坏的。 */
@@ -652,7 +792,7 @@ onBeforeUnmount(() => {
   padding: 8px var(--sp-4);
   font-size: var(--fs-sm);
   border-bottom: 1px solid var(--line);
-  transition: background 120ms ease;
+  transition: background var(--dur-1) var(--ease-out);
 }
 .event:hover { background: var(--panel-2); }
 .event:last-child { border-bottom: none; }
