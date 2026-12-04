@@ -961,7 +961,8 @@ def test_注销先过同一dirty守卫且取消时不停止实时流():
 let allowed = false;
 const stops = [];
 const logouts = [];
-globalThis.window = { location: { hash: '#/kpi', search: '', hostname: 'localhost' } };
+globalThis.window = { location: { hash: '#/kpi', search: '', hostname: 'localhost' },
+  matchMedia: () => ({ matches: false }) };
 globalThis.localStorage = { getItem: () => null, setItem: noop };
 const vm = loadSetup('./src/App.vue', {
   computed, ref, onMounted: noop, onBeforeUnmount: noop, watch: noop,
