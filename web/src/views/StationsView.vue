@@ -13,11 +13,6 @@
  * 正在炒的菜和已经出餐的菜在图上如果长得一样，看一眼不知道「现在灶上有没有人」。
  * 未结束的段延伸到「此刻」，并加虚线描边 + 右侧箭头形状，一眼区分。
  *
- * ## 为什么甘特下面要单独列转派留痕
- *
- * 甘特只能看出「换过人」，看不出「为什么换、谁决定的」。评审和复盘问的恰恰
- * 是后者，所以把 `handovers` 单列一张表。
- *
  * ## 为什么要在这页放「上灶 / 释放」按钮
  *
  * 真实流程里上灶是刷卡的（RC522 → TFT），但**答辩现场只有一块开发板**，读卡器
@@ -51,7 +46,6 @@ const picks = ref({})
 const writable = computed(() => can('order.write'))
 
 const segments = computed(() => gantt.value?.segments || [])
-const handovers = computed(() => gantt.value?.handovers || [])
 /** 已派待上灶：派单不会产生占用会话，甘特图上看不到，必须单列。 */
 const reservations = computed(() => gantt.value?.reservations || [])
 function reservedFor(stationId) {
@@ -346,39 +340,6 @@ onBeforeUnmount(() => {
           empty="还没有上灶记录。派单后刷卡上灶（或点「上灶」）才会出现在这里。"
           label="工位占用时间轴：每个工位一行，色块表示该时段被哪位厨师占用"
         />
-      </div>
-    </section>
-
-    <!-- 转派留痕 -->
-    <section class="panel">
-      <div class="panel-head">
-        <span class="panel-title">转派 / 接管留痕</span>
-        <span class="panel-sub">{{ handovers.length }} 条</span>
-      </div>
-      <div class="panel-body tight">
-        <div v-if="!handovers.length" class="empty">
-          没有转派记录。离岗转派（#11）触发时，每一次换人都会留一条。
-        </div>
-        <table aria-label="表格：时间、订单、子项、原因、操作人" v-else class="table cards">
-          <thead>
-            <tr>
-              <th scope="col" style="width: 86px">时间</th>
-              <th scope="col" style="width: 110px">订单</th>
-              <th scope="col" style="width: 70px" class="num">子项</th>
-              <th scope="col">原因</th>
-              <th scope="col" style="width: 96px">操作人</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, i) in handovers" :key="i">
-              <td data-label="时间" class="mono tiny">{{ fmtTime(row.ts) }}</td>
-              <td data-label="订单" class="mono small">{{ row.order_no }}</td>
-              <td data-label="子项" class="num mono tiny">#{{ row.item_id ?? '—' }}</td>
-              <td data-label="原因" class="pre-wrap">{{ row.reason }}</td>
-              <td data-label="操作人" class="small">{{ row.actor || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </section>
   </div>
