@@ -114,8 +114,8 @@
   /* 阴影 1 档（仅浮层：抽屉/弹窗/toast） */
   --shadow-float: 0 2px 8px rgba(0, 0, 0, 0.06), 0 16px 48px rgba(0, 0, 0, 0.12);
 
-  /* 焦点环 */
-  --focus-ring: 0 0 0 3px var(--accent-soft);
+  /* 焦点环：契约硬约束 2px + offset 2px；用较深的 ink 保证浅底上可见 */
+  --focus-ring-color: var(--accent-ink);
 
   /* 动效：曲线 3 / 时长 3。禁 linear/ease/bounce/elastic。 */
   --dur-1: 120ms;
@@ -166,11 +166,15 @@
   --info-ink: #7fc2e2;
   --on-danger: #1d1d1f;
 
-  --focus-ring: 0 0 0 3px rgba(63, 143, 185, 0.5);
+  --focus-ring-color: var(--accent-ink);
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
+
+/* 375px 硬约束：长单词 / URL 不撑破容器。overflow-wrap:anywhere 在任意字符处断行，
+   比 break-word 更稳（后者对超长无空格串无效）。html 的 overflow:clip 是第二道保险。 */
+body { overflow-wrap: anywhere; }
 
 html, body, #app { height: 100%; }
 
@@ -227,9 +231,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
    全站统一焦点环。`:focus-visible` 只在键盘触发时出现，鼠标点击不闪边框。
    `:where()` 零特异性，业务组件想覆盖直接写自己的即可。 */
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: var(--radius);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 /* 表单控件的焦点环与自身圆角对齐，不再额外加圆角 */
 :where(input, select, textarea):focus-visible { border-radius: var(--radius); }
@@ -523,8 +526,8 @@ body:not([data-nav]) .content .chans > * {
 .checkbox-control:has(input:disabled) { opacity: .45; cursor: not-allowed; }
 .checkbox-control:has(input:disabled) input { cursor: not-allowed; }
 .checkbox-control:has(input:focus-visible) {
-  border-radius: var(--radius);
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .input, .select {
@@ -716,6 +719,12 @@ body:not([data-nav]) .content .chans > * {
 @media (pointer: coarse) {
   :where(button, summary, select, input:not([type="checkbox"]):not([type="radio"]), .row-item) {
     min-height: 44px;
+  }
+  /* .seg-btn 有类选择器 min-height:32px，:where() 零特异性压不过，需显式提升。
+     375px 契约硬约束：触摸目标 ≥44px，间距 ≥8px。 */
+  .seg-btn, .segmented button {
+    min-height: 44px;
+    padding-inline: 14px;
   }
 }
 

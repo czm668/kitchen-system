@@ -43,6 +43,16 @@ PROBE_JS = r"""
 
   return {
     viewport: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
+    // 指针能力：375px 真机应命中 coarse；headless 默认 fine 会让 44px 触摸规则测不到
+    pointer: { coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(pointer: fine)').matches },
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    // reduce 下不应有残留动画/过渡（信息完整由 DOM 内容保证，这里查动画属性）
+    motionResidue: q('*').filter((el) => { const s = getComputedStyle(el);
+      // 0.01ms(=1e-05s) 是契约 reduced-motion 降级写法，< 1ms 视为无动画
+      return (s.animationName && s.animationName !== 'none' && parseFloat(s.animationDuration) >= 0.001)
+          || (s.transitionDuration && parseFloat(s.transitionDuration) >= 0.001); })
+      .slice(0, 8).map((el) => ({ tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 30),
+        anim: getComputedStyle(el).animationName, trans: getComputedStyle(el).transitionDuration })),
     scrollWidth: de.scrollWidth,
     clientWidth: de.clientWidth,
     horizontalOverflow: de.scrollWidth > de.clientWidth,
@@ -57,8 +67,9 @@ PROBE_JS = r"""
       h: Math.round(el.getBoundingClientRect().height),
       top: Math.round(el.getBoundingClientRect().top),
     })),
-    // 触摸目标高度（<768 应 >=48）
-    touchTargets: q('button,.tab-item,.nav-item,input,select,.chip,.seg-btn')
+    // 触摸目标高度（<768 应 >=44）。只统计真正可交互的控件；.chip 是纯展示 span，
+    // 无 tabindex/role/onclick，计入会误报。
+    touchTargets: q('button,a[href],.tab-item,.nav-item,input,select,textarea,[role="button"],[tabindex]:not([tabindex="-1"])')
       .filter(inViewport).map((el) => ({
         tag: el.tagName.toLowerCase(),
         cls: typeof el.className === 'string' ? el.className : '',
@@ -94,9 +105,16 @@ PROBE_JS = r"""
     // toast 底边距（若有）
     toast: (() => { const t = d.querySelector('.toast-host, .toast'); if (!t) return null;
       const r = t.getBoundingClientRect(); return { bottom: Math.round(window.innerHeight - r.bottom), h: Math.round(r.height) }; })(),
-    // 焦点环禁用 outline:none 裸奔检查（:focus-visible 规则由 CSS 保证，这里只取静态样式）
+    // 焦点环：静态 outline:none 不算裸奔，关键是 :focus-visible 有全局兜底
     outlineNoneCount: q('button,a,input,select,textarea').filter((el) =>
       getComputedStyle(el).outlineStyle === 'none').length,
+    focusRing: (() => {
+      const el = d.querySelector('button');
+      if (!el) return null;
+      el.focus();
+      const s = getComputedStyle(el);
+      return { outline: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset };
+    })(),
   };
 })()
 """
@@ -109,6 +127,8 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=375)
     ap.add_argument("--height", type=int, default=667)
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
+    ap.add_argument("--reduce", action="store_true", help="模拟 prefers-reduced-motion: reduce")
+    ap.add_argument("--stress", action="store_true", help="注入长串/长 URL 测是否撑破 375px")
     ap.add_argument("--cdp-port", type=int, default=9350)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
@@ -129,6 +149,14 @@ def main() -> int:
             cdp.call("Emulation.setDeviceMetricsOverride", {
                 "width": args.width, "height": args.height,
                 "deviceScaleFactor": 1, "mobile": args.width < 768})
+            # 375px 手机是触摸设备：不开触摸模拟时 headless 报 pointer:fine，
+            # 会让 @media (pointer: coarse) 的 44px 热区规则测不到，属假阴性。
+            if args.width < 768:
+                cdp.call("Emulation.setTouchEmulationEnabled", {
+                    "enabled": True, "maxTouchPoints": 1})
+            if args.reduce:
+                cdp.call("Emulation.setEmulatedMedia", {
+                    "features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
             cdp.call("Page.navigate", {"url": args.base})
             time.sleep(1.2)
             login_js = (
@@ -143,11 +171,36 @@ def main() -> int:
                 return 1
             cdp.call("Page.navigate", {"url": f"{args.base}/?autologin&theme={args.theme}#/{args.route}"})
             time.sleep(3.0)
+            # 先采首屏初始态：Tab 会让 skip-link 显现，污染首屏可交互数/触摸目标统计
             r = cdp.call("Runtime.evaluate", {"expression": PROBE_JS, "returnByValue": True})
             data = (r.get("result") or {}).get("value")
+            # 再真键盘 Tab 触发 :focus-visible（脚本 focus() 不会命中该伪类）
+            cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab",
+                      "code": "Tab", "windowsVirtualKeyCode": 9})
+            cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab",
+                      "code": "Tab", "windowsVirtualKeyCode": 9})
+            time.sleep(0.15)
+            ring_js = ("(()=>{const e=document.activeElement;if(!e)return null;const s=getComputedStyle(e);"
+                       "return {tag:e.tagName.toLowerCase(),cls:String(e.className).slice(0,30),"
+                       "focusVisible:e.matches(':focus-visible'),outline:s.outlineStyle,"
+                       "width:s.outlineWidth,offset:s.outlineOffset};})()")
+            r = cdp.call("Runtime.evaluate", {"expression": ring_js, "returnByValue": True})
+            focus_ring = (r.get("result") or {}).get("value")
             if not data:
                 print("[FAIL] 探针无返回", json.dumps(r, ensure_ascii=False)[:400])
                 return 1
+            data["focusKeyboard"] = focus_ring
+            if args.stress:
+                stress_js = ("""(()=>{const de=document.documentElement;const before=de.scrollWidth;
+                  const host=document.querySelector('main')||document.body;
+                  const probe=document.createElement('p');
+                  probe.style.cssText='width:100%;max-width:100%';
+                  probe.textContent='https://example.com/'+ 'A'.repeat(2000) +'/' + '超长中文'.repeat(200);
+                  host.appendChild(probe);
+                  const after=de.scrollWidth;probe.remove();
+                  return {before,after,grew:after>de.clientWidth};})()""")
+                r = cdp.call("Runtime.evaluate", {"expression": stress_js, "returnByValue": True})
+                data["stress"] = (r.get("result") or {}).get("value")
             out = json.dumps(data, ensure_ascii=False, indent=2)
             print(out)
             if args.out:

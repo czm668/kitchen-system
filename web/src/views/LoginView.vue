@@ -540,7 +540,9 @@ onMounted(() => {
 }
 .demo-row:focus-visible {
   background: var(--surface-1);
-  box-shadow: var(--focus-ring), inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 .user { font-size: 13px; color: var(--accent-ink); font-weight: 600; }
 .role { font-size: 13px; color: var(--muted); }
