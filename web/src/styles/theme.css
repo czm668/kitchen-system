@@ -240,7 +240,7 @@ body {
 }
 
 a { color: var(--accent-ink); text-decoration: none; }
-
+/* a:hover 移到文件末尾的 @media (hover:hover) 块（见「指针能力分层」段） */
 
 h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -0.015em; }
 /* 标题均衡换行：多行时每行长度接近，不会最后一行孤零零挂一个词 */
@@ -701,7 +701,7 @@ body:not([data-nav]) .content .chans > * {
     background: var(--surface-1);
   }
   .table.cards tr:last-child { margin-bottom: 0; }
-
+  /* 卡片上不再有 hover 变色：整块变色会让人以为「整张卡可点」 */
   .table.cards td {
     /* 用 block + 绝对定位的标签，而不是 grid：一个格子里常有多个子元素
        （内容 + 指标名、状态 + 「超时」、金额 + 备注），grid 会把它们挤进
