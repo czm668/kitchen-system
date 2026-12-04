@@ -1596,23 +1596,26 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 <style scoped>
 .stack { display: flex; flex-direction: column; gap: 14px; }
 
-/* 联锁时不再整圈染红、也不整块染底：整块 red 在深色主题下会糊成土褐色方块，
-   按钮反而被吃掉。改成「中性卡片 + 左侧 3px 状态条」——危险仍一眼可见，
-   而卡片里的按钮始终是这块区域里最亮的东西。 */
+/* 契约 §10 T12：删全部 3px 色条，改「8px 语义圆点 + 组名文字标签」。
+   去卡片化：上发丝线分组 + surface-2 抬升，不用圆角卡片+阴影。 */
 .chan {
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line);
-  border-radius: var(--radius);
-  padding: 13px 14px;
-  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: var(--sp-3) 0;
+  background: none;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--sp-2);
   min-width: 0;
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
-.chan.danger { border-left-color: var(--danger); }
-.chan.warn { border-left-color: var(--warn); }
+/* 8px 语义圆点承载色彩，chan-head 已有 strong 组名 + tag 文字标签承载语义 */
+.chan-head::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  flex: none; background: var(--muted);
+}
+.chan.danger .chan-head::before { background: var(--danger); }
+.chan.warn .chan-head::before { background: var(--warn); }
+.chan.ok .chan-head::before { background: var(--ok); }
 
 .chan-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2); }
 .chan-head strong { flex: 1; min-width: 0; font-size: var(--fs-2); }
