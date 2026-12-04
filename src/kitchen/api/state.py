@@ -1355,7 +1355,19 @@ class AppState:
             stream.write(f"{value}\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, self._event_seq_path)
+        # Windows 上目标文件被杀毒/索引/其他读者短暂占用时，os.replace 会返回
+        # WinError 5（PermissionError）。这是热路径，只做毫秒级有界重试：
+        # 最多 5 次、总退避 0.24s；耗尽仍抛原异常，不吞错。
+        delay = 0.02
+        for attempt in range(5):
+            try:
+                os.replace(temporary, self._event_seq_path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.1)
         self._fsync_directory(self._event_seq_path.parent)
 
     def _emit(self, kind: str, body: dict[str, Any]) -> dict[str, Any]:

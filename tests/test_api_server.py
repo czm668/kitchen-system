@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
+import os
 import socket
 import urllib.error
 import urllib.request
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from kitchen.api import ApiServer
+from kitchen.api import state as api_state
 from kitchen.api.server import MAX_BODY_BYTES, MAX_SSE_CLIENTS
 
 from api_support import PASSWORD, make_state
@@ -416,6 +418,54 @@ class TestStream:
 
     def test_默认上限是8(self):
         assert MAX_SSE_CLIENTS == 8
+
+
+# =========================================================== 事件游标落盘
+class TestEventSeqPersistence:
+    """Windows 目标文件被短暂占用（WinError 5）时，游标写不能直接变成假红。"""
+
+    def test_替换遇权限拒绝重试后成功(self, tmp_path, monkeypatch):
+        state = make_state(tmp_path)
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def flaky_replace(src, dst):
+            if Path(dst).name == "runtime_event_seq.wal":
+                calls["count"] += 1
+                if calls["count"] <= 3:
+                    raise PermissionError(5, "拒绝访问", str(src))
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(api_state.os, "replace", flaky_replace)
+        try:
+            state.emit("customer", {"index": 0})
+        finally:
+            state.stop()
+
+        assert calls["count"] == 3 + 1
+        assert state._event_seq_path.read_text(encoding="utf-8") == "1\n"
+        assert state.event_seq == 1
+
+    def test_替换持续权限拒绝时原异常穿透(self, tmp_path, monkeypatch):
+        state = make_state(tmp_path)
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def denied_replace(src, dst):
+            if Path(dst).name == "runtime_event_seq.wal":
+                calls["count"] += 1
+                raise PermissionError(5, "拒绝访问", str(src))
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(api_state.os, "replace", denied_replace)
+        try:
+            with pytest.raises(PermissionError):
+                state.emit("customer", {"index": 0})
+        finally:
+            state.stop()
+
+        assert calls["count"] == 5
+        assert state.event_seq == 0
 
 
 class TestProductionSecrets:
