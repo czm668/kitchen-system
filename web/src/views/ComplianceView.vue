@@ -26,7 +26,7 @@
  * 他再刷。这个入口调的是同一条 `AdmissionController.scan()`，返回的
  * `describes` 就是 TFT 上那行提示——能直接对照现场看到的那句话。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
@@ -64,22 +64,60 @@ const traceDraftText = ref('')
 const savingTrace = ref(false)
 
 const writable = computed(() => can('recipe.write'))
+/** 契约 §7.2：资质改多选 checkbox 组 */
+const QUAL_OPTIONS = ['营业执照', '食品生产许可证', '食品经营许可证', '检疫合格证明']
 
+/** 契约 §7.2：到期时间快捷项 +3/+7/+30 天（无保质期数据，禁止假默认值） */
+function plusDays(baseLocal, days) {
+  const d = baseLocal ? new Date(baseLocal) : new Date()
+  if (Number.isNaN(d.getTime())) return ''
+  d.setDate(d.getDate() + days)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+/** datetime-local 的 T 分隔转后端 `YYYY-MM-DD HH:mm:ss` */
+function toApiTime(v) {
+  if (!v) return null
+  const s = String(v).replace('T', ' ')
+  return s.length === 16 ? `${s}:00` : s
+}
+/** 后端 `YYYY-MM-DD HH:mm:ss` → datetime-local 的 `YYYY-MM-DDTHH:mm` */
+function toLocalTime(v) {
+  if (!v) return ''
+  return String(v).replace(' ', 'T').slice(0, 16)
+}
+/** 契约 §9.1：校验错误必须 inline（.field-error），禁止 toast 报表单错误 */
+const fieldErrors = reactive({ inspect: '', test: '' })
+function clearFieldErrors() { fieldErrors.inspect = ''; fieldErrors.test = '' }
+
+/** 契约 §7.2：建议值用本地日期 + 序号，避免手输；并发重号由后端 inline 报错。 */
+function suggestNo(prefix) {
+  const d = new Date()
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  return `${prefix}-${ymd}-001`
+}
+/** datetime-local 需要 `YYYY-MM-DDTHH:mm`；默认「现在」，+N 天快捷项在模板里给。 */
+function nowLocal() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 function blankSupplier() {
   return { id: null, name: '', license_no: '', contact: '',
            qualifications: [], state: 'active' }
 }
 function blankBatch() {
-  return { id: null, batch_no: '', dish_id: dishOptions.value[0]?.id ?? null,
-           produced_at: '', expire_at: '', state: 'produced' }
+  return { id: null, batch_no: suggestNo('B'), dish_id: dishOptions.value[0]?.id ?? null,
+           produced_at: nowLocal(), expire_at: '', state: 'produced' }
 }
 function blankTrace() {
-  return { id: null, code: '', batch_id: null, supplier_id: null }
+  // 契约 §7.2：删「溯源码·供应商」字段——由关联批次推导
+  return { id: null, code: '', batch_id: null }
 }
 function blankIngredient() {
-  return { id: null, batch_no: '', ingredient_name: '',
+  return { id: null, batch_no: suggestNo('IB'), ingredient_name: '',
            supplier_id: suppliers.value[0]?.id ?? null,
-           received_at: '', expire_at: '', state: 'received' }
+           received_at: nowLocal(), expire_at: '', state: 'received' }
 }
 
 const TABS = [
@@ -205,7 +243,7 @@ function editSupplier(row) {
   traceDraft.value = null; batchDraft.value = null; ingredientDraft.value = null
 }
 function editBatch(row) {
-  batchDraft.value = { ...row }
+  batchDraft.value = { ...row, produced_at: toLocalTime(row.produced_at), expire_at: toLocalTime(row.expire_at) }
   supplierDraft.value = null; traceDraft.value = null; ingredientDraft.value = null
 }
 function editTrace(row) {
@@ -215,7 +253,7 @@ function editTrace(row) {
 }
 function editIngredient(row) {
   ingredientDraft.value = { ...row,
-    received_at: row.received_at || '', expire_at: row.expire_at || '' }
+    received_at: toLocalTime(row.received_at), expire_at: toLocalTime(row.expire_at) }
   ingredientDraftText.value = row.inspection ? JSON.stringify(row.inspection, null, 2) : ''
   supplierDraft.value = null; batchDraft.value = null; traceDraft.value = null
 }
@@ -247,8 +285,8 @@ async function saveBatch() {
     await api.post('/api/trace/batches', {
       ...d,
       dish_id: Number(d.dish_id),
-      produced_at: d.produced_at || null,
-      expire_at: d.expire_at || null,
+      produced_at: toApiTime(d.produced_at),
+      expire_at: toApiTime(d.expire_at),
     })
     toastOk(`批次「${d.batch_no}」已保存`)
     batchDraft.value = null
@@ -263,6 +301,8 @@ async function saveBatch() {
 async function saveIngredient() {
   const d = ingredientDraft.value
   if (!d) return
+  clearFieldErrors()
+  if (!d.expire_at) { fieldErrors.inspect = '请填写到期时间或选择 +3/+7/+30 天快捷项'; return }
   let inspection = {}
   const text = ingredientDraftText.value.trim()
   if (text) {
@@ -272,7 +312,7 @@ async function saveIngredient() {
         throw new Error('检疫信息必须是 JSON 对象')
       }
     } catch (err) {
-      toastWarn(`检疫信息不是合法 JSON：${err.message}`)
+      fieldErrors.inspect = `检疫信息不是合法 JSON：${err.message}`
       return
     }
   }
@@ -281,8 +321,8 @@ async function saveIngredient() {
     await api.post('/api/trace/ingredient-batches', {
       ...d,
       supplier_id: Number(d.supplier_id),
-      received_at: d.received_at || null,
-      expire_at: d.expire_at || null,
+      received_at: toApiTime(d.received_at),
+      expire_at: toApiTime(d.expire_at),
       inspection,
     })
     toastOk(`原料批次「${d.batch_no}」已保存`)
@@ -299,6 +339,7 @@ async function saveIngredient() {
 async function saveTrace() {
   const d = traceDraft.value
   if (!d) return
+  clearFieldErrors()
   let payload = {}
   const text = traceDraftText.value.trim()
   if (text) {
@@ -308,7 +349,7 @@ async function saveTrace() {
         throw new Error('检测信息必须是 JSON 对象')
       }
     } catch (err) {
-      toastWarn(`检测信息不是合法 JSON：${err.message}`)
+      fieldErrors.test = `检测信息不是合法 JSON：${err.message}`
       return
     }
   }
@@ -317,7 +358,8 @@ async function saveTrace() {
     await api.post('/api/trace/codes', {
       ...d,
       batch_id: d.batch_id === '' || d.batch_id == null ? null : Number(d.batch_id),
-      supplier_id: d.supplier_id === '' || d.supplier_id == null ? null : Number(d.supplier_id),
+      // 契约 §7.2：溯源码不再手选供应商，由关联批次推导，传 null
+      supplier_id: null,
       payload,
     })
     toastOk(`溯源码「${d.code}」已保存`)
@@ -564,16 +606,24 @@ onBeforeUnmount(() => scope.invalidate())
             </table>
             <div v-if="ingredientDraft" class="form-grid">
               <label>原料名称 <input v-model="ingredientDraft.ingredient_name" class="input" placeholder="五花肉" /></label>
-              <label>到货批次号 <input v-model="ingredientDraft.batch_no" class="input" placeholder="IB-001" /></label>
+              <label>到货批次号 <input v-model="ingredientDraft.batch_no" class="input" placeholder="IB-YYYYMMDD-NNN" /></label>
               <label>供应商
                 <select v-model.number="ingredientDraft.supplier_id" class="input">
                   <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.name }}</option>
                 </select>
               </label>
-              <label>到货时间 <input v-model="ingredientDraft.received_at" class="input" placeholder="2026-11-16 08:00" /></label>
-              <label>到期时间 <input v-model="ingredientDraft.expire_at" class="input" placeholder="2026-11-23 08:00" /></label>
-              <label>检疫信息（JSON）
+              <label>到货时间 <input v-model="ingredientDraft.received_at" type="datetime-local" class="input" /></label>
+              <label>到期时间（无保质期数据，禁止假默认值）
+                <input v-model="ingredientDraft.expire_at" type="datetime-local" class="input" />
+                <span class="quick-dates">
+                  <button type="button" @click="ingredientDraft.expire_at = plusDays(ingredientDraft.received_at, 3)">+3天</button>
+                  <button type="button" @click="ingredientDraft.expire_at = plusDays(ingredientDraft.received_at, 7)">+7天</button>
+                  <button type="button" @click="ingredientDraft.expire_at = plusDays(ingredientDraft.received_at, 30)">+30天</button>
+                </span>
+              </label>
+              <label class="full">检疫信息（JSON，扫码后展示）
                 <textarea v-model="ingredientDraftText" class="input" rows="3" placeholder='{"项目":"兽药残留","结果":"合格","报告":"JY-001"}'></textarea>
+                <span v-if="fieldErrors.inspect" class="field-error">{{ fieldErrors.inspect }}</span>
               </label>
               <div class="form-actions">
                 <button class="btn sm primary" :disabled="savingTrace" @click="saveIngredient">保存原料批次</button>
@@ -588,21 +638,20 @@ onBeforeUnmount(() => scope.invalidate())
               <h3>溯源码 <span class="tiny muted">（顾客扫码查询的码）</span></h3>
               <button v-if="writable && !traceDraft" class="btn sm" @click="traceDraft = blankTrace(); traceDraftText = ''">+ 新增溯源码</button>
             </div>
-            <table aria-label="表格：溯源码、菜品批次、供应商、检测信息、操作" class="table cards">
+            <table aria-label="表格：溯源码、菜品批次、检测信息、操作" class="table cards">
               <thead>
                 <tr>
-                  <th scope="col">溯源码</th><th scope="col">菜品批次</th><th scope="col">供应商</th><th scope="col">检测信息</th><th scope="col" v-if="writable" style="width:56px">操作</th>
+                  <th scope="col">溯源码</th><th scope="col">菜品批次</th><th scope="col">检测信息</th><th scope="col" v-if="writable" style="width:56px">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in traceCodes" :key="row.code">
                   <td data-label="溯源码" class="mono small">{{ row.code }}</td>
                   <td data-label="菜品批次" class="small">{{ batches.find((b) => b.id === row.batch_id)?.batch_no || row.batch_id || '—' }}</td>
-                  <td data-label="供应商" class="small">{{ suppliers.find((s) => s.id === row.supplier_id)?.name || row.supplier_id || '—' }}</td>
                   <td data-label="检测信息" class="tiny muted pre-wrap">{{ Object.entries(row.payload || {}).map(([k, v]) => `${k}:${v}`).join('，') || '—' }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editTrace(row)">编辑</button></td>
                 </tr>
-                <tr v-if="!traceCodes.length"><td colspan="5" class="empty">还没有溯源码</td></tr>
+                <tr v-if="!traceCodes.length"><td colspan="4" class="empty">还没有溯源码</td></tr>
               </tbody>
             </table>
             <div v-if="traceDraft" class="trace-form">
@@ -614,14 +663,9 @@ onBeforeUnmount(() => scope.invalidate())
                     <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.batch_no }}</option>
                   </select>
                 </label>
-                <label>供应商
-                  <select v-model="traceDraft.supplier_id" class="select">
-                    <option :value="null">— 不关联 —</option>
-                    <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.name }}</option>
-                  </select>
-                </label>
                 <label class="full">检测信息（JSON 对象，扫码后逐条展示）
                   <textarea v-model="traceDraftText" class="input" rows="3" placeholder='{"dish":"红烧肉","检测":"合格","检验员":"王组长","报告":"JC-2026-1121"}'></textarea>
+                  <span v-if="fieldErrors.test" class="field-error">{{ fieldErrors.test }}</span>
                 </label>
               </div>
               <div class="form-actions">
@@ -656,14 +700,21 @@ onBeforeUnmount(() => scope.invalidate())
             </table>
             <div v-if="batchDraft" class="trace-form">
               <div class="form-grid">
-                <label>批次号 <input v-model="batchDraft.batch_no" class="input" placeholder="B-DEMO-005" /></label>
+                <label>批次号 <input v-model="batchDraft.batch_no" class="input" placeholder="B-YYYYMMDD-NNN" /></label>
                 <label>菜品
                   <select v-model="batchDraft.dish_id" class="select">
                     <option v-for="d in dishOptions" :key="d.id" :value="d.id">{{ d.name }}</option>
                   </select>
                 </label>
-                <label>生产时间 <input v-model="batchDraft.produced_at" class="input" placeholder="2026-11-17 09:00:00" /></label>
-                <label>到期时间 <input v-model="batchDraft.expire_at" class="input" placeholder="2026-11-19 09:00:00" /></label>
+                <label>生产时间 <input v-model="batchDraft.produced_at" type="datetime-local" class="input" /></label>
+                <label>到期时间
+                  <input v-model="batchDraft.expire_at" type="datetime-local" class="input" />
+                  <span class="quick-dates">
+                    <button type="button" @click="batchDraft.expire_at = plusDays(batchDraft.produced_at, 3)">+3天</button>
+                    <button type="button" @click="batchDraft.expire_at = plusDays(batchDraft.produced_at, 7)">+7天</button>
+                    <button type="button" @click="batchDraft.expire_at = plusDays(batchDraft.produced_at, 30)">+30天</button>
+                  </span>
+                </label>
               </div>
               <div class="form-actions">
                 <button class="btn sm primary" :disabled="savingTrace" @click="saveBatch">保存批次</button>
@@ -699,8 +750,17 @@ onBeforeUnmount(() => scope.invalidate())
               <div class="form-grid">
                 <label>名称 <input v-model="supplierDraft.name" class="input" placeholder="XX食品厂" /></label>
                 <label>许可证号 <input v-model="supplierDraft.license_no" class="input" /></label>
-                <label>联系人 <input v-model="supplierDraft.contact" class="input" /></label>
-                <label class="full">资质（逗号分隔） <input v-model="supplierDraft.qualifications" class="input" placeholder="营业执照,食品生产许可证" /></label>
+                <!-- 契约 §7.2：资质改多选 checkbox 组，联系人折叠进「高级项」 -->
+                <fieldset class="full qual-group">
+                  <legend>资质（可多选）</legend>
+                  <label v-for="q in QUAL_OPTIONS" :key="q" class="qual-item">
+                    <input type="checkbox" :value="q" v-model="supplierDraft.qualifications" /> {{ q }}
+                  </label>
+                </fieldset>
+                <details class="full advanced-item">
+                  <summary>高级项：联系人</summary>
+                  <label>联系人 <input v-model="supplierDraft.contact" class="input" placeholder="选填" /></label>
+                </details>
               </div>
               <div class="form-actions">
                 <button class="btn sm primary" :disabled="savingTrace" @click="saveSupplier">保存供应商</button>
@@ -802,4 +862,23 @@ onBeforeUnmount(() => scope.invalidate())
 .form-grid .input, .form-grid .select { width: 100%; }
 .form-grid textarea.input { height: auto; resize: vertical; font-family: var(--font-body); }
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* 契约 §7.2 / §9.1：到期快捷项、inline 校验错误、资质 checkbox 组、联系人折叠 */
+.quick-dates { display: inline-flex; gap: var(--sp-1); margin-top: var(--sp-1); flex-wrap: wrap; }
+.quick-dates button {
+  min-height: 32px; padding: 0 var(--sp-2);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-1); color: var(--accent-ink);
+  font-size: var(--fs-1); cursor: pointer;
+}
+.field-error { display: block; margin-top: var(--sp-1); font-size: var(--fs-1); color: var(--danger-ink); }
+.qual-group { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); margin: 0; }
+.qual-group legend { font-size: var(--fs-1); color: var(--muted); padding: 0 var(--sp-1); }
+.qual-item { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 44px; margin-right: var(--sp-3); font-size: var(--fs-2); cursor: pointer; }
+.advanced-item { border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.advanced-item summary { cursor: pointer; font-size: var(--fs-1); color: var(--muted); min-height: 32px; }
+.advanced-item[open] summary { margin-bottom: var(--sp-2); }
+@media (max-width: 767px) {
+  .quick-dates button, .advanced-item summary { min-height: 44px; }
+}
 </style>
