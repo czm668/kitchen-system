@@ -85,8 +85,37 @@ const NAV_GROUPS = ROUTES.reduce((acc, item) => {
 const DEFAULT_ROUTE = ROUTES[0]
 const activePath = ref(window.location.hash || DEFAULT_ROUTE.path)
 const booting = ref(true)
-const theme = ref(localStorage.getItem('kitchen.theme') === 'dark' ? 'dark' : 'light')
+
+/**
+ * 契约 §7.5-6：主题按视口记忆。≤1023px（平板/手机）与 ≥1024px（桌面）分开存，
+ * 避免在大屏切深色后手机端也跟着变。旧 key `kitchen.theme` 作为首次迁移兜底。
+ */
+const themeKey = () => (window.matchMedia('(max-width: 1023px)').matches
+  ? 'kitchen.theme.m' : 'kitchen.theme.d')
+function readTheme() {
+  return localStorage.getItem(themeKey())
+    || localStorage.getItem('kitchen.theme')
+    || 'light'
+}
+const theme = ref(readTheme())
 const nowTick = ref(Date.now())
+
+/** 契约 §4.1：<768 取消侧栏图标栏，改底部 3 项 Tab + 更多抽屉。 */
+const mqNarrow = window.matchMedia('(max-width: 767px)')
+const isNarrow = ref(mqNarrow.matches)
+const drawerOpen = ref(false)
+const userMenuOpen = ref(false)
+function onNarrowChange(e) {
+  isNarrow.value = e.matches
+  if (!e.matches) { drawerOpen.value = false; userMenuOpen.value = false }
+}
+/** 窄屏顶栏全局可信度词（契约 §7.5-5：顶栏收敛为 1 个词） */
+const credibilityWord = computed(() => ({
+  live: '数据实时', polling: '数据延迟', reconnecting: '重连中', offline: '数据离线',
+}[live.connection] || '数据离线'))
+/** 「更多」是否命中：当前路由不在底部三项（总览/工单）内 */
+const moreActive = computed(() => !['kpi', 'tickets'].includes(active.value.key))
+function overlayGo(path) { drawerOpen.value = false; userMenuOpen.value = false; go(path) }
 
 const active = computed(
   () => ROUTES.find((item) => item.path === activePath.value) || DEFAULT_ROUTE,
@@ -232,7 +261,8 @@ function onBeforeUnload(event) {
 
 function applyTheme(value) {
   theme.value = value
-  localStorage.setItem('kitchen.theme', value)
+  // 契约 §7.5-6：按当前视段落 key，手机/桌面主题互不干扰
+  localStorage.setItem(themeKey(), value)
   // 浅色是默认（暖灰底）：不设属性；只有深色才挂 data-theme="dark"
   applyThemeAttr(value)
 }
@@ -255,13 +285,14 @@ onMounted(async () => {
   applyTheme(theme.value)
   window.addEventListener('hashchange', onHashChange)
   window.addEventListener('beforeunload', onBeforeUnload)
+  mqNarrow.addEventListener('change', onNarrowChange)
   clockTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
   // 开发/演示口子：主题覆盖仍仅限本机；自动登录必须由构建开关显式开启。
   const params = new URLSearchParams(window.location.search)
   if (['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
     const themeParam = params.get('theme')
     if (themeParam === 'dark' || themeParam === 'light') {
-      localStorage.setItem('kitchen.theme', themeParam)
+      localStorage.setItem(themeKey(), themeParam)
       applyTheme(themeParam)
     }
     if (import.meta.env.VITE_DEMO_MODE === '1' && params.has('autologin')) {
@@ -287,6 +318,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onHashChange)
   window.removeEventListener('beforeunload', onBeforeUnload)
+  mqNarrow.removeEventListener('change', onNarrowChange)
   if (clockTimer) clearInterval(clockTimer)
   stopLive()
 })
@@ -315,7 +347,7 @@ watch(signedIn, (signed) => {
          它平时不可见（不在 tab 序列进入前是挪出屏幕的），一按 Tab 就出现在左上角。 -->
     <a class="skip-link" href="#main" @click="focusMain">跳到主内容</a>
 
-    <aside class="sidebar">
+    <aside v-if="!isNarrow" class="sidebar">
       <div class="brand">
         <div class="brand-mark">
           <Icon name="brand" :size="19" />
@@ -382,29 +414,41 @@ watch(signedIn, (signed) => {
         </div>
 
         <div class="meta">
-          <span class="clock mono" role="timer" :aria-label="`服务端时间 ${clockText}（与设备判据同源）`">
-            <span aria-hidden="true" class="clock-digits"><template v-for="(part, i) in clockParts" :key="i"><span v-if="i" class="colon">:</span><span class="clock-seg">{{ part }}</span></template></span>
-          </span>
-          <span v-if="live.overview?.time_scale > 1" class="tag warn mono">
-            <span class="speed-word">演示加速</span> ×{{ live.overview.time_scale }}
-          </span>
-          <span v-if="injecting" class="tag warn mono" :title="'控制页触发的演示信号（' + (lastInject?.by || '') + '）；报警由模拟产生，非真实传感器'">
-            ⚡ 正在模拟演示信号
-          </span>
-          <button class="btn ghost sm" type="button" @click="toggleTheme"
-                  :title="theme === 'dark' ? '切到浅色' : '切到深色'"
-                  :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'">
-            <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="14" />
-          </button>
-          <div class="user">
-            <div class="user-info">
-              <strong class="small">{{ me.name }}</strong>
-              <span class="tiny muted">{{ me.roleLabel }}</span>
-            </div>
-            <button class="btn ghost sm" type="button" @click="onLogout" title="退出登录" aria-label="退出登录">
-              <Icon name="logout" :size="14" />
+          <!-- 窄屏：顶栏收敛为 1 个全局可信度词 + 1 个用户菜单按钮（主题切换收进菜单） -->
+          <template v-if="isNarrow">
+            <span class="cred-word" :class="live.connection">{{ credibilityWord }}</span>
+            <button class="user-menu-btn" type="button"
+                    :aria-expanded="userMenuOpen" aria-label="用户菜单"
+                    @click="userMenuOpen = !userMenuOpen; drawerOpen = false">
+              <Icon name="gantt" :size="20" />
             </button>
-          </div>
+          </template>
+          <!-- 桌面：时钟 + 降级标记 + 主题按钮 + 用户/退出 -->
+          <template v-else>
+            <span class="clock mono" role="timer" :aria-label="`服务端时间 ${clockText}（与设备判据同源）`">
+              <span aria-hidden="true" class="clock-digits"><template v-for="(part, i) in clockParts" :key="i"><span v-if="i" class="colon">:</span><span class="clock-seg">{{ part }}</span></template></span>
+            </span>
+            <span v-if="live.overview?.time_scale > 1" class="tag warn mono">
+              <span class="speed-word">演示加速</span> ×{{ live.overview.time_scale }}
+            </span>
+            <span v-if="injecting" class="tag warn mono" :title="'控制页触发的演示信号（' + (lastInject?.by || '') + '）；报警由模拟产生，非真实传感器'">
+              ⚡ 正在模拟演示信号
+            </span>
+            <button class="btn ghost sm" type="button" @click="toggleTheme"
+                    :title="theme === 'dark' ? '切到浅色' : '切到深色'"
+                    :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'">
+              <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="14" />
+            </button>
+            <div class="user">
+              <div class="user-info">
+                <strong class="small">{{ me.name }}</strong>
+                <span class="tiny muted">{{ me.roleLabel }}</span>
+              </div>
+              <button class="btn ghost sm" type="button" @click="onLogout" title="退出登录" aria-label="退出登录">
+                <Icon name="logout" :size="14" />
+              </button>
+            </div>
+          </template>
         </div>
       </header>
 
@@ -414,6 +458,62 @@ watch(signedIn, (signed) => {
         <component :is="activeView" :key="notFound ? 'not-found' : active.key" @home="go(DEFAULT_ROUTE.path)" />
       </main>
     </div>
+
+    <!-- 窄屏用户菜单（主题切换 + 退出收进这里，顶栏只留 1 个菜单按钮） -->
+    <div v-if="isNarrow && userMenuOpen" class="user-menu-pop" role="menu" aria-label="用户菜单">
+      <div class="user-menu-head">
+        <strong>{{ me.name }}</strong>
+        <span class="tiny muted">{{ me.roleLabel }}</span>
+      </div>
+      <button type="button" role="menuitem" @click="toggleTheme(); userMenuOpen = false">
+        <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="16" />
+        {{ theme === 'dark' ? '切换到浅色' : '切换到深色' }}
+      </button>
+      <button type="button" role="menuitem" @click="onLogout(); userMenuOpen = false">
+        <Icon name="logout" :size="16" /> 退出登录
+      </button>
+    </div>
+    <div v-if="isNarrow && userMenuOpen" class="pop-scrim" @click="userMenuOpen = false"></div>
+
+    <!-- 窄屏底部 3 项 Tab（总览 / 工单 / 更多），≥48px 触摸热区 -->
+    <nav v-if="isNarrow" class="tabbar" aria-label="主导航">
+      <button type="button" class="tab-item" :class="{ active: active.key === 'kpi' }"
+              :aria-current="active.key === 'kpi' ? 'page' : undefined" @click="go('#/kpi')">
+        <Icon name="chart" :size="20" /><span>总览</span>
+      </button>
+      <button type="button" class="tab-item" :class="{ active: active.key === 'tickets' }"
+              :aria-current="active.key === 'tickets' ? 'page' : undefined" @click="go('#/tickets')">
+        <Icon name="ticket" :size="20" /><span>工单</span>
+      </button>
+      <button type="button" class="tab-item" :class="{ active: moreActive }"
+              :aria-expanded="drawerOpen" aria-label="更多功能" @click="drawerOpen = true; userMenuOpen = false">
+        <Icon name="gantt" :size="20" /><span>更多</span>
+      </button>
+    </nav>
+
+    <!-- 窄屏「更多」抽屉：其余 10 项路由按原 4 组呈现，≤2 层导航 -->
+    <div v-if="isNarrow && drawerOpen" class="drawer-scrim" @click="drawerOpen = false"></div>
+    <nav v-if="isNarrow && drawerOpen" class="drawer" aria-label="更多功能">
+      <div class="drawer-head">
+        <strong>全部功能</strong>
+        <button type="button" class="drawer-close" aria-label="关闭更多功能" @click="drawerOpen = false">
+          <Icon name="close" :size="18" />
+        </button>
+      </div>
+      <div class="drawer-body scroll">
+        <div v-for="group in NAV_GROUPS" :key="group.name" class="drawer-group">
+          <div class="drawer-group-title">{{ group.name }}</div>
+          <button v-for="item in group.items" :key="item.key" type="button" class="drawer-item"
+                  :class="{ active: item.path === activePath }"
+                  :aria-current="item.path === activePath ? 'page' : undefined"
+                  @click="overlayGo(item.path)">
+            <Icon :name="item.icon" :size="18" />
+            <span>{{ item.label }}</span>
+            <span v-if="item.risk" class="nav-risk" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </nav>
 
     <ToastHost />
   </div>
@@ -542,7 +642,7 @@ watch(signedIn, (signed) => {
   position: fixed;
   top: 8px;
   left: 8px;
-  z-index: 60;
+  z-index: var(--z-dialog);
   padding: 8px 14px;
   border-radius: var(--radius);
   background: var(--accent-solid);
@@ -683,9 +783,9 @@ watch(signedIn, (signed) => {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 折叠态：只留图标。title + aria-label 双保险，鼠标悬停/读屏都能拿到名称。 */
-@media (max-width: 1000px) {
-  .shell { grid-template-columns: 66px minmax(0, 1fr); }
+/* 折叠态：768–1023 平板竖屏保留图标栏（契约 §4.1）。<768 由 JS isNarrow 整栏移除。 */
+@media (max-width: 1023px) {
+  .shell { grid-template-columns: 64px minmax(0, 1fr); }
   .brand-text, .nav-label, .nav-risk, .nav-group-title, .side-foot { display: none; }
   .brand { justify-content: center; padding: 16px 0; }
   .nav { padding: 10px 6px; align-items: center; gap: 10px; }
@@ -704,4 +804,112 @@ watch(signedIn, (signed) => {
   .meta { gap: 6px; }
   .content { padding: 14px 14px 32px; }
 }
+
+/* ============================================================================
+   窄屏（<768）外壳：底部 3 项 Tab + 更多抽屉 + 用户菜单（契约 §4.1 / §4.3）
+   由 JS isNarrow 控制 v-if，CSS 只需保证布局与 z-index 阶梯。
+   ========================================================================== */
+@media (max-width: 767px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  /* 内容底部留出 Tab 栏高 + --sp-4，避免最后一行被遮（契约 §9.1 粘性项不互相覆盖） */
+  .content { padding-bottom: calc(var(--tabbar-h) + var(--sp-4)); }
+}
+
+/* 顶栏全局可信度词：1 个词，语义色配文字，不靠颜色单独传状态 */
+.cred-word { font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
+.cred-word.live { color: var(--ok-ink); }
+.cred-word.polling, .cred-word.reconnecting { color: var(--warn-ink); }
+.cred-word.offline { color: var(--danger-ink); }
+.user-menu-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 48px; height: 48px; flex: none;
+  border: none; background: none; color: var(--text); cursor: pointer;
+  border-radius: var(--radius);
+}
+.user-menu-btn:active { opacity: 0.78; }
+
+/* 底部 Tab：固定视口底部，z-index 用 --z-tabbar（20），触摸热区 ≥48px */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  z-index: var(--z-tabbar);
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  height: var(--tabbar-h);
+  background: var(--surface-1);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+.tab-item {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; min-height: 48px;
+  border: none; background: none; color: var(--muted); cursor: pointer;
+  font-size: var(--fs-1); font-weight: 500;
+}
+.tab-item.active { color: var(--accent-ink); font-weight: 600; }
+.tab-item:active { opacity: 0.78; }
+
+/* 用户菜单下拉：z-index --z-dialog（40），浮层阴影 --shadow-float */
+.pop-scrim, .drawer-scrim {
+  position: fixed; inset: 0; z-index: calc(var(--z-dialog) - 1);
+  background: rgba(0, 0, 0, 0.32);
+}
+.user-menu-pop {
+  position: fixed; z-index: var(--z-dialog);
+  top: calc(var(--statusbar-h) + var(--sp-1)); right: var(--sp-2);
+  width: min(260px, 92vw);
+  display: flex; flex-direction: column; gap: 2px;
+  padding: var(--sp-2);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+.user-menu-head { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.user-menu-pop button {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-height: 48px; padding: 0 var(--sp-3);
+  border: none; background: none; color: var(--text); cursor: pointer;
+  font-size: var(--fs-2); text-align: left; border-radius: var(--radius);
+}
+.user-menu-pop button:active { background: var(--surface-2); }
+
+/* 更多抽屉：从右侧滑入，仅动画 transform/opacity，包在 no-preference 内 */
+.drawer {
+  position: fixed; z-index: var(--z-dialog);
+  top: 0; right: 0; bottom: 0;
+  width: min(320px, 86vw);
+  display: flex; flex-direction: column;
+  background: var(--surface-1);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+}
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: var(--statusbar-h); padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.drawer-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 48px; height: 48px; border: none; background: none;
+  color: var(--text); cursor: pointer; border-radius: var(--radius);
+}
+.drawer-body { flex: 1; min-height: 0; padding: var(--sp-3) var(--sp-2); }
+.drawer-group + .drawer-group { margin-top: var(--sp-4); }
+.drawer-group-title {
+  padding: 0 var(--sp-3) var(--sp-2);
+  font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.02em; color: var(--muted);
+}
+.drawer-item {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 48px; padding: 0 var(--sp-3);
+  border: none; background: none; color: var(--muted); cursor: pointer;
+  font-size: var(--fs-2); text-align: left; border-radius: var(--radius);
+}
+.drawer-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.drawer-item:active { background: var(--surface-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .drawer { animation: drawer-in var(--dur-2) var(--ease-out) both; }
+  .user-menu-pop { animation: pop-in var(--dur-1) var(--ease-out) both; }
+}
+@keyframes drawer-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 </style>
