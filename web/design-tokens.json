@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "description": "Web 与微信小程序共用的设计 token 单一源（21 号契约 §8.3）",
+    "updated": "2026-12-04",
+    "generated_by": "tools/gen_design_tokens.py"
+  },
+  "web": {
+    "--bg": "#f7f6f3",
+    "--surface-1": "#fbfaf7",
+    "--surface-2": "#f0eee8",
+    "--line": "#e4e1d8",
+    "--text": "#211f1b",
+    "--muted": "#6e6c64",
+    "--accent": "#0f5e8c",
+    "--ok": "#248a3d",
+    "--ok-ink": "#1a7431",
+    "--warn": "#b25d00",
+    "--warn-ink": "#96500a",
+    "--danger": "#d70015",
+    "--danger-ink": "#c4000f",
+    "--radius": "4px"
+  },
+  "miniapp": {
+    "--bg": { "web": "--bg", "value": "#f7f6f3" },
+    "--panel": { "web": "--surface-1", "value": "#fbfaf7" },
+    "--panel-2": { "web": "--surface-2", "value": "#f0eee8" },
+    "--line": { "web": "--line", "value": "#e4e1d8" },
+    "--text": { "web": "--text", "value": "#211f1b" },
+    "--text-2": { "web": "--muted", "value": "#6e6c64" },
+    "--text-3": { "web": "--muted", "value": "#6e6c64" },
+    "--green": { "web": "--ok", "value": "#248a3d" },
+    "--orange": { "web": "--warn", "value": "#b25d00" },
+    "--red": { "web": "--danger", "value": "#d70015" },
+    "--radius": { "web": null, "value": "8rpx" },
+    "--radius-sm": { "web": null, "value": "4rpx" }
+  },
+  "allowedDifferent": [
+    {
+      "token": "--accent",
+      "web": "#0f5e8c",
+      "miniapp": "#1f4d3a",
+      "reason": "点缀色：Web 检定蓝面向 B 端监控；小程序墨绿面向 C 端点餐，用户群不同"
+    },
+    {
+      "token": "--price",
+      "web": null,
+      "miniapp": "#b4471f",
+      "reason": "价格色为小程序独有，保留"
+    },
+    {
+      "token": "font-family",
+      "web": "\"Noto Sans SC\", sans-serif",
+      "miniapp": "system-ui",
+      "reason": "平台限制例外：微信主包 2MB，中文子集字体会吃掉 15-30% 包体积"
+    }
+  ]
+}

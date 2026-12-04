@@ -1,0 +1,20 @@
+﻿Web theme.css 差异 0 项
+小程序 app.wxss 差异 12 项
+  · --bg: #f6f2e8 -> #f7f6f3
+  · --panel: #fffdf8 -> #fbfaf7
+  · --panel-2: #f1ebdd -> #f0eee8
+  · --line: #e6dfd0 -> #e4e1d8
+  · --text: #241f18 -> #211f1b
+  · --text-2: #6b6355 -> #6e6c64
+  · --text-3: #6f6758 -> #6e6c64
+  · --green: #2f7d5b -> #248a3d
+  · --orange: #b2680a -> #b25d00
+  · --red: #b23a2e -> #d70015
+  · --radius: 18rpx -> 8rpx
+  · --radius-sm: 8rpx -> 4rpx
+允许不同项（已记录）：3 项
+  · --accent：点缀色：Web 检定蓝面向 B 端监控；小程序墨绿面向 C 端点餐，用户群不同
+  · --price：价格色为小程序独有，保留
+  · font-family：平台限制例外：微信主包 2MB，中文子集字体会吃掉 15-30% 包体积
+[FAIL] token 漂移：请运行 --write
+exit=1
