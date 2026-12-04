@@ -12,16 +12,17 @@ export function chartTheme() {
   const read = (name, fallback) => (css.getPropertyValue(name) || fallback).trim() || fallback
   return {
     text: read('--text', '#d5d9de'),
-    dim: read('--text-2', '#a6adb5'),
+    dim: read('--muted', '#a6adb5'),
     muted: read('--muted', '#7b828b'),
     line: read('--line', '#272b30'),
-    panel: read('--panel', '#1b1e22'),
+    panel: read('--surface-1', '#262624'),
     bg: read('--bg', '#141619'),
     accent: read('--accent', '#7e9ab5'),
     ok: read('--ok', '#83a98c'),
     warn: read('--warn', '#c4a05e'),
     danger: read('--danger', '#c5827a'),
-    mono: read('--mono', 'ui-monospace, monospace'),
+    // 契约 §10 T4：删 --mono，轴标签/读数统一走 body 字体（子集自带 tnum）
+    bodyFont: read('--font-body', '"Noto Sans SC", sans-serif'),
   }
 }
 
@@ -29,8 +30,8 @@ function axisCommon(theme) {
   return {
     axisLine: { lineStyle: { color: theme.line } },
     axisTick: { show: false },
-    axisLabel: { color: theme.muted, fontSize: 10.5, fontFamily: theme.mono },
-    splitLine: { lineStyle: { color: theme.line, type: 'dashed', opacity: 0.7 } },
+    axisLabel: { color: theme.muted, fontSize: 12, fontFamily: theme.bodyFont },
+    splitLine: { lineStyle: { color: theme.line, type: 'solid', opacity: 0.7 } },
   }
 }
 
@@ -59,16 +60,16 @@ export function buildOption(option, theme = chartTheme()) {
     // canvas 自带底色（同面板色）：哪怕浏览器合成层出幺蛾子把透明 canvas
     // 画成白底，深色画布也会把它盖掉——实测踩过的坑，别改回 transparent。
     backgroundColor: theme.panel,
-    textStyle: { fontFamily: 'system-ui, sans-serif', color: theme.dim },
+    textStyle: { fontFamily: theme.bodyFont, color: theme.dim },
     animationDuration: 260,
     animationEasing: 'cubicOut',
-    grid: { top: 26, right: 16, bottom: 24, left: 48, containLabel: false },
+    grid: { top: 26, right: 16, bottom: 24, left: 48, containLabel: true },
     tooltip: {
       backgroundColor: theme.panel,
       borderColor: theme.line,
       borderWidth: 1,
       padding: [7, 10],
-      textStyle: { color: theme.text, fontSize: 11.5 },
+      textStyle: { color: theme.text, fontSize: 12 },
       axisPointer: { lineStyle: { color: theme.muted, type: 'dashed' } },
     },
   }

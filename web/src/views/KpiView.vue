@@ -245,10 +245,10 @@ const disinfectOption = computed(() => {
       detail: {
         offsetCenter: [0, '-2%'],
         fontSize: 24,
-        fontFamily: theme.mono,
+        fontFamily: theme.bodyFont,
         color: theme.text,
         formatter: has ? `{v|${fmt(rate, { digits: 1 })}%}` : '{v|—}',
-        rich: { v: { fontSize: 24, fontFamily: theme.mono } },
+        rich: { v: { fontSize: 24, fontFamily: theme.bodyFont } },
       },
       data: [{ value: has ? rate : 0 }],
     }],
