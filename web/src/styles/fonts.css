@@ -1,0 +1,25 @@
+/* ============================================================================
+   自托管字体（21 号契约 §2.3）
+   ----------------------------------------------------------------------------
+   家族 2：Heading 宋体（≥21px）/ Body 黑体。字重走可变轴 wght 400–700。
+   --layout-features='*' 子集化，数字等宽（tabular-nums 实测见 tools/check_tnum.py）。
+   font-display: optional：字体在 100ms 内没到就用 fallback，绝不阻塞渲染、零 CLS。
+   URL 用相对路径 ../fonts/（相对构建产物 dist/assets/index.css → dist/fonts/），
+   保证 HTTP（后端托管 dist）与 file:// 直接打开两种场景都可用。
+   ========================================================================== */
+
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("../fonts/noto-sans-sc-subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;          /* Body 400 / 600 两档 */
+  font-display: optional;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("../fonts/noto-serif-sc-subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;              /* Heading 仅 700 */
+  font-display: optional;
+}

@@ -7,6 +7,10 @@
     <!-- 之前没有图标，浏览器每次加载都会请求 /favicon.ico 拿一个 404，
          控制台留一条红字，标签页还是一个地球。 -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 契约 §2.3：字体 preload + font-display optional → 零 CLS。
+         相对路径 fonts/ 相对 index.html（dist 根），HTTP 与 file:// 都可用。 -->
+    <link rel="preload" as="font" type="font/woff2" href="fonts/noto-sans-sc-subset.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-subset.woff2" crossorigin />
     <title>后厨智能调度与食安合规管理系统</title>
     <!--
       在样式表之前定下主题。主题存在 localStorage 里，而 Vue 要到挂载时才读，
