@@ -1,0 +1,430 @@
+{"source_id": "d04-L0003", "source_path": "docs/04_功能规格与联动阈值.md", "title": "功能规格与联动阈值", "text": "> 17 条功能 · 实现级判据 · 版本 v1.0 · 2026-11-12", "scope": "全局规则"}
+{"source_id": "d04-L0004", "source_path": "docs/04_功能规格与联动阈值.md", "title": "功能规格与联动阈值", "text": "> 阈值均为**默认值**，可在管理端 `env_thresholds` 修改；端侧缓存 NVS，断网按最后配置执行。", "scope": "全局规则"}
+{"source_id": "d04-L0005", "source_path": "docs/04_功能规格与联动阈值.md", "title": "功能规格与联动阈值", "text": "> 标 🔧 的需要现场标定。", "scope": "全局规则"}
+{"source_id": "d04-L0009", "source_path": "docs/04_功能规格与联动阈值.md", "title": "0. 全局规则", "text": "1. **两级动作**：`预警`（语音 + 小程序提示，不动作继电器）→ `联锁`（继电器动作 + 推送 + 工单）。", "scope": "全局规则"}
+{"source_id": "d04-L0010", "source_path": "docs/04_功能规格与联动阈值.md", "title": "0. 全局规则", "text": "2. **安全类联锁不设人工等待延迟**，燃气超阈值立即关阀。", "scope": "全局规则"}
+{"source_id": "d04-L0011", "source_path": "docs/04_功能规格与联动阈值.md", "title": "0. 全局规则", "text": "3. **单点超限只预警**，需多源交叉或持续时间满足才进联锁。", "scope": "全局规则"}
+{"source_id": "d04-L0012", "source_path": "docs/04_功能规格与联动阈值.md", "title": "0. 全局规则", "text": "4. **燃气泄漏时不主动切断灶台电源**——继电器动作可能产生火花。", "scope": "全局规则"}
+{"source_id": "d04-L0013", "source_path": "docs/04_功能规格与联动阈值.md", "title": "0. 全局规则", "text": "5. **恢复动作一律人工确认**，断网期间禁止自动恢复。", "scope": "全局规则"}
+{"source_id": "d04-L0023", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 判据源 | `gas_level`（MQ-2，0~1 归一化） |", "scope": "环境安全"}
+{"source_id": "d04-L0024", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 基线 | 滑动窗口**中位数**（抗脉冲干扰）；开机前 **5 分钟只建基线不判定**；基线**每周更新**并写 NVS（断电不丢） |", "scope": "环境安全"}
+{"source_id": "d04-L0025", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 判定 | 按基线计算**浓度突变率**，不按绝对浓度 |", "scope": "环境安全"}
+{"source_id": "d04-L0026", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 🟡 预警 | 浓度呈上升趋势但未超泄漏阈值 → 语音 + 小程序提示，**不动作** |", "scope": "环境安全"}
+{"source_id": "d04-L0027", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 🔴 联锁 | 超过泄漏阈值 → 关燃气电磁阀 + 启动排风扇 + 声光语音报警 + 推送负责人 + 生成处置工单 |", "scope": "环境安全"}
+{"source_id": "d04-L0028", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 复位 | 浓度回落 **且** 人工确认后复位 |", "scope": "环境安全"}
+{"source_id": "d04-L0029", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 误报抑制 | 明火期间（火焰传感器有效）确认窗口延长至 **30 秒**、突变率阈值上调 |", "scope": "环境安全"}
+{"source_id": "d04-L0030", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 用到的动作 | `gas_valve_close`(CH1)、`fan_on`(CH2)、`alarm_light_on`、`voice_play` |", "scope": "环境安全"}
+{"source_id": "d04-L0032", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "⚠️ MQ-2 对酒精、烟雾同样敏感 → **只作泄漏趋势判定，不作绝对浓度报警**。", "scope": "环境安全"}
+{"source_id": "d04-L0036", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "判据分两层：`GasBaselineTracker` 只管基线，`GasLeakMonitor` 只管分级；框架能力（持续时长、闩锁、复位、持久化）复用 `kitchen.rules`，**不重造**。", "scope": "环境安全"}
+{"source_id": "d04-L0040", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `window_sec` 基线窗口 | 300 s | 覆盖率 5 分钟内的正常波动；太短会被做饭节奏带偏，太长则跟不上季节变化 |", "scope": "环境安全"}
+{"source_id": "d04-L0041", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `min_samples` | 60 | 2 Hz × 30 s。低于这个数，一个瞬时脉冲就能当基线 |", "scope": "环境安全"}
+{"source_id": "d04-L0042", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `guard_ratio` 抗污染闸门 | 0.25 | 偏离当前中位数 >25% 的读数**不进窗口**。没有它，缓慢泄漏会把基线一起抬上去，形成「相对正常」的正反馈，气在漏而报警自己消失 |", "scope": "环境安全"}
+{"source_id": "d04-L0043", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `absolute_threshold` | 0.55 🔧 | 现场标定。到了这个浓度就不是「油烟有点大」 |", "scope": "环境安全"}
+{"source_id": "d04-L0044", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `warn_ratio` / `alarm_ratio` | 2.0 / 4.0 | 相对基线的增量：3 倍浓度算预警、5 倍算联锁 |", "scope": "环境安全"}
+{"source_id": "d04-L0045", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `warn_ratio_flame` / `alarm_ratio_flame` | 3.5 / 5.0 | 明火期上调。**上限受绝对门限约束**：基线 0.08 时 6 倍会落到 0.56 > 0.55，该分支永远不生效，等于把明火期判成瞎子 |", "scope": "环境安全"}
+{"source_id": "d04-L0046", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `duration_sec` / `duration_sec_flame` | 5 s / 30 s | 明火期确认窗口延长，避免厨师炒菜时误关阀 |", "scope": "环境安全"}
+{"source_id": "d04-L0047", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| `boot_grace_sec` | 300 s | 上电时灶台附近本就有残留气味，直接判定必误报 |", "scope": "环境安全"}
+{"source_id": "d04-L0048", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "| 周更 | 7 × 86400 s 比较 | 用**时间差**不用日历周：设备停几天再开机，按星期几算会漏更新 |", "scope": "环境安全"}
+{"source_id": "d04-L0050", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "两条纪律，写反了就是事故：", "scope": "环境安全"}
+{"source_id": "d04-L0052", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "1. **先判定，再决定能不能进基线**。先 `update()` 再 `assess()`，泄漏 3 分钟后基线就涨到 0.55，报警自动消失。", "scope": "环境安全"}
+{"source_id": "d04-L0053", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "2. **明火期放宽绝对门限是禁止的**。真到泄漏浓度跟有没有明火无关。", "scope": "环境安全"}
+{"source_id": "d04-L0055", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#1 燃气泄漏联动关阀与分级处置", "text": "端到端演示：`python tools/demos/gas_demo.py`（650 s 基线周更固化 → 1010 s 预警只播报 → 1170 s 联锁关阀 → 1560 s 人工复位放行）。", "scope": "环境安全"}
+{"source_id": "d04-L0061", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 判据源 | `hood_temp`（MAX6675 CH1 + K 型，0~1024℃） |", "scope": "环境安全"}
+{"source_id": "d04-L0062", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 分档 | 由服务器 APScheduler 按时段下发，端侧缓存 NVS，断网按最后配置执行；管理端可远程改 |", "scope": "环境安全"}
+{"source_id": "d04-L0066", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 营业（高峰） | > 280℃ | > 100℃ | **仅预警**（语音+小程序），不联动——避免影响出餐 |", "scope": "环境安全"}
+{"source_id": "d04-L0067", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 备餐（低峰） | > 250℃ | > 80℃ | 启动排风机 + 关闭燃气电磁阀 |", "scope": "环境安全"}
+{"source_id": "d04-L0068", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 收档（无人） | > 200℃ | > 50℃ | 启动排风机 + 关闭燃气电磁阀 + 生成清理工单 |", "scope": "环境安全"}
+{"source_id": "d04-L0070", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> **温度阈值与温升是两条独立判据，任一成立即触发（OR，不是 AND）。**", "scope": "环境安全"}
+{"source_id": "d04-L0071", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 写成 AND 会留两个安全漏洞：缓慢升到 300℃ 却因为「10 分钟只涨 20℃」不报警；", "scope": "环境安全"}
+{"source_id": "d04-L0072", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 快速冲到 200℃ 因为「没到 280℃」不报警。两条路都是真实存在的起火前兆。", "scope": "环境安全"}
+{"source_id": "d04-L0073", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 落到配置上就是 `env_thresholds` 里**一档两行**（`kind=tier` 一行、`kind=window` 一行），", "scope": "环境安全"}
+{"source_id": "d04-L0074", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 引擎逐条判定，天然是 OR。", "scope": "环境安全"}
+{"source_id": "d04-L0076", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 「安全」与「不影响出餐」的矛盾靠分档拆开：高峰只提醒，低峰无人时才动手。", "scope": "环境安全"}
+{"source_id": "d04-L0077", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "> 阈值可按实际调试标定 🔧。", "scope": "环境安全"}
+{"source_id": "d04-L0083", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 下发内容 | **时段表**（哪个时段是什么档），不是「当前档位」 | 下发当前档位的话，断网那一刻档位就冻结：19:00 断网、22:00 该收档了，端侧还停在营业档（只播语音不联动），收档后无人时段的积热完全没人管 |", "scope": "环境安全"}
+{"source_id": "d04-L0084", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 端侧计算 | 按本地时间 + 时段表自己算 | 断网只影响「表能不能更新」，不影响「现在该是什么档」 |", "scope": "环境安全"}
+{"source_id": "d04-L0085", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 时段跨零点 | 支持，且按**起始日**归属 | 周一 22:00→周二 02:00 属于周一的时段；写反了会让「只排周一」的配置在周日凌晨生效 |", "scope": "环境安全"}
+{"source_id": "d04-L0086", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 档位兜底 | 配置不明 → `closed`（最严档） | 宁可多关一次阀、多开一张清理单，也不能退回营业档只播个语音 |", "scope": "环境安全"}
+{"source_id": "d04-L0087", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 配置缓存 | 档位表 + 阈值行 + 动作语义一起进 NVS，`sha256` 校验 | 阈值宁可旧，也不能没有；损坏时降级到内置默认并上报 `config_degraded` |", "scope": "环境安全"}
+{"source_id": "d04-L0088", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 切档与规则重装 | 切档只 `set_profile()`，**不重装规则** | 重装会重置去抖计时：燃气泄漏（持续 30 s 确认）正计到 25 s 时切档，报警白等 30 s |", "scope": "环境安全"}
+{"source_id": "d04-L0089", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 判据去抖 | 默认 3 s（窗口判据同样走） | `rise` 在旧点滑出窗口时会突变，没有去抖就是告警自己闪三下 |", "scope": "环境安全"}
+{"source_id": "d04-L0090", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 同指标多判据 | 同等级只上报一条，其余边界并入正文 | 一次积热两条判据同时成立 → 两条一模一样的小程序告警 |", "scope": "环境安全"}
+{"source_id": "d04-L0091", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#2 排烟积热预警", "text": "| 工单去重 | `(metric, ticket)` 一次事故只开一张 | 闩锁每 60 s 重报，不去重会开出几十张清理单，值班表被刷满 |", "scope": "环境安全"}
+{"source_id": "d04-L0098", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 判据（AND） | ① 视觉连续 **10~15 秒**（可配）判定该工位无人 ② 该工位火焰传感器检测到明火 |", "scope": "环境安全"}
+{"source_id": "d04-L0099", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 为什么 AND | 单靠视觉会误判（转身、遮挡）；单靠火焰会把正常炒菜当离人。**离人是必要条件** |", "scope": "环境安全"}
+{"source_id": "d04-L0101", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 复位 | 人员返岗**刷卡**后复位 |", "scope": "环境安全"}
+{"source_id": "d04-L0102", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 延迟口径 | 视觉在岗判定延迟 1~2 秒；无人阈值 10~15 秒可配 |", "scope": "环境安全"}
+{"source_id": "d04-L0106", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "判据拆两处，各管一件事：**主判据**在 `env_thresholds`（`flame_b > 0.5` 持续 12 秒），", "scope": "环境安全"}
+{"source_id": "d04-L0107", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "**「无人」**由 `kitchen_rules.json` 的 `requires` 做 AND。框架（去抖/闩锁/复位）仍走 `kitchen.rules`。", "scope": "环境安全"}
+{"source_id": "d04-L0111", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| `duration_sec` | 12 s（文档 10~15 s） | 太短会被「转身取料」打到；太长则油锅起火的黄金处置期（约 30 s）已过半 |", "scope": "环境安全"}
+{"source_id": "d04-L0112", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 视觉信号通道 | 内部注入，**不进 12 类遥测契约** | 它是 AI 推断，不是传感器读数；混进契约会让「遥测完整率」这个运维指标失真 |", "scope": "环境安全"}
+{"source_id": "d04-L0113", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 视觉超时 `vision_timeout_sec` | 30 s | 超过即判定失联 |", "scope": "环境安全"}
+{"source_id": "d04-L0114", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| **失联时的取值** | 喂 `0`（有人），**不是 `1`（无人）** | 默认「无人」意味着一次网络抖动就关掉全店燃气阀、切断灶台电源——误停业的代价远大于它挡住的收益，于是没人敢开这个功能。降级的同时由 `vision_health()` 单独产出「视觉离线」告警：**降级要说出来，不能装作还在工作** |", "scope": "环境安全"}
+{"source_id": "d04-L0115", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 刷卡复位 | 只解锁 `metric=flame_b` 的规则 | 不限定范围的话，一张工牌就能把「气还在漏」的燃气联锁按成正常——系统里最危险的越权路径 |", "scope": "环境安全"}
+{"source_id": "d04-L0116", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| `card_reset` | 仅 #3 声明为 `true` | 刷卡的语义**就是**「我人回来了」，而人回来恰是该判据失效的直接原因，等传感器反应过来才解锁会让厨师以为卡坏了。燃气不声明，所以「气还在漏就按确认」依然被拒 |", "scope": "环境安全"}
+{"source_id": "d04-L0117", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 健康证过期（#9） | 允许复位，写 `warnings` 上送 | 过期是合规问题，现场处置是安全问题。合规事后追责，安全不能等 |", "scope": "环境安全"}
+{"source_id": "d04-L0118", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 恢复文案 | 「判据已解除（flame_b=1，前置条件不再成立）」 | AND 规则恢复时主判据可能仍成立（火还在、人回来了）。说「已恢复正常（flame_b=1）」会让用户以为是误报 |", "scope": "环境安全"}
+{"source_id": "d04-L0119", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "| 恢复事件的动作 | 空 | 「关闭」类动作再下发一次只会多关一次阀；真正的恢复（开阀、恢复供电）必须等人工确认 |", "scope": "环境安全"}
+{"source_id": "d04-L0123", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "`FlameVisionLink(guard, station_id=1)` 把一个 `FlameGuard` 接到一个灶上，只做三件事：", "scope": "环境安全"}
+{"source_id": "d04-L0125", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "1. **按工位取人数**（`station_headcount[station_id]`），不按整幅画面。2 米外的服务员路过", "scope": "环境安全"}
+{"source_id": "d04-L0126", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "不能让灶前的火变成「有人看着」；按全画面人数的版本在「两灶 + 传菜口」的后厨里", "scope": "环境安全"}
+{"source_id": "d04-L0127", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "**永远不触发**，而且没人会发现。", "scope": "环境安全"}
+{"source_id": "d04-L0128", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "2. `headcount == 0` → `no_person=True`。过道里的人不算任何工位有人。", "scope": "环境安全"}
+{"source_id": "d04-L0129", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "3. **视觉离线时不调 `observe_vision()`**：离线还喂「有人」等于给瞎掉的防线续命", "scope": "环境安全"}
+{"source_id": "d04-L0130", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "（`_vision_at` 一直被刷新，`vision_health()` 永远在线），运维不会去修摄像头。", "scope": "环境安全"}
+{"source_id": "d04-L0131", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#3 明火离人判定", "text": "不喂 → 守卫自己超时 → `vision_frame()` 按「有人」降级。", "scope": "环境安全"}
+{"source_id": "d04-L0138", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 占用 | 厨师上灶刷工牌确认占用；出餐确认释放 |", "scope": "环境安全"}
+{"source_id": "d04-L0139", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 校验 | 对应工位**火焰传感器校验是否实际点火**（刷卡占位但没点火要能发现） |", "scope": "环境安全"}
+{"source_id": "d04-L0140", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 派单约束 | 已占用灶台**不重复派单**；空闲灶台优先给**交期最近**的任务；全部占用则新单排队 |", "scope": "环境安全"}
+{"source_id": "d04-L0141", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 排风状态 | `sct_current`（SCT-013）采集排风机回路电流，判断排风系统运行状态——**仅监测，不做碳排核算** |", "scope": "环境安全"}
+{"source_id": "d04-L0145", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "三个概念必须分开，合在一起就丢掉两个诊断能力：", "scope": "环境安全"}
+{"source_id": "d04-L0147", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 概念 | 数据 | 少了它会怎样 |", "scope": "环境安全"}
+{"source_id": "d04-L0149", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| **派单** | `order_items.station_id` + 状态 `dispatched` | — |", "scope": "环境安全"}
+{"source_id": "d04-L0150", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| **占用** | `station_occupancy`（`state='open'`） | 与派单合并后，答不出「派了单但一直没人上灶」 |", "scope": "环境安全"}
+{"source_id": "d04-L0151", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| **点火** | 同一行的 `flame_verified` | 与占用合并后，答不出「刷了卡占住灶但没开火」——灶显示 busy、实际空着 |", "scope": "环境安全"}
+{"source_id": "d04-L0155", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 工位忙闲判定 | 以**会话/预约为准**，`work_stations.state` 只当缓存 | 重启后进程内会话没了、列里还写着 `busy`，表现是「重启后所有灶都占用中」 |", "scope": "环境安全"}
+{"source_id": "d04-L0156", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 派单排序 | `Order.due_at` 升序 + 催菜提前 3 分钟 + 稳定次序 | 不稳定排序会让同一批单两次扫描换顺序，「为什么先做这单」无法复现 |", "scope": "环境安全"}
+{"source_id": "d04-L0157", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 全忙 | **不派**，返回排队位置，不抛异常 | 营业高峰全忙是常态；抛异常会让前端每分钟弹一次错 |", "scope": "环境安全"}
+{"source_id": "d04-L0158", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 点火窗口 `flame_grace_sec` | 30 s | 刷卡到拧阀通常 5~15 s；窗口内报「未点火」会让每次开火先弹一次假告警 |", "scope": "环境安全"}
+{"source_id": "d04-L0159", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 点火阈值 | `flame_b ≥ 0.5`（与 id=22 同口径） | 两处各写一个门限，早晚会不一致 |", "scope": "环境安全"}
+{"source_id": "d04-L0160", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 排风门限 | `sct_current ≥ 0.15 A` | 风机铭牌 0.4~1.2 A，待机读数 < 0.02 A，取中间 |", "scope": "环境安全"}
+{"source_id": "d04-L0161", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 无读数 | 报 `unknown`，**不报停转** | 默认「停转」会让排风正常的今天也弹告警，几天后没人再看这条提示 |", "scope": "环境安全"}
+{"source_id": "d04-L0162", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#4 灶台占用采集与派单约束", "text": "| 排风是否拦派单 | **不拦** | 排风停了是 #2 的事（声光+联锁）；派单层再拦一次会让整条线派不出单，比积热更危险 |", "scope": "环境安全"}
+{"source_id": "d04-L0168", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 判据源 | `fridge_temp`（DS18B20 #1）、`freezer_temp`（DS18B20 #2） |", "scope": "环境安全"}
+{"source_id": "d04-L0169", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 真实阈值 | 冷藏 **0~8℃**、冷冻 **≤ -18℃** |", "scope": "环境安全"}
+{"source_id": "d04-L0170", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 确认窗口 | 超阈值需**持续 2 分钟**才报警 |", "scope": "环境安全"}
+{"source_id": "d04-L0171", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 波动过滤 | 柜门短时开启导致的温度波动自动过滤 |", "scope": "环境安全"}
+{"source_id": "d04-L0176", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "**分级用两条阈值行叠加，不用一个「严重度」字段**：", "scope": "环境安全"}
+{"source_id": "d04-L0180", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 1 预警 | `range` 0~8℃ 之外 | 引擎默认 3 秒去抖 | 只播语音 | 不开 |", "scope": "环境安全"}
+{"source_id": "d04-L0181", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| 2 报警 | `duration` > 8℃ | **120 秒** | 声光 + 语音 | `cold_chain` |", "scope": "环境安全"}
+{"source_id": "d04-L0183", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "两级的动作差异写在 `kitchen_rules.json` 的 `by_level` 里（`level=1` 与 `level=2` 各一套），", "scope": "环境安全"}
+{"source_id": "d04-L0184", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "这样 real / demo 两套口径自动共享同一份动作语义，不必把 6 个 id 逐个列出来。", "scope": "环境安全"}
+{"source_id": "d04-L0186", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "**开门波动过滤是波形识别，不是再调一个阈值**：", "scope": "环境安全"}
+{"source_id": "d04-L0190", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `rise_window_sec` | 20 s | 升速只看最近 20 秒；用整段回溯窗算会被开门前的平稳期稀释 |", "scope": "环境安全"}
+{"source_id": "d04-L0191", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `rise_rate_c_per_min` | 6 | 开门 8~15℃/min，压缩机故障 1~2℃/min，6 取偏保守一侧 |", "scope": "环境安全"}
+{"source_id": "d04-L0192", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `jump_c` | 2.5℃ | 小于 2.5℃ 是除霜循环的正常起伏 |", "scope": "环境安全"}
+{"source_id": "d04-L0193", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `hold_sec` | 120 s | 开门取货最长约 2 分钟；超时放行，交给「持续 120 秒」接住 |", "scope": "环境安全"}
+{"source_id": "d04-L0194", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `recover_margin_c` | 1.0℃ | 回落到基线 +1℃ 即认定门关上（放进去的货本身是热的） |", "scope": "环境安全"}
+{"source_id": "d04-L0195", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "| `escape_c` | 8℃ | 升幅超过 8℃ 只可能是故障，立刻放行 |", "scope": "环境安全"}
+{"source_id": "d04-L0197", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "三条不能省的实现口径：", "scope": "环境安全"}
+{"source_id": "d04-L0199", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "1. **过滤期间该指标不进 `metrics`**。引擎对缺数据的语义是「宁可不判」，正好用来冻结", "scope": "环境安全"}
+{"source_id": "d04-L0200", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "`duration` 计时——不需要给引擎加「暂停」这种新状态。", "scope": "环境安全"}
+{"source_id": "d04-L0201", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "2. **过滤必须上送**（`FilterEvent.to_payload()`，`kind=cold_chain_filter`）。静默过滤等于伪造", "scope": "环境安全"}
+{"source_id": "d04-L0202", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "正常：平台上看不到曲线，事后也查不出「那天为什么没报警」。", "scope": "环境安全"}
+{"source_id": "d04-L0203", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "3. **过滤有上限**（`escape_c` / `hold_sec`）。只写「凡陡升都放过」等于冷链彻底失效，所以还配了", "scope": "环境安全"}
+{"source_id": "d04-L0204", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#5 冷链温度监测", "text": "`tests/test_coldchain.py::test_门一直开着最终仍会报警` 这条用例把这条底线钉住。", "scope": "环境安全"}
+{"source_id": "d04-L0210", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "| 判据源 | `sample_temp`（DS18B20 #3） |", "scope": "环境安全"}
+{"source_id": "d04-L0211", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "| 真实阈值 | 留样柜 **0~8℃** |", "scope": "环境安全"}
+{"source_id": "d04-L0212", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "| 确认窗口 | 超阈值持续 2 分钟 |", "scope": "环境安全"}
+{"source_id": "d04-L0213", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "| 销毁 | 留样满 **48 小时**生成销毁任务并推送小程序 |", "scope": "环境安全"}
+{"source_id": "d04-L0214", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "| 演示加速 | 时钟加速：48 小时压缩为 **1 分钟**；真实运行按自然时间 |", "scope": "环境安全"}
+{"source_id": "d04-L0218", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 演示阈值 **25℃**（温水 35℃ 触发、常温水 22℃ 不触发），与 #5 同构同样分两级；", "scope": "环境安全"}
+{"source_id": "d04-L0219", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 刻意**不闩锁、不开单**：留样柜超温要的是「当场听见」，真正的处置是查柜子，", "scope": "环境安全"}
+{"source_id": "d04-L0220", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "不是跑去按确认键。所以它的报警级也是 `latch=false`；", "scope": "环境安全"}
+{"source_id": "d04-L0221", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 48h 销毁任务属业务动作（不在 9 个执行器动作里），落在 A4 的工单模块。", "scope": "环境安全"}
+{"source_id": "d04-L0225", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- `destroy_due_at = sampled_at + 48h / time_scale`；演示 `time_scale=2880`（48h→60s），", "scope": "环境安全"}
+{"source_id": "d04-L0226", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "真实 `1.0`。**加速只折算到期时刻，不改判定逻辑**，演示与线上同一条路径；", "scope": "环境安全"}
+{"source_id": "d04-L0227", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 销毁任务对应 `work_orders.type='retention_destroy'`，同时生成一条 `miniapp` 推送；", "scope": "环境安全"}
+{"source_id": "d04-L0228", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 生成**幂等**（同一份留样只开一张单）：按秒扫描若不幂等，一分钟能开出上百张单；", "scope": "环境安全"}
+{"source_id": "d04-L0229", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 未到期 `destroy()` 抛 `NotDueError`（提前销毁=撕证据链）；到期但扫描未跑到时**补开单**；", "scope": "环境安全"}
+{"source_id": "d04-L0230", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#6 留样柜温度与销毁提醒", "text": "- 重复称重覆盖 `sampled_at` 并重算 48h——留样时间以最后一次达标上架为准。", "scope": "环境安全"}
+{"source_id": "d04-L0236", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "| 判据源 | `t`、`h`（DHT11） |", "scope": "环境安全"}
+{"source_id": "d04-L0238", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "| 定位 | **辅助展示**，不列入主线演示，**不参与报警判定** |", "scope": "环境安全"}
+{"source_id": "d04-L0240", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "> 明确降级为展示项：DHT11 精度 ±2℃/±5%RH，用于报警判定会拖累整体可信度。", "scope": "环境安全"}
+{"source_id": "d04-L0244", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "- `level=0`（仅展示）但**动作照发**：超 35℃ 或低于 10℃ 就 `fan_on`；", "scope": "环境安全"}
+{"source_id": "d04-L0245", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "- 它与 #1 燃气、#2 排烟**共用 CH2**，按 §6.1「任一触发即开、全部恢复才关」合并——", "scope": "环境安全"}
+{"source_id": "d04-L0246", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#7 后厨温湿度联动", "text": "这也是 A2-08 互锁框架的第一个真实用例（三源共用排风）。", "scope": "环境安全"}
+{"source_id": "d04-L0256", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 触发 | 刷 RFID 工牌 |", "scope": "人员准入"}
+{"source_id": "d04-L0257", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 问卷 | 体温、腹泻、咽部炎症、手部伤口 |", "scope": "人员准入"}
+{"source_id": "d04-L0258", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 不合格 | 拒绝该工牌领取任务 + 语音拦截 + 管理端**锁定该员工当日操作权限** |", "scope": "人员准入"}
+{"source_id": "d04-L0259", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 复核 | 组长复核通过后恢复：TFT 刷组长工牌 + 管理端二次确认，**双通道留痕** |", "scope": "人员准入"}
+{"source_id": "d04-L0263", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "一次刷卡要过**五道门，顺序即拒绝原因的优先级**：工牌 → 人员 → 健康证 → 当日排班 → 晨检 → 工位资质。", "scope": "人员准入"}
+{"source_id": "d04-L0267", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 工牌 | UID 归一化（去 `0x`/冒号、转大写）后查 `staff_cards` | `unknown_card` / `card_disabled` |", "scope": "人员准入"}
+{"source_id": "d04-L0268", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 人员 | `staff.enabled` | `staff_disabled` |", "scope": "人员准入"}
+{"source_id": "d04-L0269", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 健康证 | **任一**证件 `valid_to >= 当日`（不看 `state` 列） | `cert_missing` / `cert_expired` / `cert_revoked` |", "scope": "人员准入"}
+{"source_id": "d04-L0270", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 排班 | 当日有班且未被 `blocked` | `not_on_shift` / `shift_blocked` |", "scope": "人员准入"}
+{"source_id": "d04-L0271", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 晨检 | 当日记录存在且未锁定 | `morning_missing` / `morning_failed` |", "scope": "人员准入"}
+{"source_id": "d04-L0272", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "| 资质 | 工位 `kind` 要求的资质**全部**覆盖 | `qualification_miss` |", "scope": "人员准入"}
+{"source_id": "d04-L0274", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "三条不能换顺序的理由：", "scope": "人员准入"}
+{"source_id": "d04-L0276", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "1. **先证后检**：证过期的人去填问卷，填完还是被拒——人会认为系统坏了，而不是证过期了；", "scope": "人员准入"}
+{"source_id": "d04-L0277", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "2. **停用卡 ≠ 未登记卡**：前者是「换过卡」，后者是「没绑过」，现场处理方式完全不同；", "scope": "人员准入"}
+{"source_id": "d04-L0278", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "3. **只有 `morning_missing` 才弹问卷**（`AdmissionResult.needs_morning_check`）。证件/卡类问题属硬门禁（`masked=True`），问卷不出现——填了也进不去，不给假希望。", "scope": "人员准入"}
+{"source_id": "d04-L0280", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "**体温门限 37.3℃**（`MORNING_TEMP_LIMIT_C`），四项中任一项不合格即锁定当日权限。缺项（未填体温）", "scope": "人员准入"}
+{"source_id": "d04-L0281", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "按不合格处理——与环境侧「缺数据宁可不判」方向相反，理由见 `staff/models.py` 的", "scope": "人员准入"}
+{"source_id": "d04-L0282", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "`MorningAnswers.failures()`：环境误报的代价是白跑一趟，门禁漏检的代价是食安事故。", "scope": "人员准入"}
+{"source_id": "d04-L0284", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "**复核**要求三件事同时成立：复核人持 `lead` 资质、**不能是本人**、TFT 刷卡 **且** Web 二次确认。", "scope": "人员准入"}
+{"source_id": "d04-L0285", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "缺任一项即拒绝，且**不写半条留痕**（`channel` 只写 `tft+web`）。复核后 `result='excused'`，", "scope": "人员准入"}
+{"source_id": "d04-L0286", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#8 晨检准入", "text": "原始不合格项仍保留在 `failures` 里供追溯。", "scope": "人员准入"}
+{"source_id": "d04-L0290", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "健康证台账到期 → 自动拦截排班 + 拒绝该工牌刷卡。APScheduler 每日扫描到期。", "scope": "人员准入"}
+{"source_id": "d04-L0294", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "每日扫描 → 无有效证的人：证件 `state` 同步为 `expired`（**物化结果要跟日期一致**）、", "scope": "人员准入"}
+{"source_id": "d04-L0295", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "当天及以后的排班置 `blocked` 并把原因写进 `shifts.assignment.blocked_reason`、", "scope": "人员准入"}
+{"source_id": "d04-L0296", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "`warn_days=30` 提前给出临期提醒（办证要时间，到期当天才提醒等于逼人无证上岗）。", "scope": "人员准入"}
+{"source_id": "d04-L0298", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "判定始终按 `valid_to` 而不是 `state`：扫描任务漏跑一次（服务重启、容器重建、时区变更），", "scope": "人员准入"}
+{"source_id": "d04-L0299", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#9 健康证到期拦截", "text": "`state` 就会漂移，「state=valid 但 6 月已过期」是真实会发生的形态。`state` 只用于列表筛选。", "scope": "人员准入"}
+{"source_id": "d04-L0303", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "配方工序所需资质 vs 刷卡人资质比对 → 不符则**不向该工位派发此工序**，改派资质匹配的在岗人员。", "scope": "人员准入"}
+{"source_id": "d04-L0307", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "候选集四个条件缺一不可：启用 → 资质覆盖（AND）→ 当日健康证有效 → 当日晨检已通过（+ 在岗）。", "scope": "人员准入"}
+{"source_id": "d04-L0309", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "**候选集与准入判定必须用同一套条件**。只按资质筛，会把证过期的人派出去，再在刷卡时被拒——", "scope": "人员准入"}
+{"source_id": "d04-L0310", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "那时工单已经派出去了，只能人工改派。工位资质要求直接取 `work_stations.kind`（种子即 `stove`），", "scope": "人员准入"}
+{"source_id": "d04-L0311", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "不另建要求表：两个工位一种 `kind`，建表只会多一个必须同步的事实源；要按工序细分时走", "scope": "人员准入"}
+{"source_id": "d04-L0312", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#10 资质匹配派任务", "text": "`station_requirements` 覆盖，仍不改表。派单联调在 A4。", "scope": "人员准入"}
+{"source_id": "d04-L0320", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 与 #3 区别 | #11 只管**任务重排**，#3 才动燃气阀。离岗不等于有明火 |", "scope": "人员准入"}
+{"source_id": "d04-L0324", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "`DutyGuard` 把「在场」当状态积分，而不是当事件处理：`presence()` 每帧上报谁在哪个工位，", "scope": "人员准入"}
+{"source_id": "d04-L0325", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "`tick()` 逐帧复查该人当日准入（复用 `AdmissionController.scan_staff()`，**不另写一套判定**），", "scope": "人员准入"}
+{"source_id": "d04-L0326", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "连续违规满 `grace_sec=5` 秒才出 `DutyAlert`。", "scope": "人员准入"}
+{"source_id": "d04-L0328", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "- **必须有去抖**：人刚刷完卡正要去填问卷、TFT 提交与视觉刷新有几秒错位、复核提交瞬间缓存还旧——", "scope": "人员准入"}
+{"source_id": "d04-L0329", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "没去抖的版本在联调时表现为「工位一直在响」，然后有人去把喇叭线拔了；", "scope": "人员准入"}
+{"source_id": "d04-L0330", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "- **只开一张单**：同一人同工位在整个违规期间报一次（`alerted`），离开或准入恢复才清状态。", "scope": "人员准入"}
+{"source_id": "d04-L0331", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "按分钟重报会让工单里同一问题刷十条，人就开始忽略工单（A2 闩锁重报踩过这个坑）；", "scope": "人员准入"}
+{"source_id": "d04-L0332", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "- **动作只有 `alarm_light_on` + `voice_play`**，工单类型 `unauthorized_on_duty`。", "scope": "人员准入"}
+{"source_id": "d04-L0333", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "不切电、不关阀——#3 才有资格动燃气阀，未授权上岗不等于有明火；", "scope": "人员准入"}
+{"source_id": "d04-L0334", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "- 任务重排（转派、刷新甘特与 TFT 队列）依赖 A4 的任务表，本阶段只做告警与工单。", "scope": "人员准入"}
+{"source_id": "d04-L0340", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 离岗阈值 | 12s（文档 10~15），`AbsencePolicy.absence_sec` | 视觉在岗判定本身延迟 1~2 秒，取 10 秒实际只给 8 秒，蹲下取料就误报 |", "scope": "人员准入"}
+{"source_id": "d04-L0341", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 只看有活儿的工位 | `occupant_of()` 返回非空才判 | 没人上灶的工位本来就没人在，那不叫离岗 |", "scope": "人员准入"}
+{"source_id": "d04-L0342", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 责任人的两个时刻 | 占用会话 **或** 预约（`reserved_staff()`） | 只看占用会话时，「派了单还没走到灶前就跑了」会既不报离岗也不转派，单子挂在空气里 |", "scope": "人员准入"}
+{"source_id": "d04-L0343", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 可转派 | `pending` / `dispatched` | — |", "scope": "人员准入"}
+{"source_id": "d04-L0344", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| **不可转派** | `cooking` → 只报「需组长接手看火」 | 炒到一半换人等于重做，锅里东西没人认账，出食安问题查不到责任人 |", "scope": "人员准入"}
+{"source_id": "d04-L0345", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 接手人 | `matcher.candidates()`（四查）+ 不在忙 + 未预约 | 与派单、刷卡准入同源，不另立一套 |", "scope": "人员准入"}
+{"source_id": "d04-L0346", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 无人可接 | **撤销预约、退回队列**并报原因 | 留着指向离岗者的预约会让那张单卡死 |", "scope": "人员准入"}
+{"source_id": "d04-L0347", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 灶腾出来 | 立刻 `dispatch_pending()` | 只做转派的话，腾出的灶空到下一轮派单，现场看到「灶空着、单在等、系统没反应」 |", "scope": "人员准入"}
+{"source_id": "d04-L0348", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#11 离岗检测与任务动态重排", "text": "| 刷卡可救 | `mark_present()` 压过视觉 | 蹲在灶下修东西时视觉连续十几秒看不到人，#3 会关阀；刷卡比视觉硬 |", "scope": "人员准入"}
+{"source_id": "d04-L0358", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 流程 | TFT 显示本单所需食材与克重 → 配菜 → `weight_g`（HX711）核验 |", "scope": "过程执行"}
+{"source_id": "d04-L0360", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 解锁 | 补足或更正后解锁 |", "scope": "过程执行"}
+{"source_id": "d04-L0366", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 判据来源 | `dish_recipe_items.weight_g` + `tolerance_pct` | 改菜谱不该改代码 |", "scope": "过程执行"}
+{"source_id": "d04-L0367", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 容差 | `max(目标×百分比, 1 g)` | 生抽 8 g 的 5% 只有 0.4 g，HX711 单次抖动 ±0.5~1 g。只按百分比判，小料「怎么放都锁着」，现场最后一定把容差改成 50% —— 那等于取消防错 |", "scope": "过程执行"}
+{"source_id": "d04-L0368", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 边界 | 偏差 **> 5%** 才锁（正好 157.5 g 合格） | 文档写的是「超过 ±5%」 |", "scope": "过程执行"}
+{"source_id": "d04-L0369", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 锁定范围 | 只锁**下一步**，不锁整单 | 已称完的项保留结论；全单锁死会逼人取消重下，留一堆废单 |", "scope": "过程执行"}
+{"source_id": "d04-L0370", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 重称 | 覆盖上一次结论，不累加不取平均 | 称错了再称是常态，累加会让师傅永远修不回区间 |", "scope": "过程执行"}
+{"source_id": "d04-L0371", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 负读数 | 直接拒绝并提示检查去皮 | 判成「少了 150 g」会把师傅引到配菜上，实际是 HX711 没去皮 |", "scope": "过程执行"}
+{"source_id": "d04-L0372", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#12 配菜称重防错", "text": "| 留痕 | 每次称重一条 `process_events(kind='weigh')` | 日管控台账要按时间线汇总关键操作 |", "scope": "过程执行"}
+{"source_id": "d04-L0376", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "TFT 按工序分步显示下锅顺序、火候、时间与**关键控制点（CCP）**；厨师逐步刷卡确认。", "scope": "过程执行"}
+{"source_id": "d04-L0377", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "**关键步骤未确认不允许出餐。**", "scope": "过程执行"}
+{"source_id": "d04-L0383", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| 顺序 | 必须按 `step_no` 递增确认 | SOP 的意义就在顺序：先下锅后切配，菜是废的 |", "scope": "过程执行"}
+{"source_id": "d04-L0384", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| CCP 门禁 | 任一 `ccp=1` 未确认 → **拒绝出餐** | 不是提示，是门禁 |", "scope": "过程执行"}
+{"source_id": "d04-L0385", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| 身份 | `requires_card=1` 的步骤必须带 `staff_id` | 写进 `process_events` 的身份是事后追责与台账的唯一凭据 |", "scope": "过程执行"}
+{"source_id": "d04-L0386", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| 重复确认 | 幂等返回「此前已确认」 | TFT 双击很常见；报错会让人以为没生效，然后点第三次 |", "scope": "过程执行"}
+{"source_id": "d04-L0387", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| 出餐目标状态 | 只推到 `ready`，不直接 `served` | 上桌是传菜的动作；合成一步会把传菜时间混进出餐时长，而复核要看「菜何时离火」 |", "scope": "过程执行"}
+{"source_id": "d04-L0388", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#13 工序 SOP 分步确认", "text": "| 阻塞原因的呈现 | `blockers()` **一次列全** | 逐条抛会让师傅「补一样、被拒一次」循环，现场直接打电话要求关掉系统 |", "scope": "过程执行"}
+{"source_id": "d04-L0392", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "按批次品种生成应留样品清单 → 扫码确认并称重 → 不足 **125g** 提示补足 → 达标后记录留痕。", "scope": "过程执行"}
+{"source_id": "d04-L0398", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 应留样清单 | 按**当日生产**的批次（`dish_batches.produced_at`） | 按 `state='produced'` 取会把昨天的活儿天天重列，现场直接关掉页面 |", "scope": "过程执行"}
+{"source_id": "d04-L0399", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 扫码输入 | 溯源码 **或** 批次号 | 只认溯源码时，漏贴标签的那盒就没法留样——而漏贴最常发生 |", "scope": "过程执行"}
+{"source_id": "d04-L0400", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 达标门限 | `weight_g >= 125` | 124g 被拒（提示差多少克）、126g 通过，边界含 125 |", "scope": "过程执行"}
+{"source_id": "d04-L0401", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 落库时机 | **只有达标才写** `retention_samples` | 不达标的也写进去，日报「留样合格率」会变成 100%，而实际没留够 |", "scope": "过程执行"}
+{"source_id": "d04-L0402", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 不合格留痕 | 只进 `process_events(kind='retention', state='short')` | 追责要看「几点称的、差多少」，但不能污染留样台账 |", "scope": "过程执行"}
+{"source_id": "d04-L0403", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 重复称重 | **覆盖**上次结论并重算 48h | 累加/取平均会让师傅永远修不回区间 |", "scope": "过程执行"}
+{"source_id": "d04-L0404", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#14 留样称重", "text": "| 负读数 | 直接拒绝并提示查去皮 | 判成「少了 125g」会把人引到配菜上 |", "scope": "过程执行"}
+{"source_id": "d04-L0410", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 判据源 | `sterilize_temp`（MAX6675 CH2）+ 运行时长 |", "scope": "过程执行"}
+{"source_id": "d04-L0411", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 达标 | **100℃ 以上累计保持 ≥ 10 分钟**（可按消毒方式配置） |", "scope": "过程执行"}
+{"source_id": "d04-L0412", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 异常超温 | 超过 **150℃** 或运行时长超过设定上限 **1.5 倍** |", "scope": "过程执行"}
+{"source_id": "d04-L0413", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 达标 | 记录留痕 |", "scope": "过程执行"}
+{"source_id": "d04-L0414", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 不达标 | 生成**复消工单** + 该批餐具**禁止出库** + 语音提示；复消达标后关闭工单 |", "scope": "过程执行"}
+{"source_id": "d04-L0415", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 生效时段 | **仅在消毒程序运行时段生效**——120℃ 属正常工艺温度，不触发报警 |", "scope": "过程执行"}
+{"source_id": "d04-L0421", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 门控 | 判定只在 `state='running'` 会话内；无会话时 `feed()` **丢弃读数并计数** | `env_thresholds` id=9 是 `range 100~120`，常温 25℃ 一进去就命中「低于下限」→ 不消毒时一直报警，现场必然把点关掉 |", "scope": "过程执行"}
+{"source_id": "d04-L0422", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 达标累计 | 只有落在 **100~120℃** 才累加，满 600s 自动达标关单 | 125℃ 挂 10 分钟是**控温失效**（`hold_overtime`），不是合格；把高温也累计等于给故障发合格证 |", "scope": "过程执行"}
+{"source_id": "d04-L0423", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 断点保护 | 单次采样累计上限 `max_gap_sec=120s` | 不设上限时，柜子断电 10 分钟再上电，一帧采样就「达标」 |", "scope": "过程执行"}
+{"source_id": "d04-L0424", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 异常超温 | `>150℃` 立即判不达标 | 不等累计，避免真出事时还在「等 10 分钟」 |", "scope": "过程执行"}
+{"source_id": "d04-L0425", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 超时 | 会话虚拟时长 `> 1.5×600s` 仍未达标 | 柜门没关/加热管坏，表现为「一直在跑但永远不达标」 |", "scope": "过程执行"}
+{"source_id": "d04-L0426", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 禁出库 | 不达标 → `forbid_outbound=1` + 复消工单**成对出现** | 只禁不开单没人处理；只开单不禁，餐具照样出库 |", "scope": "过程执行"}
+{"source_id": "d04-L0427", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 复消关单 | 复消达标 → 关单并把**原记录**的 `forbid_outbound` 清零 | 只解复消那条记录，`forbid_outbound(batch)` 仍读到 True → 「消合格了还出不了库」 |", "scope": "过程执行"}
+{"source_id": "d04-L0428", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 演示加速 | `time_scale=20`：600s→30s | 与真实运行同一条代码路径，只折算时间 |", "scope": "过程执行"}
+{"source_id": "d04-L0429", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 消毒曲线与复消闭环", "text": "| 阈值来源 | `DisinfectionPolicy.from_thresholds()` 读 id=9/10/11 | 消毒柜换工艺（121℃ 高压）应改配置，不该重新发版 |", "scope": "过程执行"}
+{"source_id": "d04-L0433", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 关联：出库门禁", "text": "`TraceService.outbound_blockers()` 把「过期」与「#15 禁出库」并到一处判定。", "scope": "过程执行"}
+{"source_id": "d04-L0434", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#15 关联：出库门禁", "text": "出库这个动作同时要看食品安全与合规，分两处判迟早有一处漏。", "scope": "过程执行"}
+{"source_id": "d04-L0444", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 判据源 | 近景摄像头（OV3660，ESP32-S3-CAM）+ 服务端 YOLOv8 |", "scope": "视觉识别"}
+{"source_id": "d04-L0445", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 识别目标 | 未戴厨师帽 / 未戴口罩 / 未穿工服 / 吸烟 / 玩手机 |", "scope": "视觉识别"}
+{"source_id": "d04-L0447", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 复核 | 拍照复核通过后恢复供电：TFT 刷组长工牌 + 管理端二次确认，**双通道留痕** |", "scope": "视觉识别"}
+{"source_id": "d04-L0448", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 注意 | 这是**切断工位插座**，不是锁门——原电磁锁方案已按消防要求取消 |", "scope": "视觉识别"}
+{"source_id": "d04-L0452", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "链路：`stream`（帧源）→ `detector`（YOLOv8，惰性依赖）→ `postprocess`（框 → 人员状态）", "scope": "视觉识别"}
+{"source_id": "d04-L0453", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "→ `violations`（跨帧去抖 → 事件）→ `evidence`（抓拍留痕）→ `disposal`（切电/语音/复核/工单）。", "scope": "视觉识别"}
+{"source_id": "d04-L0457", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 类别表 | `person / hat / mask / uniform / cigarette / phone`，**顺序即 class id** | 顺序错 = 帽子认成手机，代码侧完全看不出来 |", "scope": "视觉识别"}
+{"source_id": "d04-L0458", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 正向证据优先 | **多人且帽子数 ≥ 人数**才判全合规 | 几何匹配失败的方向永远是「多报违规」；但单人走几何，否则「帽子挂腰上」也算戴了 |", "scope": "视觉识别"}
+{"source_id": "d04-L0459", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 穿戴匹配 | 附属框**落进目标区域的比例 ≥ 0.5** | 帽框只有头框 1/3 大，IoU 到不了 0.3，按 IoU 会让所有戴帽子的人被判没戴 |", "scope": "视觉识别"}
+{"source_id": "d04-L0460", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 工位归属 | 人框**底边中点**落在 ROI 内 | 人蹲下/俯身时中心点会跑到隔壁工位，决定「切哪个灶的电」 |", "scope": "视觉识别"}
+{"source_id": "d04-L0461", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| ROI 划法 | 两灶之间**留过道**，不能左右对半分 | 对半分时每个脚点都落在某工位，「路过的人」被算成站在 ST1 |", "scope": "视觉识别"}
+{"source_id": "d04-L0462", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 去抖 | 连续 **3 帧** 且持续 **1.5 秒**（`ViolationPolicy`，可按帧率折算） | 只看帧数会在高帧率下退化成 0.4 秒；只看时长会在 1fps 抓拍下变成 2 帧 |", "scope": "视觉识别"}
+{"source_id": "d04-L0463", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 人离开工位 | **立即清零**；人在但合规，连续 3 帧才清 | 人走了状态还在 → 回来第一帧就报警（刚站回灶前就被切电）；一帧检出成功就清 → 3 帧规则永远凑不满 |", "scope": "视觉识别"}
+{"source_id": "d04-L0464", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 切电范围 | **只切行为类**（吸烟/玩手机），着装类只语音 | 没戴帽戴回来只要 3 秒，断插座不影响他戴帽子，却让整条线停摆 → 现场会去遮摄像头 |", "scope": "视觉识别"}
+{"source_id": "d04-L0465", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 切电去重 | 已断电的工位**不再发** `power_cut` | trip 分支每次 `reset_reviewers.clear()`，重复切电会冲掉组长已完成的确认 |", "scope": "视觉识别"}
+{"source_id": "d04-L0466", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 复核 | TFT + Web **双通道**，缺一不恢复；复核人须组长且**不能是本工位在岗人** | 视觉不知道画面里是谁，靠工位刷卡人判断——这条挡的是「自己刷卡把电送回来」 |", "scope": "视觉识别"}
+{"source_id": "d04-L0467", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 复核存储 | `reset_reviewers` 存**通道名**，人名记工单 | `confirm_manual_reset()` 的参数名叫 `reviewer`，但值要跟 `{\"web\",\"tft\"}` 比对 |", "scope": "视觉识别"}
+{"source_id": "d04-L0468", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 恢复间隔 | 断电到恢复 ≥ **10 秒** | 立刻恢复等于没断过电，人没整改，形成「断电-恢复」循环，继电器触点会被打坏 |", "scope": "视觉识别"}
+{"source_id": "d04-L0469", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 证据包 | 多图 + 逐图 sha256 + 模型版本 + 判定参数；`meta.json` **最后原子写** | 只存图回答不了「哪一刻、谁判的、改没改过」；先写清单会留下「有清单无图」 |", "scope": "视觉识别"}
+{"source_id": "d04-L0470", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 工单 | 同一工位未关单时**复用**那张单 | 冷却期一过就开新单，工单中心里同一个灶挂十几条，值班的人会把通知关掉 |", "scope": "视觉识别"}
+{"source_id": "d04-L0471", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "| 视觉被遮挡 | 连续 20 空帧 + 工位仍有占用 → 单独报 `blind` | 离岗与「镜头被转开」在数据上都是 0 人，但处置完全不同 |", "scope": "视觉识别"}
+{"source_id": "d04-L0475", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "- **摄像头独立 5V/2A 供电，绝不接工位插座**：切电后要拍到整改画面，否则双通道复核是形式主义。", "scope": "视觉识别"}
+{"source_id": "d04-L0476", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#16 着装与行为违规", "text": "- **一路继电器一个工位**（`StationPowerBank(capacity)`）：路数不够时抛 `PowerBusyError`，不静默错切。", "scope": "视觉识别"}
+{"source_id": "d04-L0484", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "**断网时端侧继续执行的三条保守保护**", "scope": "异常兜底"}
+{"source_id": "d04-L0488", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "| ① | 燃气浓度突变 → 立即关阀 | 不等网络 |", "scope": "异常兜底"}
+{"source_id": "d04-L0489", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "| ② | 排烟/消毒超温 → 联动风机 | 不等网络 |", "scope": "异常兜底"}
+{"source_id": "d04-L0490", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "| ③ | 火焰持续超设定时长（真实 **60 分钟**，可配；演示压缩为 **60 秒**）且期间无任何刷卡/按键/工序确认 → 关气源 + 语音「疑似长时间无人看管」 | 无人看管的最后兜底 |", "scope": "异常兜底"}
+{"source_id": "d04-L0492", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "**停用项**：断网期间**明火离人判定停用**（依赖视觉），管理端标记「视觉离线，离人检测不可用」。", "scope": "异常兜底"}
+{"source_id": "d04-L0494", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "**数据**：业务数据与本地日志进本地队列，恢复后带时间戳**批量补传并按 `seq` 去重**。", "scope": "异常兜底"}
+{"source_id": "d04-L0496", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "**界面**：TFT 显示「离线模式」红色边框。", "scope": "异常兜底"}
+{"source_id": "d04-L0498", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 断网本地闭环与补传", "text": "**恢复**：补传完成后**自动重启视觉判定**。", "scope": "异常兜底"}
+{"source_id": "d04-L0502", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 设计要求 | 实现 | 位置 |", "scope": "异常兜底"}
+{"source_id": "d04-L0504", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 断网/掉电期间业务数据进本地队列 | 有界 JSONL 队列 + 侧车 `.state` | `resilience/queue.py` · `LocalQueue` |", "scope": "异常兜底"}
+{"source_id": "d04-L0505", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| `seq` 唯一（服务端 `(device_id, seq)` 去重） | 装载时 `max(日志最大 seq, state.last_seq) + 1` | `queue._load()` |", "scope": "异常兜底"}
+{"source_id": "d04-L0506", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 安全类记录不被容量挤掉 | 关键配额 + `lost_critical` / `lossy` 上报 | `queue._make_room()` |", "scope": "异常兜底"}
+{"source_id": "d04-L0507", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 掉电半行修复 | 逐行解析失败即跳过并计 `truncated_lines` | `queue._load()` |", "scope": "异常兜底"}
+{"source_id": "d04-L0508", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 批量补传 | `batch_size` / `max_batches` 分块 | `resilience/upload.py` · `ReplayUploader` |", "scope": "异常兜底"}
+{"source_id": "d04-L0509", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 去重与冲突区分 | `MemoryOfflineStore.receive()` 返回 accepted / duplicates / conflicts | `upload.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0510", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 冲突处理 | 冲突记录不 ack、保留队列、本轮停止 | `ReplayUploader.replay()` |", "scope": "异常兜底"}
+{"source_id": "d04-L0511", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 时钟校准 | 最小 RTT + 连续一致才采纳，跳变上限 300s | `upload.py` · `ClockCalibrator` |", "scope": "异常兜底"}
+{"source_id": "d04-L0512", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 保护①燃气突变立即关阀 | 绝压 0.55 或基线 2 倍，连续 2 采样点 | `resilience/guards.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0513", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 保护②超温联动风机 | 罩温 280℃ / 消毒柜 130℃，滞回 5℃ | `guards.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0514", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 保护③长烧无人关气源 | 火焰 3600s ÷ `time_scale`，与最后人工活动取晚者 | `guards.py`（`time_scale=60` → 演示 60 秒） |", "scope": "异常兜底"}
+{"source_id": "d04-L0515", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 三条保护不经规则引擎 | `ConservativeGuards` 独立于 `env_thresholds` / 档位 | `guards.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0516", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 传感器故障工单 | 卡死 / 超量程 / 心跳丢失 → `work_orders.type='sensor_fault'` | `resilience/health.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0517", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 超时升级 | `due_escalations()` 轮询，接单后不再升级 | `health.py` · `FaultTicket` |", "scope": "异常兜底"}
+{"source_id": "d04-L0518", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 三端降级标记 | `build_degrade()` → `channels{tft,web,miniapp}` | `resilience/degrade.py` |", "scope": "异常兜底"}
+{"source_id": "d04-L0519", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "| 端到端装配 | 保护 → 引擎 → 互锁 → 入队，`tick()` 无网络 IO | `resilience/offline.py` · `OfflineFirstRuntime` |", "scope": "异常兜底"}
+{"source_id": "d04-L0521", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "**三条硬口径**", "scope": "异常兜底"}
+{"source_id": "d04-L0523", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "1. **`tick()` 里不做网络 IO**：`#1` 确认窗口 30 秒、`#3` 12 秒，而 HTTP 超时默认 3~10 秒；", "scope": "异常兜底"}
+{"source_id": "d04-L0524", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "同步上传会把采样间隔拉长到十几秒——保护还在，窗口全乱。补传走独立的 `flush()`。", "scope": "异常兜底"}
+{"source_id": "d04-L0525", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "2. **冲突 ≠ 重复**：同 seq 同内容静默 ack；同 seq 不同内容说明端侧 seq 被复用，是真 bug，", "scope": "异常兜底"}
+{"source_id": "d04-L0526", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "必须保留数据并停下补传，否则丢得无声无息。", "scope": "异常兜底"}
+{"source_id": "d04-L0527", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "3. **释放必须产出 `EVENT_RELEASED`**：保护只在跃迁时产出事件，漏了释放事件，互锁通道的", "scope": "异常兜底"}
+{"source_id": "d04-L0528", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "触发源永不注销，`restore()` 一直返回「还有触发源」——现场表现是阀关了再也打不开。", "scope": "异常兜底"}
+{"source_id": "d04-L0530", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "**硬件前提**：队列落盘需要 NVS/Flash 有 ≥256KB 可用空间（2000 条遥测帧 + 500 条关键记录）；", "scope": "异常兜底"}
+{"source_id": "d04-L0531", "source_path": "docs/04_功能规格与联动阈值.md", "title": "#17 实现落点（11/12）", "text": "真机写坏块由 LittleFS 兜底，**本机只验证了文件系统路径**（`LocalQueue` 接受任意 `Path`）。", "scope": "异常兜底"}
+{"source_id": "d04-L0539", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.1 三条共用规则", "text": "| 执行末端 | 共用触发源 | 开 | 关 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0541", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.1 三条共用规则", "text": "| 排风扇（CH2） | #1、#2、#7 | 任一触发即开 | **全部恢复才关** |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0542", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.1 三条共用规则", "text": "| 工位插座（CH3） | #3、#16 | 任一锁定即断电 | **全部复核通过才恢复** |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0543", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.1 三条共用规则", "text": "| 燃气电磁阀（CH1） | #1、#2、#3 | 任一危险成立即关 | **人工确认后**复位 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0547", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "1. 燃气泄漏（#1）> 明火离人（#3）> 排烟积热（#2）> 视觉违规（#16）", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0548", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "2. 高优先级闩锁期间，低优先级的恢复动作**不得释放**同一通道。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0549", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "3. CH1 开阀、CH3 恢复供电、工位解锁，**三者都必须人工确认**。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0551", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "A2-08 实施时追加了两档**辅助优先级**（`channels.py`）：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0555", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "| P4 设备类异常 | `PRIORITY_EQUIPMENT=4` | #5 冷藏/冷冻、#6 留样柜、#15 消毒柜 | 只共用 CH2 与声光，不驱动 CH1/CH3 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0556", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "| P5 环境舒适 | `PRIORITY_ENV_COMFORT=5` | #7 温湿度 | 辅助展示，最低 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0558", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "插在 P3 之后不改变契约里四档的相对顺序，也不会让设备类异常压过安全类异常。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0559", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "**未登记的指标按 P99 处理，但不会因此绕开互锁**——优先级只影响抢占，不影响是否受约束。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0563", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "1. **触发源必须是 `rule_id`**。`InterlockController.request(action)` 不传 `source` 时记成", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0564", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "`anonymous`，三个功能先后开排风、只恢复一个，`anonymous` 会凑成「全部恢复」→ 风机在", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0565", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "燃气还在漏的时候被关掉。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0566", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "2. **恢复动作不携带优先级**。恢复的判据是「通道还有没有源」，不是「谁的源」——所以", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0567", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "排烟（P2）自己好了也不许释放被燃气（P0）占着的通道。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0568", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "3. **状态型动作去重、事件型动作不去重**。`fan_on` 已开就不再发；`voice_play` 每次都要播。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0569", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.2 优先级", "text": "`alarm_light_on` 按 `(通道, 状态键)` 记状态，GPIO_SIGNAL 上的声光与语音互不覆盖。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0573", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "八项能力全部在 `02_项目代码/kitchen/src/kitchen/rules/` 落地，逐项有单测（`tests/test_rules_engine.py`，每项 ≥ 3 用例）：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0575", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 需要的扩展 | 支撑哪几条 | 代码落点 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0577", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| `per_rule` 时长 | #5、#6（2 分钟）、#15（累计 10 分钟） | `Rule.duration_sec` 覆盖引擎默认 3 秒去抖 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0578", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 窗口聚合 | #2（10 分钟温升）、#1（中位数抗脉冲） | `window.py` 的 `SlidingWindow` + `Rule.aggregate` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0579", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 区间判定 | #15（100~120℃ 达标区）、#5（0~8℃） | `compare()` 的 `in` / `out` 双边语义 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0580", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 档位阈值 | #2（营业/备餐/收档） | `RuleEngine.set_profile()` + `Rule.profile` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0581", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 多源交叉 | #3（视觉 AND 火焰） | `Rule.requires`（AND，缺数据即不成立） |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0582", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 闩锁 + 人工复位 | #1、#2、#3、#16 | `Rule.latch` + `RuleEngine.ack()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0583", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 开机宽限 | #1（开机前 5 分钟只建基线） | `RuleEngine.boot()` + `boot_grace_sec` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0584", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 端侧执行 + NVS | #17 | `state.py` 的 `to_nvs_blob()` / `from_nvs_blob()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0586", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "**实施期又补了四条判据语义**（都是在 #1/#2/#5 真跑起来之后才暴露的，不是最初设计就想到的）：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0588", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 补充语义 | 不这么做会怎样 | 代码落点 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0590", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 同指标同等级判据合并（`event=released` 除外） | #2 一次积热推两条同文案告警，还开两张清理单 | `engine._merge_same_level()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0591", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 工单按 `(metric, ticket)` 去重 + 复位结案 | 闩锁每 60 秒重报一次，一次事故开出几十张单 | `engine._settle_tickets()` / `ack()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0592", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 压制低等级时**合并动作** | 页面有报警、现场喇叭不响（`voice_play` 被一起丢掉） | `engine._suppress_lower_levels()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0593", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.3 判定点与规则引擎能力对照", "text": "| 分级动作按 `level` 覆盖（`by_level`） | real / demo 两套口径的动作要写两遍，改一处必漏一处 | `loader._merge_profile_extra()` |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0597", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "`env_thresholds` 是唯一的阈值来源，但它有几个列容易被用错，写反了**不报错、只是永不触发**——这类问题在答辩前一周才暴露基本救不回来，所以单独定死：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0599", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "1. **边界方向**：只填 `upper_bound` → 高于即违规；只填 `lower_bound` → 低于即违规；两个都填 → 落在区间外即违规。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0600", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "所有「超温 / 超浓度」阈值必须填 `upper_bound`。填成 `lower_bound` 会变成低温告警。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0601", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "（单测 `test_超温类阈值方向正确` 直接扫种子数据锁死这一条。）", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0603", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "2. **`kind` 决定时间维度，不是四种表**：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0604", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "`range` 瞬时值 · `tier` 瞬时值但限档位 · `duration` 需持续 `duration_sec` · `window` 用 `window_sec` 内 `aggregate` 聚合值。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0605", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "每种都必须自带边界，`duration` / `window` 行单独存在也必须有 `lower_bound` 或 `upper_bound`。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0607", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "3. **`profile` 一列两种用途，必须分清**：", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0608", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "| 用途 | 取值 | 何时变 | 例子 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0610", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "| 档位（tier） | 营业 `business` / 备餐 `prep` / 收档 `closed` | 运行时按 APScheduler 切换 | #2 三档阈值 |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0611", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "| 取值口径（dataset） | 真实 `real` / 演示 `demo` | 部署时选定，运行期不变 | #5 演示 5℃ ↔ 真实 -18℃ |", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0613", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "两套阈值同时存在库里，靠代码区分维度（`Rule.profile_kind`），**不靠改数据**。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0614", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "混判的后果是：只传了档位名，所有 `demo`/`real` 规则被当成「别的档位」过滤掉，一条阈值都不生效且不报错。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0616", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "4. **`level` 决定动作级别**（§0.1 两级动作）：`0` 仅展示（#7）· `1` 预警只播报 · `2` 联锁动继电器 · `3` 最高级。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0617", "source_path": "docs/04_功能规格与联动阈值.md", "title": "6.4 阈值配置的四条硬约定", "text": "安全类联锁（燃气超门限）配 `duration_sec=0`，不等去抖——但这是安全决策，必须写在配置文件里看得见（`fixtures/kitchen_rules.json` 的 `by_rule`），不藏在代码默认值里。", "scope": "互锁与共用末端"}
+{"source_id": "d04-L0623", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 冷冻柜 | ≤ -18℃ | **5℃** | 冰水 2℃ 正常 / 常温水 22℃ 报警 |", "scope": "演示参数"}
+{"source_id": "d04-L0624", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 冷藏柜 | 0~8℃ | **8℃** | 冰水 2℃ 正常 / 常温水 22℃ 报警 |", "scope": "演示参数"}
+{"source_id": "d04-L0625", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 留样柜 | 0~8℃ | **25℃** | 常温水 22℃ 正常 / 温水 35℃ 报警 |", "scope": "演示参数"}
+{"source_id": "d04-L0626", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 留样销毁 | 48 小时 | **1 分钟** | 加速因子 |", "scope": "演示参数"}
+{"source_id": "d04-L0627", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 火焰持续兜底 | 60 分钟 | **60 秒** | 加速因子 |", "scope": "演示参数"}
+{"source_id": "d04-L0628", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "| 消毒达标 | 100℃ 累计 10 分钟 | 信号注入 120℃ 保持 10 分钟 | 全程约 30 秒，自动关单 |", "scope": "演示参数"}
+{"source_id": "d04-L0630", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "演示阈值与真实值的对应关系**在管理端参数页可查**，避免答辩时被质疑「阈值造假」。", "scope": "演示参数"}
+{"source_id": "d04-L0631", "source_path": "docs/04_功能规格与联动阈值.md", "title": "七、演示参数换算（答辩现场）", "text": "演示模式的两个加速因子相互独立，均可通过配置文件调整。", "scope": "演示参数"}
+{"source_id": "d04-L0637", "source_path": "docs/04_功能规格与联动阈值.md", "title": "八、待现场标定 🔧", "text": "| MQ-2 泄漏阈值与突变率 | 廉价传感器个体差异大，且受厨房油烟基线影响 |", "scope": "现场标定"}
+{"source_id": "d04-L0638", "source_path": "docs/04_功能规格与联动阈值.md", "title": "八、待现场标定 🔧", "text": "| 排烟三档温度阈值 | 与灶具功率、排烟管材质、探头贴法强相关 |", "scope": "现场标定"}
+{"source_id": "d04-L0639", "source_path": "docs/04_功能规格与联动阈值.md", "title": "八、待现场标定 🔧", "text": "| 火焰传感器触发阈值 | 与安装距离和对准角度相关 |", "scope": "现场标定"}
+{"source_id": "d04-L0640", "source_path": "docs/04_功能规格与联动阈值.md", "title": "八、待现场标定 🔧", "text": "| 消毒柜达标区间 | 不同消毒柜的工艺温度不同（热力消毒 100~120℃ 以上） |", "scope": "现场标定"}
+{"source_id": "d04-L0641", "source_path": "docs/04_功能规格与联动阈值.md", "title": "八、待现场标定 🔧", "text": "| SCT-013 电流基准 | 排风机功率不同，需现场读一次运行电流作为「运行」判据 |", "scope": "现场标定"}
+{"source_id": "d12-L0003", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "食安合规凭证扩展设计（A13）", "text": "> 触发：用户「再想想还有什么没做完的功能但是必须有，扩展的功能可以提升项目的深度」。", "scope": "合规凭证"}
+{"source_id": "d12-L0004", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "食安合规凭证扩展设计（A13）", "text": "> 定位：**补齐题目另一半的必需闭环**，同时把 17 条主线串成一条可举证证据链。", "scope": "合规凭证"}
+{"source_id": "d12-L0005", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "食安合规凭证扩展设计（A13）", "text": "> 代码：`src/kitchen/compliance/` · `src/kitchen/api/compliance_api.py` ·", "scope": "合规凭证"}
+{"source_id": "d12-L0012", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "核查实码结论（`05_系统记录/20261115_功能提升候选清单与优先级评估.md` §2 ④）：", "scope": "合规凭证"}
+{"source_id": "d12-L0014", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "- 17 条主线**判据全部落地**，每条有独立测试；再加一个业务域边际收益已经很低。", "scope": "合规凭证"}
+{"source_id": "d12-L0015", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "- 但题目叫《…后厨智能调度与**食安合规**管理系统》，合规侧只有", "scope": "合规凭证"}
+{"source_id": "d12-L0016", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "`ComplianceView.vue` 的 4 个**查询页签**（晨检 / 健康证 / 资质 / 批次）；", "scope": "合规凭证"}
+{"source_id": "d12-L0017", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "全局（排除 A12 刚做的经营 CSV）**零导出、零日报、零一页纸追溯**，", "scope": "合规凭证"}
+{"source_id": "d12-L0018", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "`004::reports` 在 A12 之前没有任何代码在用。", "scope": "合规凭证"}
+{"source_id": "d12-L0019", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "- 也就是说系统「能查」，但**交不出凭证**。答辩问「合规体现在哪」，只能指屏幕。", "scope": "合规凭证"}
+{"source_id": "d12-L0021", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "所以 A13 不新增业务动作，只把分散在 8 个事实源的既有结论聚合成三样交付物：", "scope": "合规凭证"}
+{"source_id": "d12-L0025", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "| 每日合规检查表 | 6 项逐项给「事实数 / 达标数 / 缺口明细」，可导出 CSV 存档 |", "scope": "合规凭证"}
+{"source_id": "d12-L0026", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "| 批次追溯一页纸 | 原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计的合并证据链 |", "scope": "合规凭证"}
+{"source_id": "d12-L0027", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "| 合规日报 | 按日归档快照 + 点评，复用 `004::reports` 与 A11 的 LLM provider |", "scope": "合规凭证"}
+{"source_id": "d12-L0029", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "**学术深度在哪**：它把「智能调度」与「食安合规」这两半从孤立模块黏成一条链，", "scope": "合规凭证"}
+{"source_id": "d12-L0030", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "论文第 5 章可以拿这张一页纸直接讲「一次出餐经过了哪些合规门禁」，", "scope": "合规凭证"}
+{"source_id": "d12-L0031", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "一 · 为什么这是「必须有」而不是第 18 条功能", "text": "比再堆一个页面有实证价值。", "scope": "合规凭证"}
+{"source_id": "d12-L0039", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 晨检准入 | `staff_repo.morning_check` | 全员有记录且未被 `locked` 卡住 | 待复核 ≠ 放行；`admitted` 与无需复核都算通过 |", "scope": "合规凭证"}
+{"source_id": "d12-L0040", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 健康证有效期 | `staff_repo.certificates` | 当日 `is_valid_on` | 30 天内到期只标 `warn`，过期才 `fail` |", "scope": "合规凭证"}
+{"source_id": "d12-L0041", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 留样达标 | `retention.samples` + `dish_batches` | 当日**生产批次**各有 ≥125g 达标留样 | 清单按 `produced_at` 日期，不按 `state='produced'`（否则昨天的活儿天天重列）；不足 125g 根本不落台账 |", "scope": "合规凭证"}
+{"source_id": "d12-L0042", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 消毒达标 | `disinfection.records` | 已结束会话 `state == 'passed'` | **只信域层结论，不重算温度**：100~120℃ 累计 600s 才达标，125℃ 是控温失效；`running` 不计入判定 |", "scope": "合规凭证"}
+{"source_id": "d12-L0043", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 工单处置闭环 | `health.tickets` + `disinfection.tickets` + failed 记录 | `state == 'closed'` | 消毒不达标的记录本身也是一张未闭环工单 |", "scope": "合规凭证"}
+{"source_id": "d12-L0044", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "二 · 六项检查的硬口径（写错就是伪造合格）", "text": "| 出库门禁 | `disinfection.records.forbid_outbound` | 无处于禁止出库状态的批次 | 复消清零后历史查不到「曾经禁过」，所以只表达当前状态 |", "scope": "合规凭证"}
+{"source_id": "d12-L0048", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "1. **空数据不是 100% 达标**：`checked == 0` 一律标 `na`、`rate = None`，", "scope": "合规凭证"}
+{"source_id": "d12-L0049", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "不进达标率分母，也不参与「通过」。演示环境经常没跑消毒/留样，", "scope": "合规凭证"}
+{"source_id": "d12-L0050", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "把这些算通过就是一张假合格证。", "scope": "合规凭证"}
+{"source_id": "d12-L0051", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "2. **不做加权总分 / 合规分数**：6 项量纲不同（人数 / 证数 / 批次数 / 会话数），", "scope": "合规凭证"}
+{"source_id": "d12-L0052", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "加权系数是拍脑袋。只给逐项结论与整体 `pass / warn / fail / no_data`。", "scope": "合规凭证"}
+{"source_id": "d12-L0053", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "3. **不重算业务判据**：阈值、时长、门限全部由 #8/#9/#14/#15 域层判定，", "scope": "合规凭证"}
+{"source_id": "d12-L0054", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三条不可让", "text": "本模块只读结论。自己再实现一遍，等于造第二套判定逻辑，两套迟早打架。", "scope": "合规凭证"}
+{"source_id": "d12-L0060", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "`dossier(batch_id)` 合并：批次 + 供应商 + 溯源码 + 留样记录 + 消毒会话 +", "scope": "合规凭证"}
+{"source_id": "d12-L0061", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "出库门禁（`outbound_blockers`）+ 相关工单 + 操作审计留痕。", "scope": "合规凭证"}
+{"source_id": "d12-L0063", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "关键设计：**取不到数据的环节进 `missing` 并如实列出，不静默省略**。", "scope": "合规凭证"}
+{"source_id": "d12-L0064", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "省略会让一页纸「看起来完整」，实际是漏了证据——这是合规交付物最忌讳的。", "scope": "合规凭证"}
+{"source_id": "d12-L0065", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "`evidence_note` 明写「由域层既有记录实时聚合，未重新判定阈值；演示环境为仿真数据，", "scope": "合规凭证"}
+{"source_id": "d12-L0066", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "三 · 一页纸追溯", "text": "不能作为法定追溯凭证」。", "scope": "合规凭证"}
+{"source_id": "d12-L0072", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "- 列形状复用 `004_llm_reports.sql::reports`，`scenario='compliance_daily'`，", "scope": "合规凭证"}
+{"source_id": "d12-L0073", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "与 A12 的 `finance_daily` 共用一张表和同一套", "scope": "合规凭证"}
+{"source_id": "d12-L0074", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "`model / prompt_version / degraded_reason / latency_ms` 审计列。**不另造表**。", "scope": "合规凭证"}
+{"source_id": "d12-L0075", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "- 当前为 `OFFLINE_RULE`，点评只复述检查表结论，文案带「非大模型生成」；", "scope": "合规凭证"}
+{"source_id": "d12-L0076", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "店长在 RuntimeProvider 页面配置 Key/Base URL/Model 并保存后，仍须共享 preflight 成功", "scope": "合规凭证"}
+{"source_id": "d12-L0077", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "才切 `DeepSeekProvider`，**只有 `mode == 'live'` 才调模型**，不是有 key 即 live。", "scope": "合规凭证"}
+{"source_id": "d12-L0078", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "- 在线失败（超时 / 解析失败 / 输出夹带动作词）一律降级，记 `degraded_reason`，", "scope": "合规凭证"}
+{"source_id": "d12-L0079", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "绝不拖垮交付。", "scope": "合规凭证"}
+{"source_id": "d12-L0080", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "- 喂给模型的只有聚合数字与缺口标签，**不含姓名、卡号、顾客 key**。", "scope": "合规凭证"}
+{"source_id": "d12-L0081", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "四 · 日报与 AI 护栏", "text": "- AI **不改检查结论、不判定合格、不代替检验**；护栏词表拦「批准 / 退款 / 判定合格」等。", "scope": "合规凭证"}
+{"source_id": "d12-L0089", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| 权限 | `compliance.read` = manager + lead。组长要拿表去现场核缺口；viewer / operator 不给 |", "scope": "合规凭证"}
+{"source_id": "d12-L0090", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| 接口 | 5 条全 GET：`checklist` / `dossier` / `report` / `export` / `runs` |", "scope": "合规凭证"}
+{"source_id": "d12-L0091", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| 为什么全 GET | 检查表是已有事实的只读物化，做成 POST 会让人误以为「点一下就完成了一次合规检查」。日报虽写快照，但那是按日幂等的留痕，不是业务动作 |", "scope": "合规凭证"}
+{"source_id": "d12-L0092", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| 持久化 | `compliance_journal.jsonl` 追加重放，检查表/日报按日期覆盖；**重放不重调 LLM** |", "scope": "合规凭证"}
+{"source_id": "d12-L0093", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| DDL 017 | `compliance_check_snapshots`（A13 阶段历史快照：新增 1 张表，表数 49→50、迁移 16→17）；当前为 20 份迁移 / 52 表 |", "scope": "合规凭证"}
+{"source_id": "d12-L0094", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "五 · 权限、持久化、接口", "text": "| 前端 | 独立页「合规凭证」是当前 12 个业务页之一（另登录页），不与 4 个查询页签混在一起——检查表是每日交付物，节奏不同 |", "scope": "合规凭证"}
+{"source_id": "d12-L0100", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "六 · 明确没做", "text": "- 法定检验报告 / 监管接口上报（需资质与真实数据）", "scope": "合规凭证"}
+{"source_id": "d12-L0101", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "六 · 明确没做", "text": "- 合规评分、风险等级自动处置（拍脑袋 + 越权）", "scope": "合规凭证"}
+{"source_id": "d12-L0102", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "六 · 明确没做", "text": "- 补录/篡改历史检查表（快照生成后不回改，重生成留痕）", "scope": "合规凭证"}
+{"source_id": "d12-L0103", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "六 · 明确没做", "text": "- 把本模块算进论文 17 条主线（时间账零缓冲，放「扩展实验」一章）", "scope": "合规凭证"}
+{"source_id": "d12-L0104", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "六 · 明确没做", "text": "- 批次与人员的实名追溯（当前是匿名/工号口径，见 A11 会员边界）", "scope": "合规凭证"}
+{"source_id": "d12-L0112", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "| `tools/ci.py --keep-going` | **4/4 全绿**（pytest 158.4s · 迁移 0.2s · web_check 0.9s · miniapp_check 1.2s） |", "scope": "合规凭证"}
+{"source_id": "d12-L0113", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "| 全量单测 | **1356 collected / passed**（A12 后 1334 + A13 新增 22） |", "scope": "合规凭证"}
+{"source_id": "d12-L0114", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "| `tools/migrate.py check` | A13 阶段历史快照 PASS，**17 份 / 50 表 / 71 索引**；当前统一为 **20 份 / 52 表**，索引数按当次运行输出，SQLite 真跑两遍幂等 |", "scope": "合规凭证"}
+{"source_id": "d12-L0115", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "| 真实 HTTP | 检查表 6 项（3 fail / 3 na）、一页纸 4 个缺失环节如实列出、日报 `source=rule` / `risk=high`、CSV 6 行带 BOM、lead 200 / viewer 403、批次不存在 404、日期非法 400 |", "scope": "合规凭证"}
+{"source_id": "d12-L0117", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "完整实测输出、踩坑与复现命令见 `05_系统记录/20261115_A13合规凭证落地记录.md`；", "scope": "合规凭证"}
+{"source_id": "d12-L0118", "source_path": "docs/12_食安合规凭证扩展设计.md", "title": "七 · 验证（2026-11-15 回填）", "text": "自动化口径钉在 `tests/test_compliance.py`（22 例）。", "scope": "合规凭证"}
+{"source_id": "cmp-L0013", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "2. `dossier()`    批次追溯一页纸（原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计）", "scope": "检查表定义"}
+{"source_id": "cmp-L0020", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "- **只信域层结论，不重算判据**：消毒达标认 `DisinfectionRecord.state == 'passed'`，", "scope": "检查表定义"}
+{"source_id": "cmp-L0021", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "留样达标认 `weight_g >= 125` 且已被 `RetentionService` 落库。", "scope": "检查表定义"}
+{"source_id": "cmp-L0052", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "#: #14 硬口径：留样达标门限（含 125）", "scope": "检查表定义"}
+{"source_id": "cmp-L0053", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "MIN_SAMPLE_G = 125.0", "scope": "检查表定义"}
+{"source_id": "cmp-L0055", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "CERT_WARN_DAYS = 30", "scope": "检查表定义"}
+{"source_id": "cmp-L0063", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"morning\", \"晨检准入\", \"#8 当日全员晨检，待复核与未提交均不算放行\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0064", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"certificate\", \"健康证有效期\", \"#9 在册健康证当日有效，30 天内到期仅提醒\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0065", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"retention\", \"留样达标\", \"#14 当日生产批次须有 ≥125g 的达标留样记录\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0066", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"disinfection\", \"消毒达标\", \"#15 已结束会话须达标，运行中不计入判定\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0067", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"ticket\", \"工单处置闭环\", \"传感器故障 / 复消 / 规则告警工单须关闭\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0068", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "(\"outbound\", \"出库门禁\", \"#15 消毒不达标批次当前不得处于禁止出库状态\"),", "scope": "检查表定义"}
+{"source_id": "cmp-L0249", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "if left is not None and 0 <= left <= CERT_WARN_DAYS:", "scope": "检查表定义"}
+{"source_id": "cmp-L0270", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "if float(s.weight_g) >= MIN_SAMPLE_G]", "scope": "检查表定义"}
+{"source_id": "cmp-L0373", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "missing.append(\"出库门禁校验\")", "scope": "检查表定义"}
+{"source_id": "cmp-L0392", "source_path": "src/kitchen/compliance/service.py", "title": "检查表定义（CHECK_META）", "text": "\"qualified\": float(s.weight_g) >= MIN_SAMPLE_G,", "scope": "检查表定义"}
