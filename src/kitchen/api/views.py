@@ -777,12 +777,16 @@ def audit_view(state, query: dict[str, Any]) -> dict[str, Any]:
         result=str(query.get("result") or "") or None,
         limit=limit,
     )
-    return {
+    body = {
         "total": len(state.audit.entries()),
         "returned": len(rows),
         "stats": state.audit.snapshot(),
         "entries": [row.to_payload() for row in rows],
     }
+    #: `?verify=1` 现场校验哈希链。默认不校验——每条请求都重算全链是白烧 CPU。
+    if str(query.get("verify") or "").strip() not in ("", "0", "false"):
+        body["chain"] = state.audit.verify()
+    return body
 
 
 # --------------------------------------------------------------------- 工具
