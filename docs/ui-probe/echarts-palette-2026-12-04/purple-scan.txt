@@ -1,0 +1,3 @@
+﻿扫描范围: web/src/**/*.{vue,js,css}
+匹配 purple/violet/magenta/已知紫色 hex
+结果: 0 处

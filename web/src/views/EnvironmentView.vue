@@ -78,7 +78,8 @@ const bandsByMetric = computed(() => {
 
 function groupOption(group) {
   const theme = chartTheme()
-  const palette = [theme.accent, theme.warn, theme.ok, theme.danger, theme.muted]
+  // 契约 T24：浅/深各 4 色，禁止紫色
+  const palette = theme.palette
   const list = group.metrics.filter((id) => series.value[id]?.length)
   const allStamps = list.flatMap((id) => series.value[id].map((p) => p.ts))
   const minTs = allStamps.length ? Math.min(...allStamps) : 0

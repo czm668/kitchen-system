@@ -6,11 +6,31 @@
  * 具名导出。放这里，组件和页面都能 import。
  */
 
+/**
+ * 图表序列配色（21 号契约 §8.1 / T24）。
+ *
+ * 浅/深各 4 色；**不含紫色**。ECharts 默认调色板第 8 色是紫色，多序列图
+ * 一旦超过 7 条就会冒出来，所以必须显式覆盖 `color`。
+ */
+export const CHART_PALETTES = {
+  light: ['#0f5e8c', '#248a3d', '#b25d00', '#6e6c64'],
+  dark: ['#3f8fb9', '#30d158', '#ff9f0a', '#b1afa8'],
+}
+
+export function chartPalette(themeName) {
+  let name = themeName
+  if (!name && typeof document !== 'undefined') {
+    name = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
+  }
+  return [...(CHART_PALETTES[name === 'dark' ? 'dark' : 'light'])]
+}
+
 /** 从 CSS 变量取当前主题的颜色。 */
 export function chartTheme() {
   const css = getComputedStyle(document.documentElement)
   const read = (name, fallback) => (css.getPropertyValue(name) || fallback).trim() || fallback
   return {
+    palette: chartPalette(),
     text: read('--text', '#d5d9de'),
     dim: read('--muted', '#a6adb5'),
     muted: read('--muted', '#7b828b'),
@@ -60,6 +80,8 @@ export function buildOption(option, theme = chartTheme()) {
     // canvas 自带底色（同面板色）：哪怕浏览器合成层出幺蛾子把透明 canvas
     // 画成白底，深色画布也会把它盖掉——实测踩过的坑，别改回 transparent。
     backgroundColor: theme.panel,
+    // 全站统一序列配色，杜绝 ECharts 默认紫色
+    color: theme.palette,
     textStyle: { fontFamily: theme.bodyFont, color: theme.dim },
     animationDuration: 260,
     animationEasing: 'cubicOut',
