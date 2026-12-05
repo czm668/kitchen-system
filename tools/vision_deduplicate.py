@@ -19,6 +19,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -273,7 +274,20 @@ def build_dataset(*, source: Path = SRC, destination: Path = DST,
             raise RuntimeError("清分目标计数与计划不一致")
         if destination.exists():
             shutil.rmtree(_lp(destination))
-        os.replace(_lp(staging), _lp(destination))
+        # Windows 上刚删完的目标目录会被杀毒/索引短暂占用，os.replace
+        # 偶发 WinError 5（全量 CI 第三次挂在此处）。与 state.py 的
+        # _persist_event_seq / vision_assets.py 同口径：只捕 PermissionError，
+        # 最多 5 次、退避 0.02/0.04/0.08/0.1/0.1（总 0.24s），耗尽抛原异常。
+        delay = 0.02
+        for attempt in range(5):
+            try:
+                os.replace(_lp(staging), _lp(destination))
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.1)
     finally:
         if staging.exists():
             shutil.rmtree(_lp(staging))

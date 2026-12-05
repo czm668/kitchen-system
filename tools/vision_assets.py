@@ -11,6 +11,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -264,7 +265,20 @@ def import_validation(*, package_dir: Path | str = PACKAGE_DIR,
         _extract(archive, temp_root, data, strip_datasets_prefix=True)
         verify_extracted(data, staging)
         _reject_reparse_ancestors(root)
-        os.replace(staging, root)
+        # Windows 上目标目录被杀毒/索引短暂占用时 os.replace 会抛 WinError 5
+        # （PermissionError），全量 CI 偶发失败即出于此。与 state.py 的
+        # _persist_event_seq 同口径：最多 5 次、退避 0.02/0.04/0.08/0.1/0.1，
+        # 总 0.24s；只捕 PermissionError，耗尽仍抛原异常，不吞错。
+        delay = 0.02
+        for attempt in range(5):
+            try:
+                os.replace(staging, root)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.1)
     return verify_extracted(data, root)
 
 

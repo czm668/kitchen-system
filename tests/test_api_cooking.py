@@ -372,11 +372,13 @@ class TestServe:
         data_of(server, "POST", f"/api/orders/items/{item_id}/state",
                 session=chef, state="cancelled")
         _assert_session_closed(server.state, item_id)
+        # 先停旧实例再重建：两个 AppState 同时读写同一 tmp_path 会争用
+        # 审计/事件游标文件，全量 CI 下偶发 PermissionError（WinError 5）。
+        server.state.stop()
         restored = make_server(tmp_path)
         assert restored.state.cooking.open_items() == ()
         assert restored.state.cooking.session(item_id) is None
         assert restored.state.orders.item(item_id)[1].state.value == "cancelled"
-        server.state.stop()
         restored.state.stop()
 
     def test_CCP未确认不能出餐(self, server, chef):
