@@ -222,16 +222,38 @@ docker logs kitchen-api 2>&1 | grep AUDIT_ANCHOR_ALERT
 建告警规则。行内 JSON 含 `detected_at` / `issues` / `chain_head` / `count`。
 只收 `AUDIT_ANCHOR` 不断言健康——它只是定期心跳；待查项看 `ALERT` 行。
 
-**接法二：异机副本（需你提供目标机）**
+**接法二：异机副本（本项目最终决策：本地答辩机做异机，拉取式）**
 
-每日备份卷仍在同一宿主机，防不了宿主机整体失守。真异机要把锚点文件推走，
-在宿主机 cron 加（目标机/凭据需自行配置，仓库里**不预置**任何地址）：
+2026-12-05 收尾决策：现有资源只有一台跑应用的云服务器和一台本地 Windows
+答辩机。应用服务器不能给自己留底（同机改写会一起失效），所以选**本地答辩机
+作为异机**，采用本地主动拉取而非服务器推送——凭据只在本地，云服务器不需要
+知道本地地址，也不新增任何云资源。
 
-```sh
-# 每天 03:00，把锚点全量镜像到异机；只读容器文件，不在容器内改写
-0 3 * * * docker exec kitchen-api cat /app/var/audit_chain_anchor.jsonl \
-  | ssh backup@<目标机> 'cat > /srv/audit/anchor_mirror.jsonl'
+首次一次性配置（本地机，凭据不进仓库）：
+
+```powershell
+notepad $env:USERPROFILE\.ssh\config
+# 写入：
+# Host kitchen-cloud
+#   HostName 101.37.82.186
+#   User root
+#   IdentityFile ~/.ssh/kitchen_ecs_ed25519
 ```
+
+然后本地执行，或挂每日 03:05 定时任务：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/mirror_anchor_from_cloud.ps1
+```
+
+```cmd
+schtasks /Create /TN "KitchenAnchorMirror" /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:\liulan1\毕设\kitchen-system\02_项目代码\kitchen\deploy\mirror_anchor_from_cloud.ps1" /SC DAILY /ST 03:05
+```
+
+脚本把云服务器容器内 `/app/var/audit_chain_anchor.jsonl` 拉到本地
+`var/anchor_mirror/anchor_<时间戳>.jsonl` 与 `latest.jsonl`，只读容器文件。
+本地机不是 7×24 在线，漏拉当天就没有留底；答辩演示前手动跑一次脚本即可补上。
+同机上的另一个容器、另一个目录或另一个 volume 都不算异机。
 
 **接法三：外部巡检/手工核对**
 
@@ -243,6 +265,14 @@ python tools/anchor_audit_chain.py --self-test       # 截断检出自检
 
 `--check-history` 可挂 CI 或宿主机 cron；运行时线程已经在做同样的事，
 外部跑它只是多一道独立校验，不是替代。
+
+**用异机镜像做外部比对**：把本地留底临时送回容器当只读锚点输入（正常追加不误报，
+回退/改写才告警）：
+
+```sh
+scp var/anchor_mirror/latest.jsonl root@101.37.82.186:/tmp/anchor_mirror.jsonl
+ssh root@101.37.82.186 "cd /opt/kitchen && docker compose -f deploy/docker-compose.1g.yml exec -T api python tools/anchor_audit_chain.py --anchor-path /tmp/anchor_mirror.jsonl --check-history"
+```
 
 **边界（答辩按此表述）**：锚点只证明「链头与顺序自上次锚定后是否变化」，
 不证明谁改的；锚点文件若与审计文件一起被改写，本地比对会一起失效，
