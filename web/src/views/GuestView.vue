@@ -406,17 +406,17 @@ onMounted(load)
             <div class="row between">
               <span class="label">AI 辅助建议（仅供参考）</span>
               <span class="tag plain">
-                {{ selected.ai_suggestion.mode === 'live' ? '在线模型' : '离线规则引擎' }}
+                {{ selected.ai_suggestion?.mode === 'live' ? '在线模型' : '离线规则引擎' }}
               </span>
             </div>
-            <div class="tiny">{{ selected.ai_suggestion.summary || '—' }}</div>
-            <div v-if="selected.ai_suggestion.reply" class="tiny" style="margin-top:6px">
+            <div class="tiny">{{ selected.ai_suggestion?.summary || '—' }}</div>
+            <div v-if="selected.ai_suggestion?.reply" class="tiny" style="margin-top:6px">
               对客回复：{{ selected.ai_suggestion.reply }}
             </div>
-            <div v-if="selected.ai_suggestion.degraded_reason" class="tiny muted">
+            <div v-if="selected.ai_suggestion?.degraded_reason" class="tiny muted">
               自动降级：{{ selected.ai_suggestion.degraded_reason }}
             </div>
-            <div v-if="selected.ai_suggestion.injection_suspected" class="tiny danger-text">
+            <div v-if="selected.ai_suggestion?.injection_suspected" class="tiny danger-text">
               检测到疑似指令注入，已强制转人工（原文未被修改）
             </div>
           </div>
@@ -625,10 +625,12 @@ onMounted(load)
           <span class="panel-sub">{{ overview?.ai?.calls || 0 }} 次</span>
         </div>
         <div class="panel-body tight">
-          <div class="tiny muted">
-            在线 {{ overview.ai.live || 0 }} · 规则 {{ overview.ai.rule || 0 }} ·
-            降级 {{ overview.ai.degraded || 0 }}
-          </div>
+            <!-- overview 初始为 null，这行模板没有 v-if 保护，裸引用会在挂载渲染期
+                 抛 TypeError 使整页白屏（2026-12-06 事故）：必须全程可选链 -->
+            <div class="tiny muted">
+              在线 {{ overview?.ai?.live || 0 }} · 规则 {{ overview?.ai?.rule || 0 }} ·
+              降级 {{ overview?.ai?.degraded || 0 }}
+            </div>
           <div v-for="run in runs.slice(0, 8)" :key="run.id ?? `${run.scenario}-${run.latency_ms}`" class="run-row tiny">
             <span class="mono">{{ run.scenario }}</span>
             <span class="tag plain">{{ run.mode }}</span>
