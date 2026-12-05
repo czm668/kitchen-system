@@ -85,6 +85,7 @@ from ..staff.repository import MemoryStaffRepository
 from ..storage.recorders import RuntimeRecorder
 from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
+from .audit_anchor import AuditAnchor
 from .customer import CustomerService
 
 log = logging.getLogger("kitchen.api.state")
@@ -205,6 +206,12 @@ class AppStateConfig:
     event_capacity: int = 500
     #: 演示写入默认关闭；生产即使拿到 manager 令牌也不能造演示数据。
     demo_enabled: bool = False
+    #: A10 外部锚点：默认关闭（嵌入式/单测零影响），服务入口显式开启。
+    audit_anchor_enabled: bool = False
+    #: 锚点文件位置；默认与审计目录同级但不同文件，生产须另存异机。
+    audit_anchor_path: Path | None = None
+    #: 重锚间隔（真实秒，不受 time_scale 影响）。
+    audit_anchor_interval_sec: float = 300.0
     #: None = 从 KITCHEN_ENV 计算一次；显式值便于嵌入/测试。
     production: bool | None = None
 
@@ -273,6 +280,7 @@ class AppState:
         self._runtime_stopped = False
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self.audit_anchor: AuditAnchor | None = None
         self._online = bool(online)
         self._vision_runtime = None
         self._vision_last: dict[str, Any] | None = None
@@ -459,6 +467,17 @@ class AppState:
             None if var is None else var / "audit.jsonl", clock=self.wall_epoch,
             sql_sink=None if self.recorder is None else self.recorder.append_audit,
         )
+        if self.config.audit_anchor_enabled and self.audit.path is not None:
+            # 默认写在 var/ 下（运行时产物，不入 git）；审计文件本身在 var/api/，
+            # 两者分离。生产把 AUDIT_ANCHOR 日志行收进异机日志才有对比价值。
+            anchor_path = self.config.audit_anchor_path or (
+                var.parent / "audit_chain_anchor.jsonl"
+                if var is not None else self.audit.path.parent.parent / "audit_chain_anchor.jsonl"
+            )
+            self.audit_anchor = AuditAnchor(
+                self.audit, anchor_path,
+                interval_sec=self.config.audit_anchor_interval_sec,
+            )
         self.order_dispatch = DispatchOrderService(
             self.orders, audit=self.audit, events=self,
         )
@@ -612,6 +631,8 @@ class AppState:
         self._thread.start()
         if self.scheduler is not None:
             self.scheduler.start()
+        if self.audit_anchor is not None:
+            self.audit_anchor.start()
 
     def stop(self, *, timeout: float = 3.0) -> None:
         self._stop.set()
@@ -622,6 +643,8 @@ class AppState:
         if self.scheduler is not None:
             self.scheduler.stop()
             self.scheduler = None
+        if self.audit_anchor is not None:
+            self.audit_anchor.stop(timeout=timeout)
         with self.orders.state_lock, self._runtime_lock:
             self._runtime_stopped = True
             timer = self._runtime_timer

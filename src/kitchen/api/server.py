@@ -910,6 +910,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
                              "须与固件上报的 device_id 一致）")
     parser.add_argument("--schedule", action="store_true",
                         help="开启定时任务托管（A3：留样到期扫描 + 证件每日扫描）")
+    parser.add_argument("--no-audit-anchor", action="store_true",
+                        help="关闭 A10 审计链外部锚点（默认开启：启动即锚定，"
+                             "并按间隔重锚；只写本地副本，生产须把日志行收进异机）")
+    parser.add_argument("--audit-anchor-path", default="var/audit_chain_anchor.jsonl",
+                        help="锚点文件路径（相对工程根；与 audit.jsonl 不同目录）")
+    parser.add_argument("--audit-anchor-interval", type=float, default=300.0,
+                        help="重锚间隔秒（真实秒，不受 --time-scale 影响）")
     parser.add_argument("--vision-mjpeg-url",
                         default=os.environ.get("KITCHEN_VISION_MJPEG_URL", ""),
                         help="生产视觉 MJPEG 地址；配置后启动活性 manifest 模型链")
@@ -948,6 +955,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
         scheduler_enabled=args.schedule,
         demo_enabled=args.demo or args.seed_demo or args.time_scale != 1.0,
         tick_interval=_sampling_interval(args.broker),
+        audit_anchor_enabled=not args.no_audit_anchor,
+        audit_anchor_path=(
+            Path(args.audit_anchor_path) if os.path.isabs(args.audit_anchor_path)
+            else root / args.audit_anchor_path
+        ),
+        audit_anchor_interval_sec=args.audit_anchor_interval,
     )
     state = AppState(
         config=config,

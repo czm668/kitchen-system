@@ -17,18 +17,20 @@ Python 版本与依赖安装）。
    不算通过也不算失败；GitHub Actions 会 `pip install ruff` 让它真跑）
 2. `tools/rule_lint.py`（R5 时钟守卫：api/ 无 state.now/wall 旧名、epoch 不传 now= 参数）
 3. `tools/consistency_check.py`（README 规模数字守卫，慢关卡之前先跑）
-4. `tools/intent_sampler.py --check`（真实对话语料回归：正常请求不得误建客诉单）
-5. `tools/delivery_audit.py`（交付安全：凭据是否被跟踪 / 交付物是否齐全 / 小程序是否还指
+4. `tools/anchor_audit_chain.py --self-test`（A10 外部锚点自检：临时合成链删末行后，
+   必须同时检出「链头不一致」与「记录数回退」。CI 只验机制；生产写锚点由运行时服务负责）
+5. `tools/intent_sampler.py --check`（真实对话语料回归：正常请求不得误建客诉单）
+6. `tools/delivery_audit.py`（交付安全：凭据是否被跟踪 / 交付物是否齐全 / 小程序是否还指
    HTTP 裸 IP。阻断项只认「凭据入库」与「核心交付物缺失」）
-6. pytest 全量单测（约 8 分钟，本机实测 509s）
-7. `tools/migrate.py check`（52 表迁移校验，SQLite 真跑两遍）
-8. `npm run build`（管理端真实构建，临时文件隔离到工程 `var/` 下的独立构建目录）
-9. `tools/web_check.py`（构建产物与接口冒烟）
-10. `tools/check_font_coverage.py`（缺字检测：web 源码汉字必须全部落在自托管字体 cmap 内）
-11. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言与顾客全链路）
-12. `node tests/test_miniapp_runtime.js`（mock wx 验证 401 恢复、写请求不重试、
+7. pytest 全量单测（约 8 分钟，本机实测 509s）
+8. `tools/migrate.py check`（52 表迁移校验，SQLite 真跑两遍）
+9. `npm run build`（管理端真实构建，临时文件隔离到工程 `var/` 下的独立构建目录）
+10. `tools/web_check.py`（构建产物与接口冒烟）
+11. `tools/check_font_coverage.py`（缺字检测：web 源码汉字必须全部落在自托管字体 cmap 内）
+12. `tools/miniapp_check.py`（小程序自检，含 AppID / 配置断言与顾客全链路）
+13. `node tests/test_miniapp_runtime.js`（mock wx 验证 401 恢复、写请求不重试、
     订单详情失效会话只读态、地址自愈与购物车事件到 API 的真实调用顺序）
-13. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
+14. `tools/pr_size.py`（PR 体积提示：>400 行 / >10 文件 / >2 域 时提醒，**恒不阻断**；
    默认含未提交工作区，只看已提交加 `--committed-only`）
 
 用法：
@@ -64,6 +66,7 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("ruff 语法守卫", [], True),
     ("R5 时钟守卫", [sys.executable, "tools/rule_lint.py"], False),
     ("文档数字守卫", [sys.executable, "tools/consistency_check.py"], False),
+    ("A10 锚点自检", [sys.executable, "tools/anchor_audit_chain.py", "--self-test"], False),
     # 与其余关卡统一走脚本路径，不用 `-m tools.xxx`：便携 Python 的 _pth 模式
     # 下 -m 找不到 tools 包（本机 CI 假 FAIL），直接跑脚本则 always 可用。
     ("意图语料回归", [sys.executable, "tools/intent_sampler.py", "--check"], False),
