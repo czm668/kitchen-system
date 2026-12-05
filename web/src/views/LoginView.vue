@@ -22,7 +22,7 @@
 import { onMounted, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { auth, login } from '../stores/auth'
-import { withViewTransition, applyThemeAttr } from '../utils/theme'
+import { applyThemeAttr } from '../utils/theme'
 
 /** 演示模式开关：构建期决定，运行期无法切换，避免生产被 query 参数打开 */
 const IS_DEMO = import.meta.env.VITE_DEMO_MODE === '1'
@@ -55,7 +55,8 @@ function toggleTheme() {
   dark.value = !dark.value
   const next = dark.value ? 'dark' : 'light'
   localStorage.setItem('kitchen.theme', next)
-  withViewTransition(() => applyThemeAttr(next))
+  // 直接同步应用（弃用 View Transition 溶解，教训见 utils/theme.js 头注释）。
+  applyThemeAttr(next)
 }
 
 /**

@@ -15,7 +15,7 @@
  * 的时间和设备判事的时间不一致时，「明明过了半小时为什么还没超时」就成了
  * 无法解释的问题。所以顶栏显示的是 `overview.server_time`，与设备同源。
  */
-import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './components/Icon.vue'
 import CredibilityDot from './components/CredibilityDot.vue'
 import DegradeBanner from './components/DegradeBanner.vue'
@@ -30,7 +30,7 @@ import { auth, bootstrap, can, login, logout, whoami } from './stores/auth'
 import { live, startLive, stopLive, connectionText, trippedGuards, injecting, lastInject } from './stores/live'
 import { fmtInt } from './utils/format'
 import { confirmDirtyLeave, hasDirtyDraft } from './utils/dirtyDraft'
-import { withViewTransition, applyThemeAttr } from './utils/theme'
+import { applyThemeAttr } from './utils/theme'
 import { HOTKEY_LIST, installHotkeys } from './composables/useHotkeys'
 
 /**
@@ -272,13 +272,11 @@ function onHashChange() {
     window.history.replaceState(null, '', activePath.value || DEFAULT_ROUTE.path)
     return
   }
-  // 切页走 View Transitions（旧页淡出 / 新页上移淡入，见 theme.css vt-in/out）。
-  // 回调必须等 Vue 把新页面真正渲染进 DOM：await nextTick 后快照才是新页。
-  // 不支持或 reduced-motion 时 withViewTransition 直接同步赋值，行为同旧版。
-  withViewTransition(async () => {
-    activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
-    await nextTick()
-  })
+  // 切页**同步赋值，不走 View Transitions**：嵌入式面板（CDP WebView）里
+  // startViewTransition 的 update 回调可能被无限推迟——状态更新写在回调里
+  // 就会出现「hash 变了视图不切 / 整页空白无响应，刷新才恢复」（2026-12-05/06
+  // 预览面板两度实踩）。功能正确性绝不依赖动画；动画只保留给主题切换。
+  activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
 }
 
 function onBeforeUnload(event) {
@@ -297,9 +295,8 @@ function applyTheme(value) {
 }
 
 function toggleTheme() {
-  // 换色走 View Transitions（交叉溶解）；不支持或 reduced-motion 时立即生效。
-  // 注意回调里只做属性翻转，不做其它状态写入——transition 回调是同步快照。
-  withViewTransition(() => applyTheme(theme.value === 'dark' ? 'light' : 'dark'))
+  // 换色直接同步应用（弃用 View Transition 溶解，教训见 utils/theme.js 头注释）。
+  applyTheme(theme.value === 'dark' ? 'light' : 'dark')
 }
 
 async function onLogout() {
