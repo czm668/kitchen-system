@@ -280,15 +280,33 @@ class TestChannelActions:
         assert payload["error"] == "InterlockBlocked"
 
     def test_有触发源时确认了也不给恢复(self, server, admin):
-        """**这条最容易被写错**：只校验 `manual_confirmed` 不校验触发源，
-        等于「点一下确认就把泄漏中的燃气阀打开」。"""
+        """规则触发源占用期间，人工确认的恢复一律被拒。
+
+        2026-12-05 契约修订：`web:*` **人工源**由人工恢复随路注销（否则手动
+        fan_on 之后 fan_off 永远被拦死，见 `_restore_rules_latch_locked` 同批
+        修复）；但**规则源**（燃气泄漏在途等）占用通道时，确认键绝对不能把
+        泄漏中的燃气阀打开——这才是这条测试的本意，规则源场景保持 409。
+        """
         data_of(server, "POST", "/api/channels/CH2/actions", session=admin,
                 action="fan_on")
+        # 场景一：只有人工源 → 同一操作者确认恢复，随路注销并放行
+        off = data_of(server, "POST", "/api/channels/CH2/actions", session=admin,
+                      action="fan_off", manual_confirmed=True)
+        assert off["state"] == "normal"
+        assert any("已随本次人工恢复注销触发源" in w for w in off["warnings"])
+
+        # 场景二：规则源（P2 积热）占用 → 人工确认也放不了行，且人工源不被误清
+        data_of(server, "POST", "/api/channels/CH2/actions", session=admin,
+                action="fan_on")
+        server.state.controller.note_trigger("CH2", "hood_heat", 2)
         status, payload = call(server, "POST", "/api/channels/CH2/actions",
                                session=admin, action="fan_off",
                                manual_confirmed=True)
         assert status == 409
         assert "仍有未恢复触发源" in payload["detail"]
+        assert "hood_heat" in payload["detail"]
+        assert server.state.controller.active_sources("CH2") == {
+            "web:admin": 99, "hood_heat": 2}
 
     def test_CH3需要双通道复核(self, server, admin, lead):
         data_of(server, "POST", "/api/channels/CH3/actions", session=admin,
@@ -319,8 +337,14 @@ class TestChannelActions:
         assert payload["error"] == "UnknownActionError"
 
     def test_失败的复位也进审计(self, server, admin):
+        """被互锁拦下的复位照样留痕——被拒的那次比成功的更值得记。
+
+        2026-12-05 契约修订：纯人工源占道时确认恢复会放行（人工源随路注销），
+        所以这里补一个规则触发源制造真实的「复位被拦」。
+        """
         data_of(server, "POST", "/api/channels/CH1/actions", session=admin,
                 action="gas_valve_close")
+        server.state.controller.note_trigger("CH1", "1", 0)
         call(server, "POST", "/api/channels/CH1/actions", session=admin,
              action="gas_valve_open", manual_confirmed=True)
         entries = server.state.audit.filter(action="channel.action")
