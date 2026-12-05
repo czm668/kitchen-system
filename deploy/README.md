@@ -252,6 +252,8 @@ schtasks /Create /TN "KitchenAnchorMirror" /TR "powershell.exe -NoProfile -Execu
 
 脚本把云服务器容器内 `/app/var/audit_chain_anchor.jsonl` 拉到本地
 `var/anchor_mirror/anchor_<时间戳>.jsonl` 与 `latest.jsonl`，只读容器文件。
+实际远程命令用 `docker exec kitchen-api cat ...`，不依赖 compose 插值（云端旧
+`.env` 没有新版 `KITCHEN_ACCOUNTS`，用 `docker compose -f` 会直接拒绝启动）。
 本地机不是 7×24 在线，漏拉当天就没有留底；答辩演示前手动跑一次脚本即可补上。
 同机上的另一个容器、另一个目录或另一个 volume 都不算异机。
 
@@ -267,12 +269,18 @@ python tools/anchor_audit_chain.py --self-test       # 截断检出自检
 外部跑它只是多一道独立校验，不是替代。
 
 **用异机镜像做外部比对**：把本地留底临时送回容器当只读锚点输入（正常追加不误报，
-回退/改写才告警）：
+回退/改写才告警）；云端旧审计文件在 `/app/var/audit.jsonl`，须显式指定：
 
 ```sh
 scp var/anchor_mirror/latest.jsonl root@101.37.82.186:/tmp/anchor_mirror.jsonl
-ssh root@101.37.82.186 "cd /opt/kitchen && docker compose -f deploy/docker-compose.1g.yml exec -T api python tools/anchor_audit_chain.py --anchor-path /tmp/anchor_mirror.jsonl --check-history"
+ssh root@101.37.82.186 'docker cp /tmp/anchor_mirror.jsonl kitchen-api:/tmp/anchor_mirror.jsonl && docker exec kitchen-api python tools/anchor_audit_chain.py --audit-path /app/var/audit.jsonl --anchor-path /tmp/anchor_mirror.jsonl --check-history'
 ```
+
+**云端现状（2026-12-05 实测）**：云端仍是 11 月旧容器，运行时服务没有 A10 锚点线程；
+已把 `src/kitchen/api/audit_anchor.py` 与 `tools/anchor_audit_chain.py` 拷进容器，
+用 CLI 生成一条真实基线锚点（`count=87`、`chain_head` 为空——旧审计快照无该字段），
+外部比对 `--check-history` 返回 0。要启用持续锚定线程需重建 api 容器，但新版 compose
+要求 `.env` 补 `KITCHEN_ACCOUNTS`，属于生产凭据变更，**未擅自执行**。
 
 **边界（答辩按此表述）**：锚点只证明「链头与顺序自上次锚定后是否变化」，
 不证明谁改的；锚点文件若与审计文件一起被改写，本地比对会一起失效，
