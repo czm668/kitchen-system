@@ -1,7 +1,7 @@
 {
  "$schema": "docs/功能证据矩阵的机器可读单一数据源。数字类宣称从这里取，README / 矩阵 / PPT 不得手抄。",
  "version": "1.0.0",
- "updated": "2026-12-03",
+ "updated": "2026-12-05",
  "status": "待老师确认（功能基本不删减，学校要求多融合 AI）",
  "scale": {
   "main_routes": 68,
@@ -12,6 +12,7 @@
   "runtime_write_tables": 27,
   "cloud_nonempty_tables": 21,
   "pytest_cases": 2919,
+  "npm_unit_cases": 19,
   "cloud_selfcheck": "10/10",
   "miniapp_readonly": "16/16",
   "miniapp_write": "24/24"

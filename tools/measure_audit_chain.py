@@ -9,9 +9,10 @@ verify_file / chain_digest``，不启动服务、不出网、不加依赖、不�
 - 内容篡改：固定种子，从 204 条有哈希行中随机抽 100 行，各改一个非哈希字段，
   逐次调用 ``verify_rows``，统计判为 ``ok=false`` 的次数；
 - 删中间行：固定种子，从 560 行中随机删 100 条非末行，逐次调用 ``verify_rows``；
-- 校验耗时：同进程对完整文件调用 ``verify_file`` 200 次，取中位 / 最小 / 平均 / 最大；
+- 校验耗时：同进程对完整文件调用 ``verify_file`` 200 次取单轮中位，重复若干轮
+  （默认 5 轮）再取中位，作为**唯一耗时口径**；
 - 线性度：以实际审计行为模板生成 100 / 500 / 1000 / 2000 / 5000 行连续 id 合成链，
-  同进程调用 ``verify_rows``，每档重复 5 次取中位；
+  同进程调用 ``verify_rows``，每档每轮重复 5 次取中位，再跨轮取中位；
 - ``legacy_prefix`` 占比：``legacy_prefix / (checked + legacy_prefix)``；
 - 两个已知边界：删末行（尾部截断）链本身是否发现、整体重算后链是否仍 ``ok``。
 
@@ -55,28 +56,21 @@ DEFAULT_OUTPUT = ROOT / "docs" / "audit_chain_measurement_2026-12-05.json"
 DEFAULT_SEED = 20261204
 DEFAULT_TRIALS = 100
 DEFAULT_TIMING_RUNS = 200
+#: 跨轮重复次数。耗时类指标取 5 轮中位数的中位数，论文只引用这一个口径。
+DEFAULT_RUNS = 5
 
-#: 线性度扫描的行数档位与每档重复次数（取中位）。
+#: 线性度扫描的行数档位与每档每轮重复次数（先取本轮中位，再跨轮取中位）。
 LINEARITY_SIZES = (100, 500, 1000, 2000, 5000)
 LINEARITY_REPEATS = 5
 
-#: 阶段 D 临时脚本的首轮线性度参考（行数 → 中位 ms）。只用于对照，不参与计算。
-LINEARITY_REFERENCE_MS = {
-    100: 0.916,
-    500: 4.928,
-    1000: 9.098,
-    2000: 18.114,
-    5000: 44.558,
-}
-
-#: 文档里已记录的参考值。只用于对比，不参与计算，也不允许脚本回写文档。
+#: 计数类指标的参考值。只用于对比，不参与计算，也不允许脚本回写文档。
+#: 耗时不设参考值：机器负载/磁盘缓存会变，论文只引用本脚本生成的唯一中位口径。
 REFERENCE = {
     "total_rows": 560,
     "checked": 204,
     "legacy_prefix": 356,
     "content_tamper_detected": 100,
     "delete_middle_detected": 100,
-    "median_ms": 5.449,
 }
 
 HASH_KEYS = ("prev_hash", "record_hash")
@@ -269,22 +263,22 @@ def measure_linearity(rows: list[dict[str, Any]], *,
             "mean_ms": round(statistics.fmean(samples), 3),
             "max_ms": round(max(samples), 3),
             "samples_ms": [round(sample, 3) for sample in samples],
-            "first_round_reference_ms": LINEARITY_REFERENCE_MS.get(size),
         })
     return {
         "enabled": True,
         "method": ("以实际审计中位长度行为模板，生成 id 连续的合成链，"
-                   "同进程调用 verify_rows，每档预热 1 次后重复取中位"),
+                   "同进程调用 verify_rows，每档预热 1 次后每轮重复 5 次取中位，"
+                   "再跨轮取中位"),
         "template_row_id": template.get("id"),
         "template_payload_bytes": len(json.dumps(template, ensure_ascii=False)),
         "sizes": results,
-        "note": ("首轮参考来自阶段 D 临时脚本；两轮耗时差异归因于机器负载 / 磁盘缓存，"
-                 "不据此修改任一轮数据。"),
+        "note": ("耗时随机器负载 / 磁盘缓存变化；论文只引用本文件跨轮取中位后的"
+                 "唯一口径，不并列首轮临时脚本数字。"),
     }
 
 
 def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
-                 trials: int, timing_runs: int) -> dict[str, Any]:
+                 trials: int, timing_runs: int, runs: int = DEFAULT_RUNS) -> dict[str, Any]:
     baseline = verify_file(path)
     total_rows = len(rows)
     checked = int(baseline.get("checked") or 0)
@@ -298,8 +292,36 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
 
     tail_result = verify_rows(rows[:-1]) if rows else {"ok": True}
     recomputed_result = verify_rows(_recompute_chain(rows)) if rows else {"ok": True}
-    timing = measure_timing(path, timing_runs)
-    linearity = measure_linearity(rows)
+    # 计数类指标确定性，单轮测量即可；耗时类指标跨轮取中位，作为论文唯一口径。
+    timing_repeats = [measure_timing(path, timing_runs) for _ in range(runs)]
+    timing_medians = [item["median_ms"] for item in timing_repeats]
+    timing = {
+        "runs": runs * timing_runs,
+        "repeat": runs,
+        "runs_per_repeat": timing_runs,
+        "median_ms": round(statistics.median(timing_medians), 3),
+        "per_repeat_median_ms": timing_medians,
+        "min_ms": round(min(timing_medians), 3),
+        "mean_ms": round(statistics.fmean(timing_medians), 3),
+        "max_ms": round(max(timing_medians), 3),
+    }
+
+    linearity_repeats = [measure_linearity(rows) for _ in range(runs)]
+    linearity = linearity_repeats[0]
+    if linearity.get("enabled") and runs > 1:
+        for index, item in enumerate(linearity["sizes"]):
+            per_round = [report["sizes"][index]["median_ms"]
+                         for report in linearity_repeats]
+            item["repeats"] = runs * LINEARITY_REPEATS
+            item["repeats_per_round"] = LINEARITY_REPEATS
+            item["median_ms"] = round(statistics.median(per_round), 3)
+            item["per_round_median_ms"] = per_round
+            item["samples_ms"] = [
+                sample
+                for report in linearity_repeats
+                for sample in report["sizes"][index]["samples_ms"]
+            ]
+        linearity["rounds"] = runs
 
     differences: list[str] = []
     if total_rows != REFERENCE["total_rows"]:
@@ -326,6 +348,7 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
             "seed": seed,
             "trials": trials,
             "timing_runs": timing_runs,
+            "runs": runs,
             "content_exclude_fields": list(_CONTENT_EXCLUDE),
         },
         "baseline": {
@@ -357,15 +380,20 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
                 "整体重算后 verify_rows 仍 ok=true：链不防有写权限者整体重写"
                 if recomputed_result.get("ok") else "整体重算被检出"),
         },
+        "aggregation": {
+            "runs": runs,
+            "method": "耗时类指标：每轮独立测量取中位，再对轮中位数取中位（5 次取中位）",
+            "applies_to": ["timing.median_ms", "linearity.sizes[].median_ms"],
+            "count_metrics": "计数类指标确定性，单轮测量即可，不参与跨轮取中位",
+        },
         "comparison": {
             "reference": REFERENCE,
             "median_ms_observed": timing["median_ms"],
-            "median_ms_reference": REFERENCE["median_ms"],
-            "median_ms_delta": round(timing["median_ms"] - REFERENCE["median_ms"], 3),
             "differences": differences,
             "timing_note": (
                 "校验耗时随机器负载/磁盘缓存变化，不作为数据漂移判据；"
-                "median_ms_reference 为阶段 D 首轮参考，线性度首轮值见 linearity.sizes[].first_round_reference_ms；"
+                "唯一口径为本文件 timing.median_ms 与 linearity.sizes[].median_ms，"
+                "由 python tools/measure_audit_chain.py（--runs 5）复现；"
                 "计数类指标（总行数、链上行、legacy_prefix、两个检出数）与参考不一致"
                 "才记为差异。"),
         },
@@ -385,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS)
     parser.add_argument("--timing-runs", type=int, default=DEFAULT_TIMING_RUNS)
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS,
+                        help="跨轮重复次数，耗时类指标取轮中位数的中位数（默认 5）")
     parser.add_argument("--print", action="store_true", help="把报告打印到 stdout")
     args = parser.parse_args(argv)
 
@@ -405,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         rows, path, seed=args.seed,
         trials=max(1, int(args.trials)),
         timing_runs=max(1, int(args.timing_runs)),
+        runs=max(1, int(args.runs)),
     )
     payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -422,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         f"legacy_prefix={legacy['legacy_prefix']} ({legacy['percent']}%) "
         f"内容篡改={content['detected']}/{content['trials']} "
         f"删中间行={delete['detected']}/{delete['trials']} "
-        f"中位={timing['median_ms']}ms → {args.output}")
+        f"中位={timing['median_ms']}ms（{timing['repeat']} 轮取中位）→ {args.output}")
     linearity = report.get("linearity") or {}
     if linearity.get("enabled"):
         pairs = "、".join(f"{item['rows']}→{item['median_ms']}ms"

@@ -115,6 +115,22 @@ def _ai_scenario_count() -> int:
     return new + legacy
 
 
+def _npm_unit_count() -> int:
+    """从 web/tests/*.test.js 静态统计 test()/it() 用例数（不依赖 node）。
+
+    口径与 ``cd web && npm test`` 的 ``# pass`` 一致；静态统计让没有 Node
+    的 CI 环境也能守住这个数字，动态结果由 README 的复跑命令给出。
+    """
+    test_dir = ROOT / "web" / "tests"
+    if not test_dir.is_dir():
+        return 0
+    total = 0
+    for path in sorted(test_dir.glob("*.test.js")):
+        text = path.read_text(encoding="utf-8")
+        total += len(re.findall(r"(?<![A-Za-z0-9_$])(?:test|it)\s*\(", text))
+    return total
+
+
 def code_facts() -> dict[str, int]:
     """从代码/磁盘自动发现的事实。与数据源比对用。"""
     breakdown = {
@@ -129,6 +145,7 @@ def code_facts() -> dict[str, int]:
         "total_endpoints": main + ext,
         "migrations": _migration_max(),
         "pytest_cases": _pytest_count(),
+        "npm_unit_cases": _npm_unit_count(),
         "ai_scenarios": _ai_scenario_count(),
         "_breakdown": breakdown,
     }
@@ -140,7 +157,7 @@ def check_source_vs_code(src: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     scale = src["scale"]
     for key in ("main_routes", "extension_routes", "total_endpoints",
-                "migrations", "pytest_cases"):
+                "migrations", "pytest_cases", "npm_unit_cases"):
         if key in scale and scale[key] != facts[key]:
             issues.append(f"数据源 {key}={scale[key]}，代码实际 {facts[key]}")
     # 分项加总应等于扩展总数
@@ -200,6 +217,11 @@ def check_docs_vs_source(src: dict[str, Any], readme: str, matrix: str) -> list[
             if int(m.group(2)) != scale["pytest_cases"]:
                 issues.append(f"README pytest 数字：写 {m.group(2)}，"
                               f"应为 {scale['pytest_cases']}（{m.group(0)[:44]}）")
+    if "npm_unit_cases" in scale:
+        for m in re.finditer(r"(\| 前端单测 \| )(\d+)( 条 npm)", readme):
+            if int(m.group(2)) != scale["npm_unit_cases"]:
+                issues.append(f"README npm 单测：写 {m.group(2)}，"
+                              f"应为 {scale['npm_unit_cases']}")
 
     matrix_rows = (
         (r"\|\s*主路由 / 扩展路由 / 总接口\s*\|\s*(\d+)\s*/\s*(\d+)\s*/\s*(\d+)",
@@ -212,6 +234,8 @@ def check_docs_vs_source(src: dict[str, Any], readme: str, matrix: str) -> list[
          (ai_total,)),
         (r"\|\s*pytest 用例\s*\|\s*(\d+)", ("矩阵 pytest 用例",),
          (scale["pytest_cases"],)),
+        (r"\|\s*npm 单测\s*\|\s*(\d+)", ("矩阵 npm 单测",),
+         (scale.get("npm_unit_cases"),)),
     )
     for pat, labels, expected in matrix_rows:
         m = re.search(pat, matrix)
@@ -384,6 +408,9 @@ def apply_fix(readme: str, src: dict[str, Any]) -> str:
         r"(跑全部单测（)\d+( 条)",
     ):
         text = re.sub(pat, rf"\g<1>{scale['pytest_cases']}\g<2>", text)
+    if "npm_unit_cases" in scale:
+        text = re.sub(r"(\| 前端单测 \| )\d+( 条 npm)",
+                      rf"\g<1>{scale['npm_unit_cases']}\g<2>", text)
     return text
 
 
@@ -403,6 +430,9 @@ def apply_fix_matrix(matrix: str, src: dict[str, Any]) -> str:
         text = re.sub(r"(\|\s*AI 场景[^|]*\|\s*)\d+", rf"\g<1>{ai_total}", text)
     text = re.sub(r"(\|\s*pytest 用例\s*\|\s*)\d+",
                   rf"\g<1>{scale['pytest_cases']}", text)
+    if "npm_unit_cases" in scale:
+        text = re.sub(r"(\|\s*npm 单测\s*\|\s*)\d+",
+                      rf"\g<1>{scale['npm_unit_cases']}", text)
     return text
 
 
@@ -499,7 +529,8 @@ def check(fix: bool = False) -> int:
         s = src["scale"]
         print(f"consistency: OK (主路由={s['main_routes']}, 扩展={s['extension_routes']}, "
               f"总接口={s['total_endpoints']}, 迁移={s['migrations']:03d}, "
-              f"pytest={s['pytest_cases']}, AI场景={src['ai']['total_scenarios']}, "
+              f"pytest={s['pytest_cases']}, npm={s.get('npm_unit_cases', '-')}, "
+              f"AI场景={src['ai']['total_scenarios']}, "
               f"治理=L0 OK)")
         return 0
 
