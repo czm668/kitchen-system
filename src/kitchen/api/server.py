@@ -1003,8 +1003,11 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
                 device_id=args.mqtt_device_id or None,
             )
             mqtt_gateway.start()
+            # 下行桥：通道动作（Web/TFT 触发的 fan_on 等）裁决通过后，
+            # 经网关发布到设备 actions topic，固件按 seq+action 驱动 GPIO。
+            state.set_action_publisher(mqtt_gateway.send_action)
             log.info("MQTT 网关已接入：broker=%s:%d，设备=%s，"
-                     "订阅上行 telemetry/events（内置假采样已关闭）",
+                     "订阅上行 telemetry/events，下行动作桥已装配（内置假采样已关闭）",
                      broker_host, broker_port, mqtt_gateway.device_id)
         if bool(args.vision_mjpeg_url) != bool(args.vision_rois_json):
             raise ValueError("视觉 MJPEG 地址与 ROI 配置必须同时提供")

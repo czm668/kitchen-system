@@ -86,7 +86,7 @@ compose 场景下 db_url 优先，SQLite 文件不再被写。若需裸机（无
 
 方言差异（占位符 `?`/`%s`、事务上下文、异常类型、表清单查询）收敛在
 `backend.py`，`recorders.py` 的 SQL 只有一份，**SQLite 路径行为零变化**
-（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 2928 项，
+（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 2936 项，
   来源：`docs/requirements.json` 的 `scale.pytest_cases`。
   裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
 

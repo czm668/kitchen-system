@@ -11,7 +11,7 @@
   "tables": 52,
   "runtime_write_tables": 27,
   "cloud_nonempty_tables": 21,
-  "pytest_cases": 2928,
+  "pytest_cases": 2936,
   "npm_unit_cases": 19,
   "cloud_selfcheck": "10/10",
   "miniapp_readonly": "16/16",

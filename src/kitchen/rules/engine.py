@@ -161,6 +161,9 @@ class RuleEngine:
         # 每分钟冒一次，同一次事故在页面上显示成两条互相矛盾的告警。
         self._reported: dict[str, tuple[int, float]] = {}
         self._booted_at: float | None = None
+        # 闩锁状态有变化（latch/ack/reset）即置位；服务端借此把规则闩锁
+        # 挂进运行态刷盘节奏（见 persist_if_dirty），避免每帧无谓写盘。
+        self._latch_dirty = False
         self.state_store = state_store or RuleStateStore(device_id=device_id)
         if not self.state_store.device_id:
             self.state_store.device_id = device_id
@@ -484,6 +487,7 @@ class RuleEngine:
         state.fire_count += 1
         if rule.latch and not state.latched:
             state.latch(self._wall_clock())
+            self._latch_dirty = True
             return self._verdict(rule, EVENT_FIRED, float(value), float(raw_value), elapsed, True)
         if state.latched:
             return self._verdict(rule, EVENT_LATCHED, float(value), float(raw_value), elapsed, True)
@@ -575,6 +579,7 @@ class RuleEngine:
                     "当前仍处于越界状态，必须先回落再人工确认（防「带故障复位」）", reviewer,
                 )
             state.ack(reviewer, self._wall_clock())
+            self._latch_dirty = True
             # 人工复位 = 本案结案：清掉工单去重标记，下次再积热要重新开单。
             # 只靠 `_close_settled_tickets` 的「回落 + 未闩锁」判断不够——复位
             # 后第一帧往往立刻又越界，那一帧即被误判成「事故仍在进行」。
@@ -593,6 +598,7 @@ class RuleEngine:
             self._timers = {rule.id: _Timers() for rule in self._rules}
             self._reported.clear()
             self.state_store.clear()
+            self._latch_dirty = True
 
     # ---------------------------------------------------------------- 持久化
     def persist(self, path: str | None = None) -> dict | str:
@@ -602,6 +608,18 @@ class RuleEngine:
                 return self.state_store.to_nvs_blob()
             self.state_store.save(path)
             return self.state_store.to_dict()
+
+    def persist_if_dirty(self, path: str) -> bool:
+        """闩锁状态有变化才落盘（供服务端挂进运行态刷盘节奏，避免每帧写盘）。
+
+        返回是否真的写了盘。调用方在异常路径自行兜底，不影响主流程。
+        """
+        with self._lock:
+            if not self._latch_dirty:
+                return False
+            self._latch_dirty = False
+            self.state_store.save(path)
+            return True
 
     def restore(self, *, path: str | None = None, nvs_blob: str | None = None) -> list[str]:
         """恢复闩锁。返回恢复后仍处于闩锁的规则 id（上电日志要打出来）。"""
@@ -617,6 +635,14 @@ class RuleEngine:
             latched = self.state_store.latched_rules()
             if latched:
                 log.warning("上电恢复：%d 条规则仍处闩锁，需人工复位 %s", len(latched), latched)
+                # 闩锁落盘的前提是这条规则真的上报过（fire 时才 latch）。恢复
+                # alerted 标志是忠实重建：否则指标回落后 `_maybe_release` 因
+                # `not alerted` 静默跳过，released 判决永远不发，互锁侧的规则
+                # 触发源（note_recovered 链）也就永远无法注销——2026-12-05
+                # 实测会把 CH1/CH2 闩死，人工恢复动作全被拦。
+                for rule_id in latched:
+                    self._timers.setdefault(rule_id, _Timers()).alerted = True
+            self._latch_dirty = False
             return latched
 
     # ---------------------------------------------------------------- 观测

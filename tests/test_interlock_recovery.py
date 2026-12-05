@@ -745,3 +745,146 @@ def test_archive_loader_does_not_resurrect_valid_suffix_after_corruption(tmp_pat
         assert final.orders.order(order2.id).state.value == "cancelled"
     finally:
         final.stop()
+
+
+# ---------------------------------------------------------------- 人工恢复与下行桥
+def test_manual_source_released_on_confirmed_restore(tmp_path):
+    """手动 fan_on 登记的 web:* 触发源，由人工确认的 fan_off 随路注销。
+
+    契约 §2.3「任一触发即开、全部恢复才关」不变：规则触发源仍照常拦截，
+    这里只解决「人工触发源永远没有恢复路径」导致手动 fan_off 被拦死的问题。
+    """
+    from kitchen.channels import PRIORITY_HOOD_HEAT
+
+    state = make_state(tmp_path)
+    sent: list[dict] = []
+    state.set_action_publisher(sent.append)
+    try:
+        on = state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+        assert on["state"] == "latched"
+        assert state.controller.active_sources("CH2") == {"web:演示员": 99}
+
+        off = state.channel_action("fan_off", reviewer="演示员", manual_confirmed=True)
+        assert off["state"] == "normal"
+        assert state.controller.active_sources("CH2") == {}
+        assert any("已随本次人工恢复注销触发源" in w and "web:演示员" in w
+                   for w in off["warnings"])
+
+        # 规则触发源占用期间，人工确认的恢复仍然被拦（互锁语义不被稀释）
+        state.controller.note_trigger("CH2", "hood_heat", PRIORITY_HOOD_HEAT)
+        with pytest.raises(Exception) as excinfo:
+            state.channel_action("fan_off", reviewer="演示员", manual_confirmed=True)
+        assert "仍有未恢复触发源" in str(excinfo.value)
+    finally:
+        state.stop()
+
+
+def test_restore_without_confirmation_keeps_manual_source(tmp_path):
+    """未带人工确认的恢复请求不注销任何触发源（确认门槛不旁路）。"""
+    state = make_state(tmp_path)
+    try:
+        state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+        with pytest.raises(Exception) as excinfo:
+            state.channel_action("fan_off", reviewer="演示员", manual_confirmed=False)
+        assert "人工确认" in str(excinfo.value)
+        assert state.controller.active_sources("CH2") == {"web:演示员": 99}
+    finally:
+        state.stop()
+
+
+def test_channel_action_publishes_downlink_with_seq(tmp_path):
+    """装配发布桥后，裁决通过的动作经桥下发，seq 与事件流一致。"""
+    state = make_state(tmp_path)
+    sent: list[dict] = []
+    state.set_action_publisher(sent.append)
+    try:
+        result = state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+        assert len(sent) == 1
+        assert sent[0]["action"] == "fan_on"
+        assert sent[0]["channel"] == "CH2"
+        assert sent[0]["seq"] == result["seq"] > 0
+        assert sent[0]["state"] == "latched"
+
+        off = state.channel_action("fan_off", reviewer="演示员", manual_confirmed=True)
+        assert [row["action"] for row in sent] == ["fan_on", "fan_off"]
+        assert off["seq"] == sent[-1]["seq"] > 0
+    finally:
+        state.stop()
+
+
+def test_channel_action_skips_downlink_without_event_seq(tmp_path, monkeypatch):
+    """事件流失败导致 seq 缺失时不下发（固件幂等去重依赖 seq），只记告警。"""
+    state = make_state(tmp_path)
+    sent: list[dict] = []
+    state.set_action_publisher(sent.append)
+    original_emit = state._emit
+    monkeypatch.setattr(state, "_emit", lambda *a, **k: (_ for _ in ()).throw(
+        OSError("event failed")))
+    try:
+        result = state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+    finally:
+        monkeypatch.setattr(state, "_emit", original_emit)
+        state.stop()
+    assert result["seq"] is None
+    assert sent == []
+    assert any("事件序号缺失" in w for w in result["warnings"])
+
+
+def test_channel_action_downlink_failure_is_warning_only(tmp_path):
+    """发布桥抛错不能伪装成动作失败：裁决已提交，只记 warning。"""
+    state = make_state(tmp_path)
+
+    def boom(_payload: dict) -> None:
+        raise OSError("mqtt down")
+
+    state.set_action_publisher(boom)
+    try:
+        result = state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+        assert result["state"] == "latched"
+        assert any("设备下发失败" in w for w in result["warnings"])
+        assert state.controller.active_sources("CH2") == {"web:演示员": 99}
+    finally:
+        state.stop()
+
+
+def test_broker_mode_sampling_loop_never_injects_demo_frame(tmp_path):
+    """broker 模式（tick_interval=3600 关假采样）下，采样线程不得立即打帧。
+
+    回归 2026-12-05：_loop 首帧立即执行 → demo 剧情帧 gas_level=0.78 进真机
+    帧流 → 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦。
+    """
+    from kitchen.api import AppState, AppStateConfig
+
+    config = AppStateConfig(
+        var_dir=Path(tmp_path) / "var", tick_interval=3600.0,
+        demo_enabled=True,
+    )
+    state = AppState(config=config, online=True)
+    try:
+        state.start()
+        state._stop.wait(0.4)  # 原实现这里早已打了 demo 帧
+        assert state.ticks == 0, "broker 模式下采样线程不应注入任何 demo 帧"
+        assert not [e for e in state.events() if e["kind"] == "rule"]
+    finally:
+        state.stop()
+
+
+def test_restore_blocked_by_rule_source_keeps_manual_source(tmp_path):
+    """恢复被规则源拦截时不得先注销手动源（不先改状态再失败）。"""
+    from kitchen.channels import PRIORITY_HOOD_HEAT
+
+    state = make_state(tmp_path)
+    try:
+        state.channel_action("fan_on", reviewer="演示员", manual_confirmed=False)
+        state.controller.note_trigger("CH2", "hood_heat", PRIORITY_HOOD_HEAT)
+        with pytest.raises(Exception, match="仍有未恢复触发源"):
+            state.channel_action("fan_off", reviewer="演示员", manual_confirmed=True)
+        assert state.controller.active_sources("CH2") == {
+            "web:演示员": 99, "hood_heat": 2}
+        # 规则源恢复后，人工确认的恢复随路注销手动源并放行
+        state.controller.note_recovered("CH2", "hood_heat")
+        off = state.channel_action("fan_off", reviewer="演示员", manual_confirmed=True)
+        assert off["state"] == "normal"
+        assert state.controller.active_sources("CH2") == {}
+    finally:
+        state.stop()

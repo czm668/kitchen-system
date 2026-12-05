@@ -157,16 +157,53 @@ def test_snapshot_failure_after_db_commit_does_not_duplicate_on_retry(tmp_path, 
     state.stop()
 
 
-def test_interlock_latch_survives_runtime_restart(tmp_path):
+def test_interlock_orphan_rule_source_released_on_restart(tmp_path):
+    """重启对账：引擎已不认领的规则触发源按孤儿注销。
+
+    旧契约是「触发源一律跨重启保留」，但规则闩锁持久化接入后（见
+    `_restore_rules_latch_locked`），引擎无闩锁配对的源永远等不到 released
+    判决，会把通道闩死、人工恢复动作全部被拦（2026-12-05 实测幽灵燃气告警
+    闩死 CH1/CH2）。规则条件若仍成立，下一帧会重新 trip，互锁不因此放空。
+    """
     first = make_state(tmp_path)
     first.controller.request("gas_valve_close", source="gas_leak", priority=0)
     first._persist_runtime(sync=True)
     second = make_state(tmp_path)
-    assert second.controller.active_sources("CH1") == {"gas_leak": 0}
-    with pytest.raises(Exception, match="gas_leak"):
-        second.controller.request("gas_valve_open", manual_confirmed=True)
+    assert second.controller.active_sources("CH1") == {}
+    assert second.controller.channel_state("CH1") == "releasing"
+    # 通道回到可人工恢复：确认后恢复正常
+    result = second.channel_action(
+        "gas_valve_open", reviewer="演示员", manual_confirmed=True)
+    assert result["state"] == "normal"
     first.stop()
     second.stop()
+
+
+def test_interlock_rule_latched_source_survives_restart_and_releases(tmp_path):
+    """引擎闩锁持久化后：规则源跨重启保留，指标回落经 released 判决随帧注销。"""
+    first = make_state(tmp_path)
+    first.controller.request("gas_valve_close", source="1", priority=0)
+    first.controller.request("fan_on", source="1", priority=0)
+    first.runtime.engine.state_store.get("1").latch(first.wall_epoch())
+    first.runtime.engine._latch_dirty = True
+    first._persist_runtime(sync=True)
+    assert (first.config.var_dir / "runtime_rules_latch.json").exists()
+    second = make_state(tmp_path)
+    try:
+        assert second.controller.active_sources("CH1") == {"1": 0}
+        assert second.controller.active_sources("CH2") == {"1": 0}
+        assert second.runtime.engine.state_store.peek("1").latched
+        with pytest.raises(Exception, match="仍处闩锁|未恢复触发源"):
+            second.controller.request("fan_off", manual_confirmed=True)
+        # 指标回落 → 引擎还原 alerted → released 判决 → 互锁随帧注销规则源
+        step = second.tick({"gas_level": 0.05})
+        assert any(
+            v.rule_id == "1" and v.event == "released" for v in step.verdicts)
+        assert "1" not in second.controller.active_sources("CH1")
+        assert "1" not in second.controller.active_sources("CH2")
+    finally:
+        second.stop()
+    first.stop()
 
 
 def test_db_only_recovery_restores_original_customer_token(tmp_path):

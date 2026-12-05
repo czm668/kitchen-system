@@ -54,7 +54,9 @@ from .ai_adapters import (
     ApiGuestReview,
     ApiTicketCommands,
 )
-from ..channels import Channel, InterlockController
+from ..channels import (
+    RELAY_CHANNELS, Channel, InterlockBlocked, InterlockController,
+)
 from ..domain import CST, parse_datetime
 from ..finance.service import FinanceService
 from ..compliance.service import ComplianceService
@@ -246,6 +248,10 @@ class AppState:
         self._lock = threading.RLock()
         self._t0 = time.monotonic()
         self._wall_base = time.time()
+        #: 下行发布桥：通道动作裁决通过后经此发布到设备 actions topic。
+        #: 由服务装配层（server --broker）注入 MqttGateway.send_action；
+        #: 未装配（无 broker）时为 None，通道动作只改互锁状态不下发。
+        self._action_publisher: Any | None = None
         self._ticks = 0
         self._last_tick_at: float | None = None
         self._events: deque[dict[str, Any]] = deque(maxlen=self.config.event_capacity)
@@ -267,6 +273,13 @@ class AppState:
         #: 互锁意图必须先于运行时快照落盘；重启时恢复快照再回放增量。
         self._interlock_journal_path = (
             self.config.var_dir / "runtime_interlocks.wal"
+            if self.config.var_dir is not None else None
+        )
+        #: 规则闩锁持久化：互锁快照会把规则触发源（rule_id）带过重启，引擎
+        #: 侧若不落盘闩锁，重启后这些源就等不到 released 判决，会把通道
+        #: 闩死（2026-12-05 实测：幽灵燃气告警把 CH1/CH2 闩死，风扇恢复被拦）。
+        self._rules_latch_path = (
+            self.config.var_dir / "runtime_rules_latch.json"
             if self.config.var_dir is not None else None
         )
         self._archived_order_ids: set[int] = set()
@@ -661,6 +674,12 @@ class AppState:
 
     def _loop(self) -> None:
         interval = max(0.05, float(self.config.tick_interval))
+        # 先等一个间隔再采第一帧：接真 broker 时 tick_interval 被推到 3600s
+        # 以关闭假采样，但原实现第一帧立即执行——启动瞬间就会打一帧
+        # demo 剧情帧进真机帧流（2026-12-05 实测：剧情帧 gas_level=0.78 →
+        # 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦）。演示模式
+        # 只晚一个间隔（默认 1s）出第一帧，无感知差异。
+        self._stop.wait(interval)
         while not self._stop.is_set():
             started = time.monotonic()
             try:
@@ -827,6 +846,7 @@ class AppState:
             self.orders.restore_runtime(data.get("orders") or {})
             self.controller.restore_runtime(data.get("interlocks") or {})
             replayed = self.controller.replay_trip_intents()
+            self._restore_rules_latch_locked()
             self.cooking.restore_runtime(data.get("cooking") or [])
             self.board.restore_runtime(data.get("occupancy") or [])
             self._event_seq = max(
@@ -1306,6 +1326,13 @@ class AppState:
             self._runtime_dirty = True
             log.warning("运行态快照写入失败（保留旧快照）", exc_info=True)
             raise
+        # 规则闩锁跟随运行态刷盘节奏落盘：只在闩锁真正变化时写（引擎脏标记），
+        # 否则互锁快照里的规则源会在重启后变成孤儿（见 _reconcile_rule_sources_locked）。
+        if self._rules_latch_path is not None:
+            try:
+                self.runtime.engine.persist_if_dirty(str(self._rules_latch_path))
+            except Exception:  # noqa: BLE001 - 闩锁落盘失败不拖垮运行态刷盘
+                log.warning("规则闩锁状态落盘失败（下轮刷盘重试）", exc_info=True)
         self._runtime_dirty = False
 
     def _archive_closed_orders(self, orders_runtime: dict) -> None:
@@ -1717,6 +1744,10 @@ class AppState:
             wall_epoch=self.wall_epoch(),
         ).to_payload()
 
+    def set_action_publisher(self, publisher) -> None:
+        """装配下行发布桥（MqttGateway.send_action）；传 None 可拆除。"""
+        self._action_publisher = publisher
+
     def channel_action(
         self,
         action: str,
@@ -1732,16 +1763,49 @@ class AppState:
         if (channel is not None
                 and ACTION_BINDINGS[action].channel.value != str(channel).strip()):
             raise ValueError("动作目标通道与请求路径不一致")
-        binding = self.controller.request(
-            action,
-            manual_confirmed=bool(manual_confirmed),
-            source=source or f"web:{reviewer}",
-            scenario="kitchen",
-        )
+        binding_meta = ACTION_BINDINGS[action]
+        restored_manual: list[str] = []
+        if binding_meta.is_restore and manual_confirmed:
+            # 人工触发源由人工恢复：仅当唯一拦路的是 web:* 人工源时，才随人工
+            # 恢复语义注销它们并重试。规则源/restart_state_unknown/降级占用时
+            # 原样抛错——绝不先改状态再失败（否则手动 fan_on 的占用记录被
+            # 一次被拦的 fan_off 悄悄抹掉）。规则触发源仍按契约 §2.3
+            # 「任一触发即开、全部恢复才关」继续拦截。
+            try:
+                binding = self.controller.request(
+                    action,
+                    manual_confirmed=True,
+                    source=source or f"web:{reviewer}",
+                    scenario="kitchen",
+                )
+            except InterlockBlocked:
+                remaining = self.controller.active_sources(binding_meta.channel)
+                web_sources = {
+                    src for src in remaining if src.startswith("web:")}
+                if not web_sources or set(remaining) != web_sources:
+                    raise
+                for src in sorted(web_sources):
+                    self.controller.note_recovered(binding_meta.channel, src)
+                    restored_manual.append(src)
+                binding = self.controller.request(
+                    action,
+                    manual_confirmed=True,
+                    source=source or f"web:{reviewer}",
+                    scenario="kitchen",
+                )
+        else:
+            binding = self.controller.request(
+                action,
+                manual_confirmed=bool(manual_confirmed),
+                source=source or f"web:{reviewer}",
+                scenario="kitchen",
+            )
         if channel is not None and binding.channel.value != str(channel).strip():
             raise ValueError("动作目标通道与请求路径不一致")
         warnings: list[str] = []
         command_seq: int | None = None
+        if restored_manual:
+            warnings.append("已随本次人工恢复注销触发源：" + "、".join(restored_manual))
         try:
             self._persist_runtime(sync=True)
         except Exception as exc:
@@ -1760,6 +1824,24 @@ class AppState:
         # 会 KeyError（`_channels` 只有 CH1~CH3），而现场表现是「报警按钮点了报错」。
         state_text = ("signal" if binding.is_signal
                       else self.controller.channel_state(binding.channel))
+        # 下行发布桥（server 装配时注入）：裁决已通过，把动作转发到设备
+        # actions topic。发布失败不能伪装成动作失败——controller.request
+        # 已提交并改内存，只记 warning 留给前端与审计。
+        publisher = self._action_publisher
+        if publisher is not None:
+            if command_seq is None:
+                warnings.append("通道动作已提交，但事件序号缺失，未向设备下发动作")
+            else:
+                try:
+                    publisher({
+                        "action": action,
+                        "channel": binding.channel.value,
+                        "label": binding.label,
+                        "state": state_text,
+                        "seq": command_seq,
+                    })
+                except Exception as exc:
+                    warnings.append(f"通道动作已提交，但设备下发失败：{exc}")
         return {
             "action": action,
             "channel": binding.channel.value,
@@ -1768,6 +1850,47 @@ class AppState:
             "seq": command_seq,
             "warnings": warnings,
         }
+
+    def _restore_rules_latch_locked(self) -> None:
+        """恢复规则引擎闩锁；持久化文件缺失时（首次启用/旧版本数据）对账孤儿规则源。
+
+        互锁快照/WAL 会把规则触发源（rule_id）原样带过重启。闩锁持久化在线时，
+        引擎恢复闩锁并还原 alerted 标志——指标回落后 released 判决照常发出，
+        规则源随帧注销。文件缺失时引擎无从配对，这类源永远等不到 released，
+        会把通道闩死、人工恢复动作全部被拦（2026-12-05 实测幽灵燃气告警把
+        CH1/CH2 闩死），按孤儿注销；规则条件若仍成立，下一帧会重新 trip，
+        互锁安全语义不削弱。
+        """
+        if self._rules_latch_path is None:
+            return
+        if not self._rules_latch_path.exists():
+            self._reconcile_rule_sources_locked()
+            return
+        try:
+            self.runtime.engine.restore(path=str(self._rules_latch_path))
+        except Exception as exc:  # noqa: BLE001 - 恢复失败不阻塞启动
+            log.warning("规则闩锁状态恢复失败（按无闩锁继续）：%s", exc)
+
+    def _reconcile_rule_sources_locked(self) -> None:
+        """重启后规则源对账：引擎已不认领的规则触发源按孤儿注销。
+
+        互锁快照/WAL 把规则触发源（rule_id）原样带过重启；规则条件若仍成立，
+        下一帧会重新 trip（互锁安全语义不削弱）。但引擎侧已无对应闩锁的源
+        永远等不到 released 判决，会把通道闩死、人工恢复动作全部被拦——
+        只清这类孤儿。web:*（人工源，人工确认恢复时随路注销）与
+        restart_state_unknown（只走带审计的确认入口）不在此列。
+        """
+        engine = self.runtime.engine
+        for channel in RELAY_CHANNELS:
+            for source in list(self.controller.active_sources(channel)):
+                if source == "restart_state_unknown" or source.startswith("web:"):
+                    continue
+                state = engine.state_store.peek(source)
+                if state is not None and state.latched:
+                    continue
+                self.controller.note_recovered(channel, source)
+                log.warning("重启对账：注销孤儿规则触发源 %s（通道 %s，引擎无对应闩锁）",
+                            source, channel.value)
 
     def acknowledge_restart_unknown(
         self, channel: str, *, reviewer: str, event_detail: str,
