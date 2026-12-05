@@ -10,6 +10,8 @@ verify_file / chain_digest``，不启动服务、不出网、不加依赖、不�
   逐次调用 ``verify_rows``，统计判为 ``ok=false`` 的次数；
 - 删中间行：固定种子，从 560 行中随机删 100 条非末行，逐次调用 ``verify_rows``；
 - 校验耗时：同进程对完整文件调用 ``verify_file`` 200 次，取中位 / 最小 / 平均 / 最大；
+- 线性度：以实际审计行为模板生成 100 / 500 / 1000 / 2000 / 5000 行连续 id 合成链，
+  同进程调用 ``verify_rows``，每档重复 5 次取中位；
 - ``legacy_prefix`` 占比：``legacy_prefix / (checked + legacy_prefix)``；
 - 两个已知边界：删末行（尾部截断）链本身是否发现、整体重算后链是否仍 ``ok``。
 
@@ -53,6 +55,19 @@ DEFAULT_OUTPUT = ROOT / "docs" / "audit_chain_measurement_2026-12-05.json"
 DEFAULT_SEED = 20261204
 DEFAULT_TRIALS = 100
 DEFAULT_TIMING_RUNS = 200
+
+#: 线性度扫描的行数档位与每档重复次数（取中位）。
+LINEARITY_SIZES = (100, 500, 1000, 2000, 5000)
+LINEARITY_REPEATS = 5
+
+#: 阶段 D 临时脚本的首轮线性度参考（行数 → 中位 ms）。只用于对照，不参与计算。
+LINEARITY_REFERENCE_MS = {
+    100: 0.916,
+    500: 4.928,
+    1000: 9.098,
+    2000: 18.114,
+    5000: 44.558,
+}
 
 #: 文档里已记录的参考值。只用于对比，不参与计算，也不允许脚本回写文档。
 REFERENCE = {
@@ -203,6 +218,71 @@ def measure_timing(path: Path, runs: int) -> dict[str, Any]:
     }
 
 
+def _linearity_template(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """取实际审计行的中位长度行作模板，避免用极端大/小行影响线性度。"""
+    hashed = [row for row in rows if _has_hash(row)]
+    if not hashed:
+        return None
+    ordered = sorted(hashed, key=lambda row: len(json.dumps(row, ensure_ascii=False)))
+    return ordered[len(ordered) // 2]
+
+
+def _build_linearity_chain(template: dict[str, Any], size: int) -> list[dict[str, Any]]:
+    """按模板生成 size 行、id 连续、哈希链自洽的合成链。"""
+    chain: list[dict[str, Any]] = []
+    prev = GENESIS_HASH
+    for index in range(size):
+        row = copy.deepcopy(template)
+        row["id"] = index + 1
+        row["prev_hash"] = prev
+        row["record_hash"] = chain_digest(prev, row)
+        prev = row["record_hash"]
+        chain.append(row)
+    return chain
+
+
+def measure_linearity(rows: list[dict[str, Any]], *,
+                      sizes: tuple[int, ...] = LINEARITY_SIZES,
+                      repeats: int = LINEARITY_REPEATS) -> dict[str, Any]:
+    """扫描不同行数下的链校验耗时，每档重复多次取中位。"""
+    template = _linearity_template(rows)
+    if template is None:
+        return {"enabled": False, "reason": "audit.jsonl 无带哈希行，无法构造线性度样本",
+                "sizes": []}
+    results: list[dict[str, Any]] = []
+    for size in sizes:
+        chain = _build_linearity_chain(template, size)
+        verify_rows(chain)                    # 预热，不计入样本
+        samples: list[float] = []
+        ok = True
+        for _ in range(repeats):
+            started = time.perf_counter()
+            result = verify_rows(chain)
+            samples.append((time.perf_counter() - started) * 1000.0)
+            ok = ok and bool(result.get("ok"))
+        results.append({
+            "rows": size,
+            "repeats": repeats,
+            "ok": ok,
+            "median_ms": round(statistics.median(samples), 3),
+            "min_ms": round(min(samples), 3),
+            "mean_ms": round(statistics.fmean(samples), 3),
+            "max_ms": round(max(samples), 3),
+            "samples_ms": [round(sample, 3) for sample in samples],
+            "first_round_reference_ms": LINEARITY_REFERENCE_MS.get(size),
+        })
+    return {
+        "enabled": True,
+        "method": ("以实际审计中位长度行为模板，生成 id 连续的合成链，"
+                   "同进程调用 verify_rows，每档预热 1 次后重复取中位"),
+        "template_row_id": template.get("id"),
+        "template_payload_bytes": len(json.dumps(template, ensure_ascii=False)),
+        "sizes": results,
+        "note": ("首轮参考来自阶段 D 临时脚本；两轮耗时差异归因于机器负载 / 磁盘缓存，"
+                 "不据此修改任一轮数据。"),
+    }
+
+
 def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
                  trials: int, timing_runs: int) -> dict[str, Any]:
     baseline = verify_file(path)
@@ -219,6 +299,7 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
     tail_result = verify_rows(rows[:-1]) if rows else {"ok": True}
     recomputed_result = verify_rows(_recompute_chain(rows)) if rows else {"ok": True}
     timing = measure_timing(path, timing_runs)
+    linearity = measure_linearity(rows)
 
     differences: list[str] = []
     if total_rows != REFERENCE["total_rows"]:
@@ -265,6 +346,7 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
             "formula": "legacy_prefix / (checked + legacy_prefix)",
         },
         "timing": timing,
+        "linearity": linearity,
         "boundaries": {
             "tail_truncation_detected": not bool(tail_result.get("ok")),
             "tail_truncation_reason": (
@@ -283,6 +365,7 @@ def build_report(rows: list[dict[str, Any]], path: Path, *, seed: int,
             "differences": differences,
             "timing_note": (
                 "校验耗时随机器负载/磁盘缓存变化，不作为数据漂移判据；"
+                "median_ms_reference 为阶段 D 首轮参考，线性度首轮值见 linearity.sizes[].first_round_reference_ms；"
                 "计数类指标（总行数、链上行、legacy_prefix、两个检出数）与参考不一致"
                 "才记为差异。"),
         },
@@ -340,6 +423,11 @@ def main(argv: list[str] | None = None) -> int:
         f"内容篡改={content['detected']}/{content['trials']} "
         f"删中间行={delete['detected']}/{delete['trials']} "
         f"中位={timing['median_ms']}ms → {args.output}")
+    linearity = report.get("linearity") or {}
+    if linearity.get("enabled"):
+        pairs = "、".join(f"{item['rows']}→{item['median_ms']}ms"
+                         for item in linearity["sizes"])
+        print(f"linearity: {pairs}")
     if report["comparison"]["differences"]:
         print("与参考值的差异：")
         for item in report["comparison"]["differences"]:

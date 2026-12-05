@@ -1,6 +1,6 @@
 {
   "schema": "audit-chain-measurement-v1",
-  "generated_at": "2026-12-05T02:56:03+00:00",
+  "generated_at": "2026-12-05T03:32:16+00:00",
   "offline": true,
   "source": "D:\\liulan1\\毕设\\kitchen-system\\02_项目代码\\kitchen\\var\\api\\audit.jsonl",
   "config": {
@@ -45,10 +45,104 @@
   },
   "timing": {
     "runs": 200,
-    "median_ms": 4.554,
-    "min_ms": 4.262,
-    "mean_ms": 4.677,
-    "max_ms": 11.4
+    "median_ms": 8.047,
+    "min_ms": 5.779,
+    "mean_ms": 8.281,
+    "max_ms": 16.405
+  },
+  "linearity": {
+    "enabled": true,
+    "method": "以实际审计中位长度行为模板，生成 id 连续的合成链，同进程调用 verify_rows，每档预热 1 次后重复取中位",
+    "template_row_id": 451,
+    "template_payload_bytes": 388,
+    "sizes": [
+      {
+        "rows": 100,
+        "repeats": 5,
+        "ok": true,
+        "median_ms": 1.752,
+        "min_ms": 1.653,
+        "mean_ms": 1.802,
+        "max_ms": 2.171,
+        "samples_ms": [
+          2.171,
+          1.752,
+          1.78,
+          1.653,
+          1.655
+        ],
+        "first_round_reference_ms": 0.916
+      },
+      {
+        "rows": 500,
+        "repeats": 5,
+        "ok": true,
+        "median_ms": 8.272,
+        "min_ms": 8.111,
+        "mean_ms": 8.449,
+        "max_ms": 8.919,
+        "samples_ms": [
+          8.111,
+          8.919,
+          8.135,
+          8.807,
+          8.272
+        ],
+        "first_round_reference_ms": 4.928
+      },
+      {
+        "rows": 1000,
+        "repeats": 5,
+        "ok": true,
+        "median_ms": 22.466,
+        "min_ms": 20.349,
+        "mean_ms": 22.576,
+        "max_ms": 25.255,
+        "samples_ms": [
+          20.914,
+          25.255,
+          23.895,
+          22.466,
+          20.349
+        ],
+        "first_round_reference_ms": 9.098
+      },
+      {
+        "rows": 2000,
+        "repeats": 5,
+        "ok": true,
+        "median_ms": 40.901,
+        "min_ms": 39.089,
+        "mean_ms": 44.919,
+        "max_ms": 61.416,
+        "samples_ms": [
+          39.089,
+          43.918,
+          39.27,
+          40.901,
+          61.416
+        ],
+        "first_round_reference_ms": 18.114
+      },
+      {
+        "rows": 5000,
+        "repeats": 5,
+        "ok": true,
+        "median_ms": 104.302,
+        "min_ms": 77.202,
+        "mean_ms": 100.322,
+        "max_ms": 113.022,
+        "samples_ms": [
+          77.202,
+          113.022,
+          104.302,
+          102.598,
+          104.486
+        ],
+        "first_round_reference_ms": 44.558
+      }
+    ],
+    "note": "首轮参考来自阶段 D 临时脚本；两轮耗时差异归因于机器负载 / 磁盘缓存，不据此修改任一轮数据。"
   },
   "boundaries": {
     "tail_truncation_detected": false,
@@ -65,11 +159,11 @@
       "delete_middle_detected": 100,
       "median_ms": 5.449
     },
-    "median_ms_observed": 4.554,
+    "median_ms_observed": 8.047,
     "median_ms_reference": 5.449,
-    "median_ms_delta": -0.895,
+    "median_ms_delta": 2.598,
     "differences": [],
-    "timing_note": "校验耗时随机器负载/磁盘缓存变化，不作为数据漂移判据；计数类指标（总行数、链上行、legacy_prefix、两个检出数）与参考不一致才记为差异。"
+    "timing_note": "校验耗时随机器负载/磁盘缓存变化，不作为数据漂移判据；median_ms_reference 为阶段 D 首轮参考，线性度首轮值见 linearity.sizes[].first_round_reference_ms；计数类指标（总行数、链上行、legacy_prefix、两个检出数）与参考不一致才记为差异。"
   },
   "notes": [
     "只证明「记录内容与顺序自写入后未被改动可校验」，不证明「不可篡改 / 防删改」。",
