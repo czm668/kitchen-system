@@ -1,0 +1,80 @@
+{
+  "schema": "audit-chain-measurement-v1",
+  "generated_at": "2026-12-05T02:56:03+00:00",
+  "offline": true,
+  "source": "D:\\liulan1\\毕设\\kitchen-system\\02_项目代码\\kitchen\\var\\api\\audit.jsonl",
+  "config": {
+    "seed": 20261204,
+    "trials": 100,
+    "timing_runs": 200,
+    "content_exclude_fields": [
+      "prev_hash",
+      "record_hash",
+      "id"
+    ]
+  },
+  "baseline": {
+    "ok": true,
+    "checked": 204,
+    "legacy_prefix": 356,
+    "total_rows": 560,
+    "head": "f000d2d1c79afac86b78b042912602e99d2069bbadd2122d238eaa9b4813054f"
+  },
+  "content_tamper": {
+    "trials": 100,
+    "detected": 100,
+    "detection_rate": 1.0,
+    "sampled_rows": 204,
+    "failures": []
+  },
+  "delete_middle": {
+    "trials": 100,
+    "detected": 100,
+    "detection_rate": 1.0,
+    "sampled_rows": 203,
+    "scope": "hashed_rows_excluding_last",
+    "failures": []
+  },
+  "legacy_prefix": {
+    "legacy_prefix": 356,
+    "checked": 204,
+    "total_rows": 560,
+    "ratio": 0.6357,
+    "percent": 63.57,
+    "formula": "legacy_prefix / (checked + legacy_prefix)"
+  },
+  "timing": {
+    "runs": 200,
+    "median_ms": 4.554,
+    "min_ms": 4.262,
+    "mean_ms": 4.677,
+    "max_ms": 11.4
+  },
+  "boundaries": {
+    "tail_truncation_detected": false,
+    "tail_truncation_reason": "删末行后链本身仍 ok=true：尾部截断无法由链自身发现，需外部锚点",
+    "full_recompute_detected": false,
+    "full_recompute_reason": "整体重算后 verify_rows 仍 ok=true：链不防有写权限者整体重写"
+  },
+  "comparison": {
+    "reference": {
+      "total_rows": 560,
+      "checked": 204,
+      "legacy_prefix": 356,
+      "content_tamper_detected": 100,
+      "delete_middle_detected": 100,
+      "median_ms": 5.449
+    },
+    "median_ms_observed": 4.554,
+    "median_ms_reference": 5.449,
+    "median_ms_delta": -0.895,
+    "differences": [],
+    "timing_note": "校验耗时随机器负载/磁盘缓存变化，不作为数据漂移判据；计数类指标（总行数、链上行、legacy_prefix、两个检出数）与参考不一致才记为差异。"
+  },
+  "notes": [
+    "只证明「记录内容与顺序自写入后未被改动可校验」，不证明「不可篡改 / 防删改」。",
+    "legacy_prefix 行是链改造前的历史记录，无法校验，如实计入分母。",
+    "删中间行只从有哈希的链上行中抽样；删 legacy_prefix 行本就无法由链发现，属已知边界。",
+    "本脚本只读既有 audit.jsonl，不改运行时逻辑、不新增接口/迁移/表。"
+  ]
+}
