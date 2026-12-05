@@ -15,9 +15,13 @@ CLI 与线上不能有第二套口径。
 用法::
 
     python tools/anchor_audit_chain.py                       # 记录一条锚点
-    python tools/anchor_audit_chain.py --check               # 与最新锚点比对
+    python tools/anchor_audit_chain.py --check               # 与最新锚点严格比对
+    python tools/anchor_audit_chain.py --check-history       # 周期巡检（正常追加不误报）
     python tools/anchor_audit_chain.py --print               # 只打印，不落盘
     python tools/anchor_audit_chain.py --self-test           # 自检：截断必须被检出
+
+``--check-history`` 适合 cron / CI 周期跑：只在记录数回退、链头命中旧锚点
+等明确异常时返回 1；审计链正常追加导致的链头变化不告警。
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ from kitchen.api.audit_anchor import (  # noqa: E402
     append_anchor,
     capture_audit,
     check_anchor,
+    check_anchor_history,
     load_anchors,
 )
 
@@ -93,7 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-path", type=Path, default=DEFAULT_AUDIT)
     parser.add_argument("--anchor-path", type=Path, default=DEFAULT_ANCHOR)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--check", action="store_true", help="只比对，不写锚点")
+    group.add_argument("--check", action="store_true",
+                       help="与最新锚点严格比对（正常追加会报待查，适合手工核对）")
+    group.add_argument("--check-history", action="store_true",
+                       help="周期巡检：只在回退/改写时告警，正常追加不报（适合 cron）")
     group.add_argument("--print", action="store_true", help="只打印 JSON，不落盘")
     group.add_argument("--self-test", action="store_true", help="内置截断检出自检")
     args = parser.parse_args(argv)
@@ -112,14 +120,22 @@ def main(argv: list[str] | None = None) -> int:
         print(payload)
         return 0
 
-    if args.check:
-        issues = check_anchor(state, load_anchors(args.anchor_path))
+    if args.check or args.check_history:
+        anchors = load_anchors(args.anchor_path)
+        if args.check_history:
+            issues = check_anchor_history(state, anchors)
+            ok_line = (f"巡检通过：count={state['count']} "
+                       f"（正常追加不告警）")
+        else:
+            issues = check_anchor(state, anchors)
+            ok_line = (f"锚点一致：chain_head={state['chain_head'][:16]}… "
+                       f"count={state['count']}")
         if issues:
             print(f"锚点比对发现 {len(issues)} 项待查：")
             for issue in issues:
                 print(f"  - {issue}")
             return 1
-        print(f"锚点一致：chain_head={state['chain_head'][:16]}… count={state['count']}")
+        print(ok_line)
         return 0
 
     try:

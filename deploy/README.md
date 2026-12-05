@@ -86,7 +86,7 @@ compose 场景下 db_url 优先，SQLite 文件不再被写。若需裸机（无
 
 方言差异（占位符 `?`/`%s`、事务上下文、异常类型、表清单查询）收敛在
 `backend.py`，`recorders.py` 的 SQL 只有一份，**SQLite 路径行为零变化**
-（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 2924 项，
+（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 2928 项，
   来源：`docs/requirements.json` 的 `scale.pytest_cases`。
   裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
 
@@ -192,6 +192,62 @@ python tools/backup.py --db var/runtime.db --keep 14
 2026-11-15 A17 遗留的 15MB 旧 `runtime.db` 已归档
 （`_backup_20261115/runtime-db-a17-archive.db`）并从卷内删除——api 自 A18
 起走 MySQL，不再读写该文件。
+
+### 3.1 A10 审计链锚点：日志接入与异机副本
+
+审计哈希链自身发现不了「删末行」这类尾部截断（链仍 `ok=true`）。A10 用独立锚点补这个边界：
+运行时每 300 s 把链头、记录数、审计文件 SHA256 写到 `api_var` 卷内的
+`var/audit_chain_anchor.jsonl`，并打一行结构化日志。**锚点文件本身不防改写**，
+真正有对比价值的是把日志行收走。
+
+**现状（已启用，无需额外配置）**
+
+- 服务入口默认开启锚点线程；`--no-audit-anchor` 关闭。巡检在写新锚点**之前**做，
+  发现回退/改写时先打 `AUDIT_ANCHOR_ALERT`，再写独立告警文件
+  `var/audit_anchor_alerts.jsonl`，不阻断服务。
+- `docker-compose.yml` 已给 api 服务配 `json-file` 日志轮转（10 MB × 3），
+  5 分钟一行的锚点不会吃满系统盘。
+- 备份侧车每天 tar 整个 `api_var` 卷 → `api_backups/api_var_<日期>.tar.gz`，
+  **锚点与告警文件已在每日备份内**，恢复时按上面「api_var 卷恢复」解包即可。
+
+**接法一：集中日志（推荐，告警主通道）**
+
+采集容器 stdout 里带 `AUDIT_ANCHOR_ALERT` 的行即可，例如：
+
+```sh
+docker logs kitchen-api 2>&1 | grep AUDIT_ANCHOR_ALERT
+```
+
+生产把 stdout 接进 fluentd / Loki / 云日志服务后，按关键字 `AUDIT_ANCHOR_ALERT`
+建告警规则。行内 JSON 含 `detected_at` / `issues` / `chain_head` / `count`。
+只收 `AUDIT_ANCHOR` 不断言健康——它只是定期心跳；待查项看 `ALERT` 行。
+
+**接法二：异机副本（需你提供目标机）**
+
+每日备份卷仍在同一宿主机，防不了宿主机整体失守。真异机要把锚点文件推走，
+在宿主机 cron 加（目标机/凭据需自行配置，仓库里**不预置**任何地址）：
+
+```sh
+# 每天 03:00，把锚点全量镜像到异机；只读容器文件，不在容器内改写
+0 3 * * * docker exec kitchen-api cat /app/var/audit_chain_anchor.jsonl \
+  | ssh backup@<目标机> 'cat > /srv/audit/anchor_mirror.jsonl'
+```
+
+**接法三：外部巡检/手工核对**
+
+```sh
+python tools/anchor_audit_chain.py --check-history   # 回退/改写才返回 1，正常追加不误报
+python tools/anchor_audit_chain.py --check           # 严格比对，正常追加也会报待查，手工用
+python tools/anchor_audit_chain.py --self-test       # 截断检出自检
+```
+
+`--check-history` 可挂 CI 或宿主机 cron；运行时线程已经在做同样的事，
+外部跑它只是多一道独立校验，不是替代。
+
+**边界（答辩按此表述）**：锚点只证明「链头与顺序自上次锚定后是否变化」，
+不证明谁改的；锚点文件若与审计文件一起被改写，本地比对会一起失效，
+所以才要求日志行另存异机。首次启动若无历史锚点不算待查项；
+空审计链启动会写入 `count=0` 基线锚点，之后必须确认审计链已就绪再重新锚定。
 
 ## 四、常见坑
 

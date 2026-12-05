@@ -66,6 +66,13 @@ services:
     volumes:
       - api_var:/app/var          # 队列/审计/运行时库持久化
       - api_backups:/app/backups  # 备份输出
+    # A10：运行时每轮锚定都会打 AUDIT_ANCHOR / AUDIT_ANCHOR_ALERT 结构化行。
+    # 限制单容器日志占用，避免 5 分钟一行长期把系统盘吃满。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       mysql:
         condition: service_healthy

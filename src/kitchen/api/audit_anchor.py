@@ -99,21 +99,91 @@ def check_anchor(current: dict[str, Any], anchors: list[dict[str, Any]]) -> list
     return issues
 
 
+def check_anchor_history(current: dict[str, Any],
+                         anchors: list[dict[str, Any]]) -> list[str]:
+    """周期巡检：只认明确的回退/改写，不把正常追加误报成篡改。
+
+    ``check_anchor`` 是「当前 vs 最新锚点严格相等」，适合手工 ``--check``；
+    自动巡检不能直接用它——审计链每次正常追加都会让 chain_head 变化，
+    严格比对必然误报。本函数只报三类信号：
+
+    1. 锚点序列自身 count 回退（锚点文件被截断/改写）；
+    2. 当前记录数低于历史峰值（尾部截断特征，链自身发现不了）；
+    3. 当前链头命中某个更早的锚点（回滚到旧状态）。
+
+    另有一项条件判断：记录数未变但链头与峰值锚点不同，视为内容改写；
+    若任一侧 ``dropped>0``（环形缓冲淘汰）则跳过，避免误报。
+    首次尚无锚点时返回空列表——那是正常启动，不是待查项。
+    """
+    if not anchors:
+        return []
+    issues: list[str] = []
+
+    previous = -1
+    for index, row in enumerate(anchors):
+        count = int(row.get("count") or 0)
+        if count < previous:
+            issues.append(f"锚点序列回退：第 {index + 1} 条 count {previous} → {count}")
+            break
+        previous = count
+
+    peak = max(anchors, key=lambda row: int(row.get("count") or 0))
+    peak_count = int(peak.get("count") or 0)
+    now = int(current.get("count") or 0)
+    if now < peak_count:
+        issues.append(f"审计链回退：历史峰值 {peak_count} → 当前 {now}（尾部截断特征）")
+    elif (now == peak_count
+          and int(current.get("dropped") or 0) == 0
+          and int(peak.get("dropped") or 0) == 0
+          and current["chain_head"] != peak.get("chain_head")):
+        issues.append("记录数未变但链头与峰值锚点不一致（内容改写特征）")
+
+    matched = [row for row in anchors
+               if int(row.get("count") or 0) < now
+               and row.get("chain_head") == current["chain_head"]]
+    if matched:
+        old = max(matched, key=lambda row: int(row.get("count") or 0))
+        issues.append(
+            f"当前链头命中更早锚点（count={old.get('count')}），疑似回滚")
+    return issues
+
+
 class AuditAnchor:
     """周期性锚点记录器：启停跟随 AppState，不占 HTTP 接口。"""
 
     def __init__(self, audit: Any, path: Path, *, interval_sec: float = 300.0,
-                 log_line: bool = True) -> None:
+                 log_line: bool = True, alert_path: Path | None = None) -> None:
         self.audit = audit
         self.path = Path(path)
+        #: 告警独立落盘，不与锚点序列混写；默认与锚点同目录。
+        self.alert_path = Path(alert_path) if alert_path is not None \
+            else self.path.parent / "audit_anchor_alerts.jsonl"
         self.interval = max(1.0, float(interval_sec))
         self.log_line = bool(log_line)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def record_once(self) -> dict[str, Any]:
-        """记录一条锚点，并把结构化行打到日志（供集中日志收集）。"""
+        """巡检后记录一条锚点；异常打结构化告警行，不阻断服务。"""
         state = capture_audit(self.audit)
+        # 必须先巡检再写新锚点：否则异常状态会被新锚点当成基线，掩盖回退。
+        issues = check_anchor_history(state, load_anchors(self.path))
+        if issues:
+            alert = {
+                "kind": "alert",
+                "detected_at": state["recorded_at"],
+                "issues": issues,
+                "chain_head": state["chain_head"],
+                "count": state["count"],
+            }
+            if self.log_line:
+                # 集中日志是主通道：告警文件写在本地卷，仍可能被一起改写。
+                log.warning("AUDIT_ANCHOR_ALERT %s",
+                            json.dumps(alert, ensure_ascii=False, sort_keys=True))
+            try:
+                append_anchor(self.alert_path, alert)
+            except OSError as exc:
+                log.warning("审计锚点告警落盘失败（日志行已打）：%s", exc)
         append_anchor(self.path, state)
         if self.log_line:
             log.info("AUDIT_ANCHOR %s",
