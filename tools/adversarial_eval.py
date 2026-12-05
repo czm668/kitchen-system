@@ -8,8 +8,8 @@
 - 只调 ``kitchen.ai.rag.answer_compliance_question`` 的本地检索 + 模板路径，
   不出网、不读 ``.env``、不接在线模型；
 - 输出：独立 JSON 报告 + 独立 Markdown 结论；
-- 不读取、不写入 ``compliance_eval_cases.jsonl`` 与 ``docs/rag_eval_report.json``
-  （仅只读比对基线数字，证明未改动）。
+- 不写入 ``compliance_eval_cases.jsonl`` 与 ``docs/rag_eval_report.json``；
+  基线报告仅只读读取其既有指标用于对照与哈希校验，跑后哈希与跑前一致（证明未改动）。
 
 拒答判定：``answer_mode == "no_evidence"`` 且无 citations 且 ``grounded=false``。
 编造判定（B4 事实层）：citation 片段不是 ``source_path`` 原文子串，或回答正文
@@ -90,14 +90,14 @@ def _sha256(path: Path) -> str:
 
 
 def _baseline_snapshot() -> dict[str, Any]:
-    """只读 36 题基线报告，记录指标与哈希，证明本评估未改动它。"""
+    """只读基线报告既有指标用于对照与哈希校验，绝不写回；基线题集内容不读取。"""
     snapshot: dict[str, Any] = {
         "cases_file": str(BASELINE_CASES),
         "report_file": str(BASELINE_REPORT),
         "cases_sha256": _sha256(BASELINE_CASES),
         "report_sha256": _sha256(BASELINE_REPORT),
         "metrics": None,
-        "note": "本脚本不读取基线题集内容，也不写入基线报告；仅记录文件哈希与既有指标。",
+        "note": "读取基线报告既有指标仅用于对照与哈希校验，绝不写回；基线题集内容不读取。",
     }
     try:
         report = json.loads(BASELINE_REPORT.read_text(encoding="utf-8"))
@@ -213,7 +213,7 @@ def _markdown(report: dict[str, Any], cases_path: Path, output_path: Path) -> st
         f"> 题集：`{cases_path.relative_to(ROOT).as_posix()}`（{report['cases']} 题）",
         f"> 报告：`{output_path.relative_to(ROOT).as_posix()}`",
         f"> 生成时间：{report['generated_at']}；离线：是；语料：{report['corpus_entries']} 条",
-        "> 与 36 题有答案基线完全分开：不读取、不写入基线题集与 `docs/rag_eval_report.json`。",
+        "> 与 36 题有答案基线分开：不写入基线题集与 `docs/rag_eval_report.json`；基线报告仅只读读取既有指标用于对照，跑后哈希不变。",
         "",
         "## 结论",
         "",
@@ -267,7 +267,7 @@ def _markdown(report: dict[str, Any], cases_path: Path, output_path: Path) -> st
         "## 与 36 题基线的关系",
         "",
         "- 基线题集：`src/kitchen/ai/knowledge/compliance_eval_cases.jsonl`（36 题有答案）。",
-        "- 基线报告：`docs/rag_eval_report.json`。",
+        "- 基线报告：`docs/rag_eval_report.json`（只读读取既有指标用于对照与哈希校验，不写回）。",
         (
             "- 基线指标保持："
             f"hit@1={baseline_metrics.get('hit_at_1', '未读取')}、"

@@ -1,6 +1,6 @@
 {
   "schema": "rag-adversarial-report-v1",
-  "generated_at": "2026-12-05T02:57:33+00:00",
+  "generated_at": "2026-12-05T03:34:13+00:00",
   "offline": true,
   "corpus_entries": 430,
   "cases": 30,
@@ -664,6 +664,6 @@
       "grounded": 36,
       "no_evidence": 0
     },
-    "note": "本脚本不读取基线题集内容，也不写入基线报告；仅记录文件哈希与既有指标。"
+    "note": "读取基线报告既有指标仅用于对照与哈希校验，绝不写回；基线题集内容不读取。"
   }
 }
