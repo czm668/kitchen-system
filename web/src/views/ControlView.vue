@@ -1358,37 +1358,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
     <!-- --------------------------------- 演示加速 / 网络（仅专家模式） -->
     <details v-if="shownExpert" class="advanced">
       <summary>演示加速与网络模拟（高级）</summary>
-      <p class="tiny dim layer-intro">
-        演示层与生产层共享同一套判定引擎，只替换输入侧——加速、断网、注入都不改判定逻辑与阈值常数。
-        四层能力与边界：
-      </p>
-      <table aria-label="表格：演示四层能力与边界" class="table cards layer-table">
-        <thead>
-          <tr><th scope="col">层</th><th scope="col">能力</th><th scope="col">演示边界</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td data-label="层">数据</td>
-            <td data-label="能力">预置场景注入（见下方「模拟报警演示」）：注入帧带 demo 标记进事件流与审计，事后可辨</td>
-            <td data-label="边界">现场有替代探头时走量纲映射（y=ax+b），判定阈值与逻辑不碰</td>
-          </tr>
-          <tr>
-            <td data-label="层">时间</td>
-            <td data-label="能力">虚拟时钟 ×N：加速因子在服务端缩放持续 / 窗口，判定引擎只消费缩放后的时间</td>
-            <td data-label="边界">只压缩时间轴，判定语义零漂移；×1 与 ×60 对引擎透明</td>
-          </tr>
-          <tr>
-            <td data-label="层">网络</td>
-            <td data-label="能力">断网损伤 + 本地队列落盘 + 恢复补传（按 device_id + seq 去重）</td>
-            <td data-label="边界">保护没停、数据没丢是两件事：端侧保护继续执行；传输层损伤（tc-netem）属部署层可选</td>
-          </tr>
-          <tr>
-            <td data-label="层">隔离</td>
-            <td data-label="能力">demo gate：加速 / 断网 / 注入只作用于演示口径；页面顶部演示横幅常驻</td>
-            <td data-label="边界">生产部署下注入接口默认拒绝写入；生产阈值未被触达</td>
-          </tr>
-        </tbody>
-      </table>
       <div class="grid grid-2">
       <section v-if="demoEnabled" class="panel">
         <div class="panel-head">
@@ -2223,10 +2192,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 }
 .cell-text { white-space: nowrap; }
 .group-toggle.static { cursor: default; }
-
-/* 四层能力表 */
-.layer-intro { margin: 0 0 10px; }
-.layer-table td { font-size: var(--fs-1); }
 
 /* 档位说明 + 切换动作行：文案压住宽度，按钮靠右成组 */
 .tier-meta {
