@@ -1150,7 +1150,13 @@ async function flushQueue() {
   try {
     const data = await api.post('/api/admin/flush', {})
     if (!actionScope.isCurrent(token)) return
-    toastOk(`补传完成：队列剩 ${data.queued} 条，服务端共 ${fmtInt(data.store_rows)} 行`)
+    // 断网时后端不做网络 IO（replay=null 是 offline.flush 的契约返回）：
+    // 如实提示被拒，绝不弹「补传完成」——按钮断网时已禁用，这里是双保险。
+    if (data.online === false || data.replay == null) {
+      toastWarn(`断网中，补传被拒：队列保持 ${data.queued} 条，恢复联网后自动补传`)
+    } else {
+      toastOk(`补传完成：补 ${fmtInt(data.replay?.accepted ?? 0)} 条（重复 ${data.replay?.duplicates ?? 0} 条已去重），队列剩 ${fmtInt(data.queued)} 条`)
+    }
     await Promise.all([refresh({ silent: true }), loadAudit()])
   } catch (err) {
     if (actionScope.isCurrent(token)) toastError(err, '补传失败')
@@ -1440,7 +1446,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             <button
               type="button"
               class="btn ghost sm"
-              :disabled="!!busy || !canParam"
+              :disabled="!!busy || !canParam || !online"
+              :title="online ? '立即补传本地队列' : '断网中无法上传——恢复联网后自动补传'"
               @click="flushQueue"
             >
               手动补传

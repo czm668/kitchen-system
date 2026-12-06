@@ -627,8 +627,10 @@ class AppState:
             "rows": rows,
             "hard_rule": (
                 "所有阈值都是配置值，没有任何一条因为演示被改小；"
-                "加速只作用于时间轴（time_scale），因此「1 分钟」在演示里等于 "
-                f"{_duration_text(60.0 / scale if scale > 1 else 60.0)}。"
+                "加速只压缩真实等待时长："
+                + ("×%d 下业务时长 1 分钟只需真实等待 %s，判定窗口在业务时间轴上仍是完整的 1 分钟。"
+                   % (int(scale), _duration_text(60.0 / scale)) if scale > 1
+                   else "当前 ×1 未加速，业务 1 分钟 = 真实等待 1 分钟；推到 ×N 后 1 分钟只需真实等待 60/N 秒。")
             ),
         }
 
@@ -1544,6 +1546,9 @@ class AppState:
     def flush(self) -> dict[str, Any]:
         report = self.offline.flush()
         return {
+            "online": self.offline.online,
+            # offline 时 report 为 None（offline.flush 不做网络 IO 的契约）：
+            # 前端据 online/replay 判断「断网中补传被拒」，不弹成功提示。
             "replay": None if report is None else report.to_payload(),
             "queued": len(self.queue),
             "store_rows": len(self.store),
