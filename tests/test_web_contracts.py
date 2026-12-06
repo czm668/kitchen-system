@@ -630,35 +630,37 @@ function resolveBatch(batch, marker) {
   batch.find((row) => row.url.startsWith('/api/telemetry')).request.resolve({ series: { t: [{ ts: 1, v: marker }] } });
   batch.find((row) => row.url === '/api/params').request.resolve({ marker });
   batch.find((row) => row.url === '/api/interlock').request.resolve({ marker });
+  // 数据源开关上线后，load 批次多一个 /api/demo/sampling（2026-12-06）
+  batch.find((row) => row.url === '/api/demo/sampling').request.resolve({ mode: 'mqtt', marker });
 }
 const first = vm.load();
 const overlapped = vm.load();
 const firstBatchSize = batches.length;
-resolveBatch(batches.slice(0, 3), 'first');
+resolveBatch(batches.slice(0, 4), 'first');
 await first;
 await overlapped;
 
 const stale = vm.load();
 vm.points.value = 600;
 const switched = vm.reload();
-resolveBatch(batches.slice(3, 6), 'stale');
+resolveBatch(batches.slice(4, 8), 'stale');
 await stale;
 await flush();
-const switchedUrl = batches[6]?.url;
-resolveBatch(batches.slice(6, 9), 'fresh');
+const switchedUrl = batches[8]?.url;
+resolveBatch(batches.slice(8, 12), 'fresh');
 await switched;
 await flush();
 const afterSwitch = { marker: vm.series.value.t[0].v, loading: vm.loading.value };
 
 const afterUnmount = vm.load();
 unmounts[0]();
-resolveBatch(batches.slice(9, 12), 'after-unmount');
+resolveBatch(batches.slice(12, 16), 'after-unmount');
 await afterUnmount;
 console.log(JSON.stringify({ firstBatchSize, switchedUrl, afterSwitch,
   marker: vm.series.value.t[0].v, error: vm.error.value, toasts }));
 """)
     assert result == {
-        "firstBatchSize": 3,
+        "firstBatchSize": 4,
         "switchedUrl": "/api/telemetry?points=600",
         "afterSwitch": {"marker": "fresh", "loading": False},
         "marker": "fresh",

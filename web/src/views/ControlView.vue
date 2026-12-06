@@ -26,7 +26,7 @@
  * 这张表把每一项的**设计值**、**当前生效值**、**换算规则**并排放在同一屏，
  * 并且明确写「只压缩时间轴，判定逻辑与阈值不变」——不用解释，看表即可。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
@@ -814,6 +814,169 @@ const operatorLines = computed(() => {
   return out
 })
 
+/* ------------------------------------------------------------ 专家视图骨架
+ * 调试面板不是另一张表，它是值班视角加上编辑态：
+ * - 档位是主筛选（顶部切换器，不再是横向并排格子），判据行是主单元；
+ * - 判据名（critDisplayName）、分组（ruleGroups）、动作文案（OPERATOR_SENTENCE）
+ *   全部与值班视角同源同文案，不另起名字；
+ * - 「对比所有档位」降为只读对照的附加能力，点击格子跳回按档位编辑。
+ */
+const expertLayout = ref('tier') // 'tier' 按档位编辑（默认） | 'compare' 对比所有档位
+const editTier = ref('')
+const highlightCrit = ref('')
+let highlightTimer = null
+
+const editingTier = computed(() =>
+  TIER_KEYS.includes(editTier.value) ? editTier.value : viewedTier.value)
+
+const guardCount = Object.keys(GUARD_LABEL).length
+
+/** 按档位编辑视图展示的规则：该档位 + 部署口径（演示/真实）+ 全档位。 */
+function rulesForEdit(criteria) {
+  return criteria.rules.filter((row) => {
+    const key = profileKey(row)
+    if (key === 'null') return true
+    if (TIER_KEYS.includes(key)) return key === editingTier.value
+    return key === activeDataset.value
+  })
+}
+
+/** 判据名与值班视角同源：criterionLabel 去掉括号注记（两边不许一个叫法）。 */
+function critDisplayName(crit) {
+  return criterionLabel(crit.metric, crit.kind).replace(/（分档）|（仅展示）/g, '')
+}
+
+/** 比较符由判据类型决定（后端规则模型没有独立比较符字段），如实展示不可改。 */
+const KIND_COMPARATOR = {
+  range: '介于',
+  duration: '≥',
+  window: '窗口内温升 >',
+  tier: '>',
+}
+
+/** 保存前本地校验（即时反馈；服务端 PUT /api/params 仍有权威校验兜底）。 */
+function validateRule(rule) {
+  if (rule.enabled === false || Number(rule.enabled) === 0) {
+    return { ok: true, text: '已停用，不参与判定' }
+  }
+  if (showsField(rule, 'lower_bound') && rule.lower_bound == null) return { ok: false, text: '下限缺失' }
+  if (showsField(rule, 'upper_bound') && rule.upper_bound == null) return { ok: false, text: '上限缺失' }
+  if (rule.kind === 'range' && rule.lower_bound != null && rule.upper_bound != null
+      && Number(rule.lower_bound) >= Number(rule.upper_bound)) {
+    return { ok: false, text: '下限须小于上限' }
+  }
+  if (rule.duration_sec != null && Number(rule.duration_sec) < 0) return { ok: false, text: '持续时间不能为负' }
+  if (rule.window_sec != null && Number(rule.window_sec) <= 0) return { ok: false, text: '时间窗须大于 0' }
+  return { ok: true, text: '校验通过' }
+}
+
+/** 卡片级校验：任一规则不通过即整卡告警（校验状态与值班视角同源读数并排）。 */
+function critValidate(crit) {
+  for (const rule of rulesForEdit(crit)) {
+    const res = validateRule(rule)
+    if (!res.ok) return res
+  }
+  return { ok: true, text: '校验通过' }
+}
+
+/** 动作文案按「正在编辑的档位」取——level 不同动作不同（如营业档罩温只预警）。 */
+function critAct(crit) {
+  const rules = rulesForEdit(crit)
+  const rule = rules.find((row) => TIER_KEYS.includes(profileKey(row))) || rules[0]
+  const sentence = OPERATOR_SENTENCE[`${crit.metric}|${crit.kind}`]
+  if (!rule || !sentence) return operatorLines.value[crit.key]?.act || '—'
+  return sentence(rule).act
+}
+
+/** 当前读数与值班视角同源（telemetryMap），状态色按正在编辑档位的规则算。 */
+function critReading(crit) {
+  const rules = rulesForEdit(crit)
+  const rule = rules.find((row) => TIER_KEYS.includes(profileKey(row))) || rules[0] || ruleForView(crit)
+  const reading = telemetryMap.value[crit.metric]
+  const v = reading?.v
+  const unit = displayUnit(crit.metric)
+  const tone = rule && rule.enabled !== false && Number(rule.enabled) !== 0
+    ? readingTone(rule, v)
+    : 'plain'
+  const now = v == null
+    ? '探头无数据'
+    : (reading.stale ? `${v}${unit}（数据过期）` : `当前 ${v}${unit}`)
+  return { now, tone }
+}
+
+/** 从值班视角/对比视图带上下文进入：定位到该档位 + 该判据 + 高亮滚动。 */
+function enterExpertFor(critKey, tier) {
+  expertLayout.value = 'tier'
+  if (TIER_KEYS.includes(tier)) editTier.value = tier
+  else if (!TIER_KEYS.includes(editTier.value)) editTier.value = viewedTier.value
+  highlightCrit.value = critKey
+  expandedGroups.value.add(DOMAIN_OF[critKey.split('|')[0]] || 'misc')
+  if (!shownExpert.value) toggleExpert()
+  nextTick(() => {
+    const el = document.querySelector(`[data-crit="${CSS.escape(critKey)}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => { highlightCrit.value = '' }, 6000)
+  })
+}
+
+/** 顶栏「专家模式」按钮：带上值班视角正在看的档位，不让上下文断掉。 */
+function openExpert() {
+  editTier.value = viewedTier.value
+  toggleExpert()
+}
+
+/* ------------------------------------------------ 保存 diff（值班视角语言） */
+const FIELD_META = {
+  lower_bound: { label: '下限', none: '—' },
+  upper_bound: { label: '阈值', none: '—' },
+  duration_sec: { label: '持续时间', fmt: (v) => `${v} 秒`, none: '—' },
+  window_sec: { label: '时间窗', fmt: (v) => `${v} 秒`, none: '—' },
+  level: { label: '级别', fmt: (v) => `L${v}` },
+  enabled: { label: '启停', fmt: (v) => (Number(v) === 1 ? '启用' : '停用') },
+}
+
+function fmtVal(rule, field, value) {
+  const item = FIELD_META[field]
+  if (value == null || value === '') return item.none || '—'
+  if (field === 'lower_bound' || field === 'upper_bound') {
+    return `${value}${displayUnit(rule.metric) || ''}`
+  }
+  return item.fmt ? item.fmt(value) : String(value)
+}
+
+/** 保存前 diff：「收档模式 · 罩温上限 · 阈值 200 → 190 ℃」，不写「#7 第2列」。 */
+const pendingDiffs = computed(() => dirtyRows.value.map((row) => {
+  const origin = baseline[String(row.id)] || {}
+  const changes = EDIT_FIELDS
+    .filter((field) => norm(row[field]) !== norm(origin[field]))
+    .map((field) => `${FIELD_META[field].label} ${fmtVal(origin, field, origin[field])} → ${fmtVal(row, field, row[field])}`)
+  const key = profileKey(row)
+  return {
+    id: row.id,
+    critKey: `${row.metric}|${row.kind}`,
+    text: `${TIER_KEYS.includes(key) ? tierLabel(key) : PROFILE_BADGE[key] || key} · `
+      + `${critDisplayName(row)} · ${changes.join('，')}`,
+  }
+}))
+
+/** 保存成功后的值班视角反馈：critKey → diff 摘要（与 pendingDiffs 同一份语言）。 */
+const recentUpdates = ref({})
+
+/** 对比视图的只读格子文案。 */
+function ruleSummary(rule) {
+  const u = unitOf(rule.metric)
+  const parts = []
+  if (rule.kind === 'range') {
+    parts.push(`${rule.lower_bound ?? '—'} ~ ${rule.upper_bound ?? '—'}${u}`)
+  } else {
+    if (rule.upper_bound != null) parts.push(`${KIND_COMPARATOR[rule.kind] || '≥'} ${rule.upper_bound}${u}`)
+    if (rule.duration_sec != null) parts.push(`持续 ${rule.duration_sec} 秒`)
+    if (rule.window_sec != null) parts.push(`窗口 ${rule.window_sec} 秒`)
+  }
+  return parts.join(' · ') || '—'
+}
+
 /** 分组结论标题（方案三）：「冷链 · 正常运行」而不是「6 项 / 12 条」。
  *  结论永远描述系统此刻的状态——按生效档位算，不随查看的 Tab 变。 */
 const domainStatuses = computed(() => {
@@ -856,6 +1019,8 @@ function toggleGroup(key) {
 async function saveParams() {
   if (busy.value) return
   const submittedRows = dirtyRows.value.map((row) => ({ ...row }))
+  // 保存前快照 diff（mergeParams 会重置 baseline，事后算不出「改了什么」）
+  const diffs = pendingDiffs.value.map((row) => ({ ...row }))
   const patch = dirtyRows.value.map((row) => {
     const origin = baseline[String(row.id)]
     const body = { id: row.id }
@@ -887,6 +1052,10 @@ async function saveParams() {
     }
     if (!saveScope.isCurrent(token)) return
     mergeParams(next, submittedRows, null, true)
+    // 值班视角的「已更新」标记：保存成功的判据行带 diff 摘要，不让人回忆改了什么
+    const updates = {}
+    for (const diff of diffs) updates[diff.critKey] = { text: diff.text, at: Date.now() }
+    recentUpdates.value = updates
     try {
       await Promise.all([refresh({ silent: true }), loadAudit()])
     } catch {
@@ -1073,6 +1242,16 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   </StateBlock>
 
   <div v-else class="stack">
+    <!-- ------------------------------------ 演示隔离横幅（隔离层，常驻） -->
+    <div v-if="demoEnabled" class="demo-banner" role="status">
+      <Icon name="alert" :size="14" />
+      <strong>演示模式</strong>
+      <span class="tiny">
+        虚拟时钟 ×{{ params?.demo_map?.time_scale ?? 1 }} · demo 口径阈值生效中 ·
+        真实部署口径未被触达（加速 / 断网 / 注入只作用于演示层）
+      </span>
+    </div>
+
     <!-- ---------------------------------------------------------- 三通道 -->
     <section class="panel">
       <div class="panel-head">
@@ -1173,6 +1352,37 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
     <!-- --------------------------------- 演示加速 / 网络（仅专家模式） -->
     <details v-if="shownExpert" class="advanced">
       <summary>演示加速与网络模拟（高级）</summary>
+      <p class="tiny dim layer-intro">
+        演示层与生产层共享同一套判定引擎，只替换输入侧——加速、断网、注入都不改判定逻辑与阈值常数。
+        四层能力与边界：
+      </p>
+      <table aria-label="表格：演示四层能力与边界" class="table cards layer-table">
+        <thead>
+          <tr><th scope="col">层</th><th scope="col">能力</th><th scope="col">演示边界</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="层">数据</td>
+            <td data-label="能力">预置场景注入（见下方「模拟报警演示」）：注入帧带 demo 标记进事件流与审计，事后可辨</td>
+            <td data-label="边界">现场有替代探头时走量纲映射（y=ax+b），判定阈值与逻辑不碰</td>
+          </tr>
+          <tr>
+            <td data-label="层">时间</td>
+            <td data-label="能力">虚拟时钟 ×N：加速因子在服务端缩放持续 / 窗口，判定引擎只消费缩放后的时间</td>
+            <td data-label="边界">只压缩时间轴，判定语义零漂移；×1 与 ×60 对引擎透明</td>
+          </tr>
+          <tr>
+            <td data-label="层">网络</td>
+            <td data-label="能力">断网损伤 + 本地队列落盘 + 恢复补传（按 device_id + seq 去重）</td>
+            <td data-label="边界">保护没停、数据没丢是两件事：端侧保护继续执行；传输层损伤（tc-netem）属部署层可选</td>
+          </tr>
+          <tr>
+            <td data-label="层">隔离</td>
+            <td data-label="能力">demo gate：加速 / 断网 / 注入只作用于演示口径；页面顶部演示横幅常驻</td>
+            <td data-label="边界">生产部署下注入接口默认拒绝写入；生产阈值未被触达</td>
+          </tr>
+        </tbody>
+      </table>
       <div class="grid grid-2">
       <section v-if="demoEnabled" class="panel">
         <div class="panel-head">
@@ -1292,7 +1502,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
           <div class="panel-title">阈值配置</div>
           <div v-if="shownExpert" class="panel-sub">
             来源 {{ params?.source }} · 版本 v{{ params?.version }} · 当前档位 {{ params?.profile }}
-            · {{ rows.length }} 条规则去重为 {{ criterionCount }} 项判据，同判据各档位并排一行
+            · 调试面板 = 值班视角 + 编辑态：档位为主筛选、判据行为主单元，判据名 / 分组 / 动作同文案
             <span v-if="params?.degraded" class="tag danger">配置降级</span>
           </div>
           <div v-else class="panel-sub">
@@ -1314,7 +1524,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             </button>
           </template>
           <button v-if="canToggleExpert" type="button" class="btn" :class="shownExpert ? 'ghost sm' : 'sm'"
-                  @click="toggleExpert">
+                  @click="openExpert">
             {{ shownExpert ? '返回值班视角' : '专家模式' }}
           </button>
         </div>
@@ -1367,6 +1577,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             <div v-for="crit in group.criteria" :key="crit.key" class="op-line"
                  :class="{ off: operatorLines[crit.key]?.off }">
               <span class="op-cond">
+                <span class="op-name tiny dim">{{ critDisplayName(crit) }}</span>
                 <template v-for="(part, i) in operatorLines[crit.key]?.cond || []" :key="i">
                   <b v-if="typeof part === 'object'" class="mono">{{ part.v }}</b>
                   <template v-else>{{ part }}</template>
@@ -1374,96 +1585,198 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
               </span>
               <span class="op-act tiny"><Icon name="shield" :size="12" /> {{ operatorLines[crit.key]?.act }}</span>
               <span class="op-now mono" :class="operatorLines[crit.key]?.tone">{{ operatorLines[crit.key]?.now }}</span>
+              <span v-if="canParam" class="op-edit">
+                <button type="button" class="btn ghost sm"
+                        :aria-label="`编辑判据：${critDisplayName(crit)}`"
+                        @click="enterExpertFor(crit.key, viewedTier)">
+                  编辑此判据
+                </button>
+              </span>
+              <div v-if="recentUpdates[crit.key]" class="op-updated tiny">
+                <span class="tag ok">已更新</span> {{ recentUpdates[crit.key].text }}
+              </div>
             </div>
           </section>
         </div>
 
-        <!-- ================================ 专家模式（编辑台） -->
+        <!-- ============ 专家模式：调试面板 = 值班视角 + 编辑态 ============ -->
         <template v-else>
           <p v-if="!canParam" class="tiny warn-text">当前角色只读，无法修改阈值。</p>
-          <div class="table-scroll" tabindex="0" role="region" aria-label="阈值规则表，可横向滚动">
-          <table aria-label="表格：判据域分组，行 = 判据，行内按档位与口径并排可编辑阈值" class="table cards threshold-table">
-            <thead>
-              <tr>
-                <th scope="col">判据</th>
-                <th scope="col">各档位 / 口径阈值（行内并排，逐格可改）</th>
-              </tr>
-            </thead>
-            <tbody>
-              <template v-for="group in ruleGroups" :key="group.key">
-                <!-- 一级：判据域组头。折叠时 15 个判据行只占 5 行；档位徽标 +
-                     待保存/停用计数让人不用展开也知道「这里有没有事」。 -->
-                <tr class="group-head">
-                  <th colspan="2" scope="colgroup">
-                    <button
-                      type="button" class="group-toggle"
-                      :aria-expanded="expandedGroups.has(group.key) ? 'true' : 'false'"
-                      :aria-label="`${group.label}，${group.criteria.length} 项判据共 ${group.count} 条规则`"
-                      @click="toggleGroup(group.key)"
-                    >
-                      <Icon name="chevron-right" :size="13" class="caret" :class="{ open: expandedGroups.has(group.key) }" />
-                      <span class="g-label">{{ group.label }}</span>
-                      <span class="g-hint">{{ group.hint }}</span>
-                      <span class="spacer"></span>
-                      <span class="g-profiles" aria-label="覆盖档位与口径">
-                        <span v-for="p in group.profiles" :key="p" class="badge mono"
-                              :class="{ active: profileBadgeActive(p) }">{{ PROFILE_BADGE[p] }}</span>
-                      </span>
-                      <span v-if="group.dirtyCount" class="tag warn">{{ group.dirtyCount }} 处待保存</span>
-                      <span v-if="group.disabledCount" class="tag plain">{{ group.disabledCount }} 条停用</span>
-                      <span class="g-count mono">{{ group.criteria.length }} 项 / {{ group.count }} 条</span>
-                    </button>
-                  </th>
+
+          <div class="expert-bar">
+            <div class="layout-switch" role="tablist" aria-label="调试面板视图">
+              <button type="button" class="btn sm" :class="expertLayout === 'tier' ? 'primary' : 'ghost'"
+                      :aria-selected="expertLayout === 'tier' ? 'true' : 'false'"
+                      @click="expertLayout = 'tier'">按档位编辑</button>
+              <button type="button" class="btn sm" :class="expertLayout === 'compare' ? 'primary' : 'ghost'"
+                      :aria-selected="expertLayout === 'compare' ? 'true' : 'false'"
+                      @click="expertLayout = 'compare'">对比所有档位</button>
+            </div>
+            <span class="spacer"></span>
+            <span v-if="dirtyRows.length" class="tag warn">{{ dirtyRows.length }} 项未保存改动</span>
+            <span class="tiny dim">只读保护项 {{ guardCount }} 项（代码内锁定）</span>
+          </div>
+
+          <!-- ============ 按档位编辑（默认）：档位是主筛选，判据行是主单元 ============ -->
+          <div v-if="expertLayout === 'tier'" class="operator-console">
+            <div class="tier-switch" role="tablist" aria-label="选择正在编辑的档位">
+              <button v-for="tab in TIER_TABS" :key="tab.key" type="button" role="tab"
+                      class="tier-tab" :class="{ on: editingTier === tab.key }"
+                      :aria-selected="editingTier === tab.key ? 'true' : 'false'"
+                      @click="editTier = tab.key">
+                <b>{{ tab.label }}</b>
+                <span class="tiny muted">{{ tab.hint }}</span>
+                <em v-if="effectiveTier === tab.key" class="tag ok">当前生效</em>
+                <em v-else-if="editingTier === tab.key" class="tag warn">正在编辑（非当前生效）</em>
+              </button>
+            </div>
+            <p class="tiny dim">
+              正在编辑「{{ tierLabel(editingTier) }}」<template v-if="editingTier !== effectiveTier">（非当前生效档；保存后须切到该档才参与判定）</template>。
+              分组、判据名、动作文案与值班视角逐字一致，只多编辑能力与原始字段。
+            </p>
+
+            <section v-for="group in ruleGroups" :key="group.key" class="op-group">
+              <header class="op-group-head">
+                <h3>{{ group.label }}</h3>
+                <span class="tiny muted">{{ group.hint }}</span>
+                <span class="spacer"></span>
+                <span v-if="group.dirtyCount" class="tag warn">{{ group.dirtyCount }} 处待保存</span>
+              </header>
+              <div v-for="crit in group.criteria" :key="crit.key" class="crit-card"
+                   :class="{ highlight: highlightCrit === crit.key, off: !rulesForEdit(crit).some((r) => Number(r.enabled) !== 0) }"
+                   :data-crit="crit.key">
+                <div class="crit-head">
+                  <strong>{{ critDisplayName(crit) }}</strong>
+                  <span class="tiny dim mono">{{ crit.metric }}<span v-if="crit.unit"> · {{ crit.unit }}</span></span>
+                  <span class="spacer"></span>
+                  <span class="tag" :class="critValidate(crit).ok ? 'ok' : 'danger'">
+                    {{ critValidate(crit).ok ? '✅ 校验通过' : `⚠ ${critValidate(crit).text}` }}
+                  </span>
+                </div>
+                <!-- 规则行：档位徽标 + 单条规则 ID（不跨档位斜杠并排）+ 条件拆解 -->
+                <div v-for="rule in rulesForEdit(crit)" :key="rule.id" class="rule-edit"
+                     :class="{ dirty: isDirty(rule), off: !rule.enabled }">
+                  <span class="badge mono" :class="{ active: profileBadgeActive(profileKey(rule)) }">{{ PROFILE_BADGE[profileKey(rule)] }}</span>
+                  <span class="rid mono tiny dim">#{{ rule.id }}</span>
+                  <span class="cond-parts">
+                    <template v-if="rule.kind === 'range'">
+                      <span class="cmp">{{ KIND_COMPARATOR.range }}</span>
+                      <input v-if="showsField(rule, 'lower_bound')" v-model.number="rule.lower_bound" type="number" step="0.1"
+                             class="input xs" :aria-label="`规则 ${rule.id} 下限`" :disabled="draftLocked || !canParam" />
+                      <span class="dim">~</span>
+                      <input v-if="showsField(rule, 'upper_bound')" v-model.number="rule.upper_bound" type="number" step="0.1"
+                             class="input xs" :aria-label="`规则 ${rule.id} 上限`" :disabled="draftLocked || !canParam" />
+                    </template>
+                    <template v-else>
+                      <span class="cmp">{{ KIND_COMPARATOR[rule.kind] || '≥' }}</span>
+                      <input v-if="showsField(rule, 'upper_bound')" v-model.number="rule.upper_bound" type="number" step="0.1"
+                             class="input xs" :aria-label="`规则 ${rule.id} 上限`" :disabled="draftLocked || !canParam" />
+                      <template v-if="showsField(rule, 'duration_sec')">
+                        <span class="dim">持续</span>
+                        <input v-model.number="rule.duration_sec" type="number" step="1"
+                               class="input xs short" :aria-label="`规则 ${rule.id} 持续时间`" :disabled="draftLocked || !canParam" />
+                        <span class="dim">秒</span>
+                      </template>
+                      <template v-if="showsField(rule, 'window_sec')">
+                        <span class="dim">窗口</span>
+                        <input v-model.number="rule.window_sec" type="number" step="1"
+                               class="input xs short" :aria-label="`规则 ${rule.id} 时间窗`" :disabled="draftLocked || !canParam" />
+                        <span class="dim">秒</span>
+                      </template>
+                    </template>
+                    <span class="dim">级别</span>
+                    <select v-model.number="rule.level" class="input xs lv" :aria-label="`规则 ${rule.id} 级别`" :disabled="draftLocked || !canParam">
+                      <option :value="0">0</option>
+                      <option :value="1">1</option>
+                      <option :value="2">2</option>
+                      <option :value="3">3</option>
+                    </select>
+                    <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型 -->
+                    <label class="checkbox-control" :title="rule.enabled ? '已启用，点击停用' : '已停用，点击启用'">
+                      <input v-model="rule.enabled" type="checkbox" :true-value="1" :false-value="0"
+                             :aria-label="`启用规则 ${rule.id}`" :disabled="draftLocked || !canParam" />
+                    </label>
+                  </span>
+                </div>
+                <div class="crit-act tiny">
+                  <Icon name="shield" :size="12" /> 动作：{{ critAct(crit) }}（与值班视角同文案，只读）
+                </div>
+                <div class="crit-reading tiny">
+                  <span class="muted">当前读数</span>
+                  <span class="mono" :class="critReading(crit).tone">{{ critReading(crit).now }}</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 代码内保护：guards.py 的阈值不在配置表，单独锁定分组，不混入可编辑卡片 -->
+            <section class="op-group locked">
+              <header class="op-group-head">
+                <h3>代码内保护</h3>
+                <span class="tag plain">锁定 · 只读</span>
+                <span class="tiny muted">resilience/guards.py —— 阈值写死在代码里，防止配置写错导致保护静默失效</span>
+              </header>
+              <div v-for="(label, key) in GUARD_LABEL" :key="key" class="crit-act tiny">
+                <Icon name="shield" :size="12" /> {{ label }} —— 不经过本表，配置改动不影响
+              </div>
+            </section>
+
+            <!-- 保存前 diff：值班视角语言，不写「#7 第2列」 -->
+            <div v-if="pendingDiffs.length" class="diff-box">
+              <p class="tiny"><strong>本次改动 {{ pendingDiffs.length }} 项（保存后值班视角对应判据行会带「已更新」标记）</strong></p>
+              <ul>
+                <li v-for="d in pendingDiffs" :key="d.id" class="tiny">{{ d.text }}</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- ============ 对比所有档位（只读对照，点击格子跳回按档位编辑） ============ -->
+          <div v-else class="table-scroll" tabindex="0" role="region" aria-label="各档位阈值只读对照表，点击格子跳回按档位编辑">
+            <table aria-label="表格：判据行，各档位并排只读对照" class="table cards threshold-table">
+              <thead>
+                <tr>
+                  <th scope="col">判据</th>
+                  <th scope="col">各档位 / 口径阈值（只读对照）</th>
                 </tr>
-                <!-- 二级：判据行。行内格子 = 该判据在各档位/口径下的规则，
-                     一格一条、各自可改；折叠的组不渲染（不是 display:none）。 -->
-                <template v-if="expandedGroups.has(group.key)">
+              </thead>
+              <tbody>
+                <template v-for="group in ruleGroups" :key="group.key">
+                  <tr class="group-head">
+                    <th colspan="2" scope="colgroup">
+                      <span class="group-toggle static">
+                        <span class="g-label">{{ group.label }}</span>
+                        <span class="g-hint">{{ group.hint }}</span>
+                        <span class="spacer"></span>
+                        <span class="g-count mono">{{ group.criteria.length }} 项 / {{ group.count }} 条</span>
+                      </span>
+                    </th>
+                  </tr>
                   <tr v-for="crit in group.criteria" :key="crit.key">
                     <td data-label="判据">
-                      <div class="metric-line small">{{ crit.label }}</div>
-                      <div class="tiny dim mono">#{{ crit.ids }} · {{ crit.metric }} <span v-if="crit.unit">{{ crit.unit }}</span></div>
+                      <div class="metric-line small">{{ critDisplayName(crit) }}</div>
+                      <div class="tiny dim mono">{{ crit.metric }}<span v-if="crit.unit"> · {{ crit.unit }}</span></div>
                     </td>
                     <td data-label="各档位阈值">
                       <div class="cells">
-                        <div v-for="rule in crit.rules" :key="rule.id" class="rule-cell"
-                             :class="{ dirty: isDirty(rule), off: !rule.enabled }">
+                        <button v-for="rule in crit.rules" :key="rule.id" type="button"
+                                class="rule-cell as-btn"
+                                :title="`去编辑该值（${PROFILE_BADGE[profileKey(rule)]}）`"
+                                @click="enterExpertFor(crit.key, TIER_KEYS.includes(profileKey(rule)) ? profileKey(rule) : undefined)">
                           <span class="badge mono" :class="{ active: profileBadgeActive(profileKey(rule)) }">{{ PROFILE_BADGE[profileKey(rule)] }}</span>
-                          <span class="cell-fields">
-                            <input v-if="showsField(rule, 'lower_bound')" v-model.number="rule.lower_bound" type="number" step="0.1"
-                                   class="input xs" :aria-label="`规则 ${rule.id} 下限`" :disabled="draftLocked || !canParam" />
-                            <input v-if="showsField(rule, 'upper_bound')" v-model.number="rule.upper_bound" type="number" step="0.1"
-                                   class="input xs" :aria-label="`规则 ${rule.id} 上限`" :disabled="draftLocked || !canParam" />
-                            <input v-if="showsField(rule, 'duration_sec')" v-model.number="rule.duration_sec" type="number" step="1"
-                                   class="input xs short" :aria-label="`规则 ${rule.id} 持续时长`" :disabled="draftLocked || !canParam" />
-                            <input v-if="showsField(rule, 'window_sec')" v-model.number="rule.window_sec" type="number" step="1"
-                                   class="input xs short" :aria-label="`规则 ${rule.id} 时间窗`" :disabled="draftLocked || !canParam" />
-                          </span>
-                          <select v-model.number="rule.level" class="input xs lv" :aria-label="`规则 ${rule.id} 等级`" :disabled="draftLocked || !canParam">
-                            <option :value="0">0</option>
-                            <option :value="1">1</option>
-                            <option :value="2">2</option>
-                            <option :value="3">3</option>
-                          </select>
-                          <!-- 配置里 enabled 是 0/1（不是 true/false）：用 true-value 保住类型，
-                               否则存回去变成布尔值，`changed` 里会多出一条「1 → true」的假改动 -->
-                          <label class="checkbox-control" :title="rule.enabled ? '已启用，点击停用' : '已停用，点击启用'">
-                            <input v-model="rule.enabled" type="checkbox" :true-value="1" :false-value="0"
-                                   :aria-label="`启用规则 ${rule.id}`" :disabled="draftLocked || !canParam" />
-                          </label>
-                        </div>
+                          <span class="mono tiny dim">#{{ rule.id }}</span>
+                          <span class="cell-text mono">{{ ruleSummary(rule) }}</span>
+                          <span v-if="!rule.enabled" class="tag plain">停用</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
                 </template>
-              </template>
-            </tbody>
-          </table>
-        </div>
-        <p class="tiny dim">
-          保存走 <code class="mono">KitchenConfig</code> 热更新：不重启、不重置去抖计时。三通道保守保护
-          （<code class="mono">resilience/guards.py</code>）的阈值不在本表，写死在代码里，避免「配置写错
-          导致保护静默失效」。
-        </p>
+              </tbody>
+            </table>
+          </div>
+          <p class="tiny dim">
+            保存走 <code class="mono">KitchenConfig</code> 热更新：不重启、不重置去抖计时。三通道保守保护
+            （<code class="mono">resilience/guards.py</code>）的阈值不在本表，写死在代码里——见上方「代码内保护」分组。
+          </p>
         </template>
       </div>
     </section>
@@ -1649,40 +1962,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .warn-text { color: var(--warn); }
 
 .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-/* ---------------------------------------------------------- 静默编辑
-   输入框默认脱成纯数字（mono 加粗、透明边框底色），整张表读起来是一张
-   参数台账；hover 显出边框，focus 进入编辑态。改动的**格子**（.dirty）
-   恢复实体输入框——正在编辑的东西必须看得见。
-   只影响观感：input/select 元素一直在 DOM 里，键盘 Tab、读屏行为不变。 */
-.threshold-table .input.xs {
-  width: 72px;
-  min-height: 32px;
-  padding: 3px 6px;
-  font-size: 12.5px;
-  text-align: right;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  font-family: var(--font-body);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
-}
-.threshold-table .input.xs.short { width: 58px; }
-.threshold-table .input.xs.lv { width: 44px; text-align: center; }@media (hover: hover) {
-  .threshold-table .input.xs:hover { border-color: var(--line); background: var(--surface-1); }
-}
-@media (pointer: coarse) {
-  .threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }
-}
-
-.threshold-table .input.xs:focus {
-  border-color: var(--accent);
-  background: var(--surface-1);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.threshold-table select.input.xs { cursor: pointer; }
+/* 静默编辑输入观感见下方「判据卡与对比表共用」块 */
 
 /* ---------------------------------------------------------- 判据行格子
    行 = 判据，格子 = 该判据在某档位/口径下的规则。档位徽标是格子的「表头」，
@@ -1766,12 +2046,24 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .op-group-head .tag { margin-left: auto; }
 .op-line {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
-  gap: 4px 16px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  gap: 4px 14px;
   padding: 9px 14px;
   border-bottom: 1px solid var(--line);
   align-items: baseline;
   font-size: var(--fs-2);
+}
+.op-name { display: block; margin-bottom: 2px; }
+.op-edit { justify-self: end; }
+.op-updated {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok-ink);
+  padding: 5px 10px;
+  border-radius: var(--radius);
+  background: var(--ok-soft, var(--surface-2));
 }
 .op-line:last-child { border-bottom: none; }
 .op-line.off { opacity: 0.55; }
@@ -1783,6 +2075,151 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .op-now.warn { color: var(--warn-ink); }
 .op-now.danger { color: var(--danger-ink); }
 .op-now.plain { color: var(--muted); font-weight: 400; }
+
+/* ------------------------------------------------ 演示隔离横幅（隔离层） */
+.demo-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 14px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.demo-banner strong { flex: none; font-size: var(--fs-2); }
+
+/* --------------------------------------- 专家骨架：档位筛选 + 判据卡片
+   调试面板复用值班视角的骨架（tier-switch / op-group），只加编辑态。
+   输入框沿用「静默编辑」观感：默认纯数字，hover/focus 显边框。 */
+.expert-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.layout-switch { display: inline-flex; gap: 6px; }
+
+.crit-card {
+  display: grid;
+  gap: 7px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.crit-card:last-child { border-bottom: none; }
+.crit-card.off { opacity: 0.6; }
+/* 入口联动高亮：从值班视角跳进来时短暂描边，定位不靠找 */
+.crit-card.highlight {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.crit-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crit-head strong { font-size: var(--fs-2); }
+.rule-edit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
+.rule-edit.dirty { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-soft); border-radius: var(--radius); }
+.rule-edit.off { opacity: 0.55; }
+.rid { flex: none; min-width: 30px; }
+.cond-parts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cmp {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-1);
+  font-family: var(--font-body);
+}
+.crit-act { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+.crit-reading { display: flex; align-items: baseline; gap: 8px; }
+.crit-reading .mono { font-weight: 600; }
+.crit-reading .mono.ok { color: var(--ok-ink); }
+.crit-reading .mono.warn { color: var(--warn-ink); }
+.crit-reading .mono.danger { color: var(--danger-ink); }
+.crit-reading .mono.plain { color: var(--muted); font-weight: 400; }
+
+/* 判据卡与对比表共用「静默编辑」输入观感 */
+.crit-card .input.xs,
+.threshold-table .input.xs {
+  width: 72px;
+  min-height: 32px;
+  padding: 3px 6px;
+  font-size: 12.5px;
+  text-align: right;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.crit-card .input.xs.short,
+.threshold-table .input.xs.short { width: 58px; }
+.crit-card .input.xs.lv,
+.threshold-table .input.xs.lv { width: 44px; text-align: center; }
+@media (hover: hover) {
+  .crit-card .input.xs:hover,
+  .threshold-table .input.xs:hover { border-color: var(--line); background: var(--surface-1); }
+}
+@media (pointer: coarse) {
+  .crit-card .input.xs:active,
+  .threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }
+}
+.crit-card .input.xs:focus,
+.threshold-table .input.xs:focus {
+  border-color: var(--accent);
+  background: var(--surface-1);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.crit-card select.input.xs { cursor: pointer; }
+
+/* 代码内保护：锁定分组压暗一点，且不给任何可编辑控件 */
+.op-group.locked { opacity: 0.85; }
+
+/* 保存前 diff */
+.diff-box {
+  padding: 10px 14px;
+  border: 1px dashed var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+.diff-box p { margin: 0 0 6px; }
+.diff-box ul { margin: 0; padding: 0 0 0 18px; display: grid; gap: 3px; }
+
+/* 对比视图：格子变成可点的只读按钮 */
+.rule-cell.as-btn {
+  border: 1px solid transparent;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  padding: 3px 8px;
+  margin: 0;
+  border-radius: var(--radius);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+@media (hover: hover) {
+  .rule-cell.as-btn:hover { border-color: var(--line); background: var(--surface-2); }
+}
+@media (pointer: coarse) {
+  .rule-cell.as-btn:active { border-color: var(--line); background: var(--surface-2); }
+}
+.cell-text { white-space: nowrap; }
+.group-toggle.static { cursor: default; }
+
+/* 四层能力表 */
+.layer-intro { margin: 0 0 10px; }
+.layer-table td { font-size: var(--fs-1); }
 
 /* 档位说明 + 切换动作行：文案压住宽度，按钮靠右成组 */
 .tier-meta {
