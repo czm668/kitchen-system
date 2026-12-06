@@ -213,6 +213,19 @@ function readingTone(item) {
 }
 const TONE_CLASS = { danger: 'is-danger', warn: 'is-warn', stale: 'is-stale' }
 
+/**
+ * 判据折叠：8 个读数（含数值、时间戳、可信度、异常色）常显，
+ * 量程条与判据文字默认收起。异常不会因折叠而消失——数值仍着色并带角标。
+ * 展开状态持久保留（不是滚动渐隐），符合「一次展开后别再玩消失」的可用性要求。
+ */
+const showRules = ref(false)
+function readingAlert(item) {
+  const tone = readingTone(item)
+  if (tone === 'danger') return '超阈值'
+  if (tone === 'warn') return '逼近阈值'
+  return ''
+}
+
 /* 读数刷新闪现：值变化的那一格做一次 600ms 呼吸（keyframes 全站共用）。
    5 秒轮询里绝大多数项不变，只有真的动了的那一项会亮一下——
    「哪块数据刚更新」用余光就能扫到。 */
@@ -479,12 +492,15 @@ onBeforeUnmount(() => {
           <span class="panel-sub mono">
             {{ live.overview?.profile ? `档位 ${live.overview.profile}` : '' }}
           </span>
+          <button class="btn ghost sm rule-toggle" type="button"
+                  :aria-expanded="showRules" @click="showRules = !showRules">
+            {{ showRules ? '收起判据' : '展开判据' }}
+          </button>
         </div>
         <div class="panel-body tight">
-          <!-- 读数网格：4 行 × 2 列，值优先排版——标签 11px 在上，读数 24px
-               mono 在下（整页最大的字），量程条与判据行收尾。
-               旧排法把读数塞在行右侧 14px 里，和标签、时间戳抢注意力，
-               「关键读数」四个字里最不关键的反而是读数本身。 -->
+          <!-- 读数网格：4 行 × 2 列。默认每层只到「标签 / 时间 / 可信度 / 数值」，
+               量程条与判据收进同一格的可展开层——8 个数值一个不少，异常靠颜色+角标
+               留在首屏；展开一次后状态保持，不随刷新玩渐隐消失。 -->
           <div class="readings">
             <div v-for="item in keyTelemetry" :key="item.id" class="reading"
                  :class="[TONE_CLASS[readingTone(item)], { flash: flashing.has(item.id) }]">
@@ -496,17 +512,24 @@ onBeforeUnmount(() => {
                 <!-- T16：每个读数带可信度标记（实时/延迟/离线/模拟 + 文字） -->
                 <CredibilityDot :stale="item.stale" />
               </div>
-              <div class="r-value num">{{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em></div>
-              <!-- D2 量程条：契约 §5 规范化为 ThresholdBar（4px/surface-2/scaleX/2px刻线/无动效） -->
-              <ThresholdBar v-if="readingScale(item).tick"
-                            :fill="readingScale(item).fill" :tick="readingScale(item).tick"
-                            :tone="readingTone(item) === 'danger' ? 'danger' : readingTone(item) === 'warn' ? 'warn' : 'ok'"
-                            :over-text="readingTone(item) === 'danger' ? '超阈值' : readingTone(item) === 'warn' ? '逼近阈值' : ''" />
-              <!-- 契约 §4.2：读数区 375px 首屏不可点；趋势链接在窄屏隐藏，读数判据作纯文本 -->
-              <div class="reading-rule">
-                <span class="rule-text">{{ limitText(item) }}</span>
-                <a href="#/environment" class="rule-link" title="查看趋势与采样明细">趋势 →</a>
+              <div class="r-value num">
+                {{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em>
+                <span v-if="readingAlert(item)" class="reading-alert">{{ readingAlert(item) }}</span>
               </div>
+              <Transition name="disclose">
+                <div v-if="showRules" class="reading-extra">
+                  <!-- D2 量程条：契约 §5 规范化为 ThresholdBar（4px/surface-2/scaleX/2px刻线/无动效） -->
+                  <ThresholdBar v-if="readingScale(item).tick"
+                                :fill="readingScale(item).fill" :tick="readingScale(item).tick"
+                                :tone="readingTone(item) === 'danger' ? 'danger' : readingTone(item) === 'warn' ? 'warn' : 'ok'"
+                                :over-text="readingTone(item) === 'danger' ? '超阈值' : readingTone(item) === 'warn' ? '逼近阈值' : ''" />
+                  <!-- 契约 §4.2：读数区 375px 首屏不可点；趋势链接在窄屏隐藏，读数判据作纯文本 -->
+                  <div class="reading-rule">
+                    <span class="rule-text">{{ limitText(item) }}</span>
+                    <a href="#/environment" class="rule-link" title="查看趋势与采样明细">趋势 →</a>
+                  </div>
+                </div>
+              </Transition>
             </div>
           </div>
         </div>
@@ -695,18 +718,39 @@ onBeforeUnmount(() => {
 .mid > .panel { display: flex; flex-direction: column; }
 .mid > .panel > .chan-body { flex: 1; display: flex; }
 .mid .chans { flex: 1; align-items: stretch; }
-/* 读数网格：4 行 × 2 列。值优先竖排：标签 / 大读数 / 量程条 / 判据行。
-   分割线画在单元格上，不用表格是为了让每格内部自由分四层。 */
+/* 读数网格：4 行 × 2 列。默认只到「标签 / 时间 / 可信度 / 数值」四层，
+   量程条与判据进同一格的折叠层。分割线画在单元格上，不用表格。 */
 .readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rule-toggle { margin-left: auto; flex: none; }
 .reading {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 5px;
-  padding: 11px var(--sp-4) 10px;
+  padding: 10px var(--sp-4) 9px;
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   min-width: 0;
+}
+.reading-extra { margin-top: auto; display: grid; gap: 5px; }
+/* 折叠时不丢异常：数值仍着色，旁边保留文字角标（不能只靠颜色）。 */
+.reading-alert {
+  display: inline-block;
+  margin-left: 7px;
+  font-size: var(--fs-1);
+  font-weight: 600;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+.reading.is-warn .reading-alert { color: var(--warn-ink); }
+.reading.is-danger .reading-alert { color: var(--danger-ink); }
+.disclose-enter-active,
+.disclose-leave-active { transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out); }
+.disclose-enter-from,
+.disclose-leave-to { opacity: 0; transform: translateY(-4px); }
+@media (prefers-reduced-motion: reduce) {
+  .disclose-enter-active,
+  .disclose-leave-active { transition: none; }
 }
 .reading:nth-child(2n) { border-right: none; }
 .reading:nth-last-child(-n + 2) { border-bottom: none; }
