@@ -30,8 +30,13 @@
 
 ```bat
 :: 1) 起服务（生产口径：落库 + 定时任务 + 局域网可见）
+:: --broker 是「数据源开关」：带上 = 订阅真机 MQTT 帧并自动关闭内置仿真采样；
+:: 不带 = 纯仿真演示模式（每秒补一帧 drivers/sensors.py 的 P0 基线，
+:: freezer -18 / sample 5 / fridge 4 是占位值不是真实读数——2026-12-06 事故口径）。
+:: 运行期也可在「环境与设备」页顶部的数据源开关切换（进审计链）。
 python -m kitchen.api.server --host 0.0.0.0 --port 8848 ^
     --var var/api --db var/runtime.db --schedule ^
+    --broker 127.0.0.1:1883 ^
     --secret <32+位随机串>
 
 :: 2) 每日备份（任务计划程序挂一条 02:00 的任务，或手动）

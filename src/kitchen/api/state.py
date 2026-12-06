@@ -673,21 +673,44 @@ class AppState:
             self.recorder = None
 
     def _loop(self) -> None:
-        interval = max(0.05, float(self.config.tick_interval))
         # 先等一个间隔再采第一帧：接真 broker 时 tick_interval 被推到 3600s
         # 以关闭假采样，但原实现第一帧立即执行——启动瞬间就会打一帧
         # demo 剧情帧进真机帧流（2026-12-05 实测：剧情帧 gas_level=0.78 →
         # 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦）。演示模式
         # 只晚一个间隔（默认 1s）出第一帧，无感知差异。
-        self._stop.wait(interval)
+        self._stop.wait(max(0.05, float(self.config.tick_interval)))
         while not self._stop.is_set():
             started = time.monotonic()
+            # 每轮重读间隔：数据源开关（/api/demo/sampling）允许运行时在
+            # 真机帧模式（3600s ≈ 不触发）与仿真演示模式（1s）之间切换
+            interval = max(0.05, float(self.config.tick_interval))
             try:
                 self.tick()
             except Exception:  # noqa: BLE001 - 线程里抛异常会静默死掉，必须兜住
                 log.exception("采样线程异常（继续下一帧）")
             spent = time.monotonic() - started
             self._stop.wait(max(0.0, interval - spent))
+
+    @property
+    def demo_sampling_enabled(self) -> bool:
+        """内置仿真采样是否在跑（真机模式把 tick_interval 推到 3600s ≈ 不触发）。"""
+        return float(self.config.tick_interval) < 3600.0
+
+    def set_demo_sampling(self, enabled: bool) -> dict[str, Any]:
+        """运行时切换内置仿真采样（页面数据源开关）。
+
+        - 开（sim）：没有真机帧时自动补仿真基线帧，纯仿真演示用；
+        - 关（mqtt）：不再补仿真帧，页面只显示设备实际上报的字段，防污染数据。
+
+        与 MQTT 网关无关：真机帧到达时网关直接调 `tick(metrics=frame)`，
+        本开关只控制「没帧时是否自动造帧」。
+        """
+        with self._lock:
+            self.config.tick_interval = 1.0 if enabled else 3600.0
+            return {
+                "tick_interval": float(self.config.tick_interval),
+                "mode": "sim" if enabled else "mqtt",
+            }
 
     def tick(self, metrics: Mapping[str, float] | None = None) -> StepResult:
         """推进一帧。`metrics` 为空时用仿真档位采样（演示/联调用的就是这条路）。

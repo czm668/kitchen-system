@@ -1064,6 +1064,31 @@ def inject_signal(state, session: Session, params, body) -> dict[str, Any]:
     }
 
 
+def toggle_demo_sampling(state, session: Session, params, body) -> dict[str, Any]:
+    """数据源开关（2026-12-06「假数据」事故）：防污染真机数据。
+
+    - `enabled=false`（真机模式）：停掉内置仿真采样，页面只显示设备实际上报
+      的字段；**任何时候都允许关**——防污染优先于演示开关。
+    - `enabled=true`（仿真模式）：恢复仿真基线帧流；需要演示写入已启用
+      （`--demo`/`--time-scale` 启动），避免真机口径的服务被悄悄造出假数据。
+
+    切换动作进审计链（`demo.sampling`），谁切的、什么时候切的都可追溯。
+    """
+    require(session.role, "channel.trip")
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled 必须是布尔值")
+    if enabled and not state.demo_enabled:
+        raise PermissionDenied("演示写入已关闭；仿真基线帧仅限显式启用的演示环境")
+    before = {"mode": "sim" if state.demo_sampling_enabled else "mqtt"}
+    result = state.set_demo_sampling(enabled)
+    _audit(state, session, "demo.sampling", target="telemetry",
+           before=before, after=result, detail="切换数据源：仿真基线帧开关")
+    # 不 emit "inject"：那会点亮顶栏「模拟信号」徽标，与当前数据源口径
+    # （mqtt=真机帧）自相矛盾；本开关已进审计链，前端有自己的状态 pill。
+    return result
+
+
 # --------------------------------------------------------------------- 路由表
 ACTIONS: dict[str, Any] = {
     "order.place": place_order,
@@ -1098,6 +1123,7 @@ ACTIONS: dict[str, Any] = {
     "queue.flush": flush_queue,
     "demo.seed_orders": seed_orders,
     "demo.inject": inject_signal,
+    "demo.sampling": toggle_demo_sampling,
 }
 
 

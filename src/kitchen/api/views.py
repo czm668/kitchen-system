@@ -28,8 +28,8 @@ from ..staff.models import MORNING_TEMP_LIMIT_C
 
 __all__ = [
     "audit_view", "batch_view", "certificate_view", "cooking_view", "db_history_view",
-    "db_stats_view", "dish_view", "gantt_view", "interlock_view", "kpi_view",
-    "meta_view", "morning_view", "order_view", "param_view", "recipe_view",
+    "db_stats_view", "demo_sampling_view", "dish_view", "gantt_view", "interlock_view",
+    "kpi_view", "meta_view", "morning_view", "order_view", "param_view", "recipe_view",
     "scheduler_view", "staff_view", "station_view", "telemetry_view", "ticket_view",
     "events_view",
 ]
@@ -715,6 +715,20 @@ def _percentile(sorted_rows: Sequence[float], q: float) -> float:
 
 
 # --------------------------------------------------------------------- 参数
+def demo_sampling_view(state, query: dict[str, Any]) -> dict[str, Any]:
+    """数据源口径（2026-12-06「假数据」事故）：页面开关的状态源。
+
+    - `mqtt`：只走真机帧（内置仿真采样已停），缺字段如实缺省；
+    - `sim`：没有真机帧时自动补仿真基线帧（纯仿真演示用）。
+    """
+    interval = float(state.config.tick_interval)
+    return {
+        "mode": "mqtt" if interval >= 3600.0 else "sim",
+        "tick_interval": interval,
+        "demo_enabled": bool(getattr(state, "demo_enabled", False)),
+    }
+
+
 def param_view(state, query: dict[str, Any]) -> dict[str, Any]:
     """阈值配置页。**每行带来源与生效值**，改过的会被审计记下来。"""
     config = state.runtime.config

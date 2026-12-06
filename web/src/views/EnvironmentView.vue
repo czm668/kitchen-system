@@ -27,7 +27,8 @@ import { api } from '../api/client'
 import { live, telemetry, trippedGuards } from '../stores/live'
 import { chartTheme, hexA, lineSeries } from '../utils/chart'
 import { METRIC_GROUP, fmt, fmtTime, CHANNEL_STATE, describe } from '../utils/format'
-import { toastError } from '../composables/useToast'
+import { can } from '../stores/auth'
+import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
 import StateBlock from '../components/StateBlock.vue'
 
@@ -38,6 +39,9 @@ const loading = ref(true)
 const points = ref(180)
 const loaded = ref(false)
 const error = ref('')
+// 数据源口径（2026-12-06「假数据」事故）：mqtt=只走真机帧，sim=仿真基线帧
+const sourceInfo = ref(null)
+const sourceBusy = ref(false)
 const scope = createRequestScope()
 let inFlight = null
 let reloadQueued = false
@@ -165,15 +169,17 @@ function load() {
   const requestedPoints = points.value
   const pending = (async () => {
     try {
-      const [tel, param, lock] = await Promise.all([
+      const [tel, param, lock, source] = await Promise.all([
         api.get(`/api/telemetry?points=${requestedPoints}`),
         api.get('/api/params'),
         api.get('/api/interlock'),
+        api.get('/api/demo/sampling'),
       ])
       if (!scope.isCurrent(token)) return
       series.value = tel.series || {}
       params.value = param
       interlock.value = lock
+      sourceInfo.value = source
       loaded.value = true
       error.value = ''
     } catch (err) {
@@ -193,6 +199,25 @@ function load() {
       load()
     }
   })
+}
+
+/** 数据源切换：切到真机（关仿真）任何时候都允许；切回仿真需后端以演示口径启动。 */
+async function toggleSource() {
+  if (sourceBusy.value) return
+  const toSim = sourceInfo.value?.mode === 'mqtt'
+  if (toSim && !confirm('切到仿真模式后，页面将显示自动生成的演示基线（不是真实读数）。确认切换？')) return
+  sourceBusy.value = true
+  try {
+    const result = await api.post('/api/demo/sampling', { enabled: toSim })
+    sourceInfo.value = { mode: result.mode, tick_interval: result.tick_interval,
+      demo_enabled: sourceInfo.value?.demo_enabled }
+    toastOk(toSim ? '已切到仿真演示帧（数据非真实读数）' : '已切到真机 MQTT 帧（仿真采样已停）')
+    load()
+  } catch (err) {
+    toastError(err, '数据源切换失败')
+  } finally {
+    sourceBusy.value = false
+  }
 }
 
 function reload() {
@@ -228,6 +253,24 @@ onBeforeUnmount(() => {
       <button class="btn sm" type="button" @click="load">重试</button>
     </StateBlock>
     <template v-else>
+    <!-- 数据源口径（2026-12-06「假数据」事故）：页面开关，防真机数据被仿真基线污染 -->
+    <div class="panel">
+      <div class="panel-body row" style="align-items:center; gap:8px; flex-wrap:wrap">
+        <span class="tag" :class="sourceInfo?.mode === 'mqtt' ? 'ok' : 'warn'">
+          数据源 · {{ sourceInfo?.mode === 'mqtt' ? '真机 MQTT 帧' : '仿真基线（非真实读数）' }}
+        </span>
+        <span class="tiny muted">
+          {{ sourceInfo?.mode === 'mqtt'
+            ? '只显示设备实际上报的字段，未接硬件如实缺省；仿真采样已停'
+            : '无真机帧时自动补演示基线帧，页面数值不是真实传感器读数' }}
+        </span>
+        <span class="spacer"></span>
+        <button v-if="can('channel.trip')" class="btn ghost sm" type="button"
+                :disabled="sourceBusy" @click="toggleSource">
+          {{ sourceInfo?.mode === 'mqtt' ? '切到仿真演示帧' : '切回真机帧（停仿真）' }}
+        </button>
+      </div>
+    </div>
     <div v-if="error" class="panel"><div class="panel-body tiny warn-text">
       刷新失败，当前显示上次成功数据：{{ error }}
     </div></div>

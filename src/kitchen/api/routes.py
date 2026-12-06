@@ -287,6 +287,12 @@ class Router:
                  self._action("demo.seed_orders"), permission="order.write")
         self.add("POST", "/api/demo/inject",
                  self._action("demo.inject"), permission="channel.trip")
+        # 数据源开关：GET 看口径（mqtt=只走真机帧 / sim=仿真基线帧），
+        # POST 切换。关（真机模式）不要求 demo_enabled，防止真机数据被污染。
+        self.add("GET", "/api/demo/sampling", self._view("demo_sampling_view"),
+                 permission="channel.trip")
+        self.add("POST", "/api/demo/sampling",
+                 self._action("demo.sampling"), permission="channel.trip")
 
         # ---------------- 审计
         self.add("GET", "/api/audit", self._view("audit_view"),
