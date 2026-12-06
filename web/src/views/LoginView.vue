@@ -110,7 +110,6 @@ onMounted(() => {
 
 <template>
   <div class="login-page" :class="{ 'is-demo': IS_DEMO }">
-    <div v-if="IS_DEMO" class="demo-watermark" aria-hidden="true">演示环境 · 非生产</div>
     <!-- ---------------------------------------------------------- 品牌墙（班次交接单） -->
     <aside class="brand-panel">
       <div class="bp-main">
@@ -154,11 +153,7 @@ onMounted(() => {
       </button>
 
       <div class="form-inner">
-        <p v-if="IS_DEMO" class="demo-banner" role="note">
-          <Icon name="alert" :size="15" />
-          演示环境 · 数据与凭证不得用于真实门店
-        </p>
-        <p v-else class="env-label">生产控制台</p>
+        <p class="env-label">生产控制台</p>
         <div class="fp-head">
           <h1>登录</h1>
           <p class="muted">使用账号与口令进入控制台</p>
@@ -207,8 +202,8 @@ onMounted(() => {
 
         <div v-if="IS_DEMO" class="demo">
           <div class="demo-head">
-            <span class="demo-title">演示账号（仅限本演示环境）</span>
-            <span class="tiny hint">点一行填入</span>
+            <span class="demo-title">账号（点一行填入）</span>
+            <span class="tiny hint">现场快速登录</span>
           </div>
           <div class="demo-list">
             <button
@@ -242,22 +237,6 @@ onMounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
   background: var(--bg);
-}
-
-/* 仅演示构建出现；低对比平铺不妨碍操作，但截图仍可辨识环境。 */
-.demo-watermark {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  color: rgba(180, 83, 9, 0.09);
-  font-size: clamp(48px, 9vw, 132px);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  transform: rotate(-24deg);
-  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------ 品牌墙 */
@@ -399,33 +378,12 @@ onMounted(() => {
 @media (pointer: coarse) {
   .theme-toggle:active { color: var(--text); border-color: var(--line); }
 }
-
-
-.demo-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 20px;
-  padding: 10px 12px;
-  border: 1px solid #d97706;
-  border-radius: 9px;
-  background: #fff7ed;
-  color: #9a3412;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
-}
 .env-label {
   margin: 0 0 18px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
-}
-:root[data-theme="dark"] .demo-banner {
-  background: #431407;
-  color: #fed7aa;
-  border-color: #c2410c;
 }
 
 .fp-head { margin-bottom: 26px; }

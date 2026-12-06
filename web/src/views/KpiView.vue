@@ -103,6 +103,9 @@ const chainActionLabel = computed(() => {
 })
 const shownEvents = computed(() => live.events.filter((ev) => {
   if (ev.kind === 'hello' || ev.kind === 'bye') return false
+  // sched-* 是后台定时任务（留样/凭证扫描）的内部心跳，只负责驱动各页刷新，
+  // 不是「事件处置」——放进留痕列表只会让人看不懂。
+  if (String(ev.kind).startsWith('sched-')) return false
   if (eventFilter.value === 'safety') return ['guard', 'channel', 'ticket', 'fault-escalate'].includes(ev.kind)
   if (eventFilter.value === 'pending') return ['guard', 'rule', 'channel', 'ticket', 'fault-escalate'].includes(ev.kind)
   return true
@@ -238,8 +241,8 @@ let inFlight = null
 
 
 /**
- * 契约 §10 T9：8 个读数按 guard 优先级取 3 进首屏（燃气突变 > 超温 > 长时无人），
- * 其余 5 个进环境页。首屏的 3 个是「结论的佐证」，不是并列事实。
+ * 8 个读数全部进首屏（4×2 网格），guard 相关读数排最前（燃气突变 > 超温 > 长时无人）。
+ * 信息不全的「关键读数」不如改叫读数——值班第一屏要一眼看到所有探头。
  */
 const KEY_METRICS = ['gas_level', 'hood_temp', 'fridge_temp', 'freezer_temp',
   'sterilize_temp', 'sample_temp', 'sct_current', 't']
@@ -248,10 +251,10 @@ const GUARD_PRIORITY = ['gas_level', 'hood_temp', 't']  // 燃气 > 超温 > 长
 const keyTelemetry = computed(() => {
   const map = Object.fromEntries(telemetry.value.map((item) => [item.id, item]))
   const all = KEY_METRICS.map((id) => map[id]).filter(Boolean)
-  // 优先取受保护读数，不足 3 个用其余补齐
+  // 受保护读数排前，其余按固定顺序补齐——有数据的全展示，不截断
   const prioritized = GUARD_PRIORITY.map((id) => map[id]).filter(Boolean)
   const rest = all.filter((item) => !GUARD_PRIORITY.includes(item.id))
-  return [...prioritized, ...rest].slice(0, 3)
+  return [...prioritized, ...rest]
 })
 
 /** 全部读数（非首屏，供下方折叠区/环境页用） */
@@ -415,10 +418,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="stack overview">
-    <div v-if="demoEnabled" class="demo-watermark" role="note">
-      <span class="tag warn">演示环境</span>
-      <span>数据与事件可能为模拟，不得作为真实生产凭证</span>
-    </div>
     <!-- 契约 §4.2：SafetyBand 首屏结论带。无事态无主按钮；有事态 4 节点因果链。 -->
     <SafetyBand
       :tone="safety.tone"
@@ -650,7 +649,6 @@ onBeforeUnmount(() => {
   .ledger > * { flex: 1 1 42%; }
   .ledger > *:nth-child(odd) { padding-left: 0; border-left: none; }
 }
-.demo-watermark { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--warn-ink); font-size: var(--fs-1); }
 .channel-facts { margin: 4px 0; display: grid; gap: 7px; font-size: var(--fs-1); }
 .channel-facts > div { display: grid; gap: 3px; }
 .channel-facts dt { color: var(--muted); font-size: var(--fs-1); }

@@ -36,7 +36,6 @@ import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmt, fmtInt } from '../utils/format'
 import { createRequestScope } from '../utils/requestScope'
 
-const tab = ref('morning')
 const batches = ref([])
 const suppliers = ref([])
 const ingredientBatches = ref([])
@@ -134,6 +133,22 @@ const TABS = [
   { key: 'staff', label: '人员资质' },
   { key: 'batches', label: '批次与溯源' },
 ]
+
+/** 页签支持深链：#/compliance?tab=batches 直达（App 路由只取 ? 前的路径部分）。
+ *  replaceState 只改地址栏不推历史、不触发 hashchange——切页签是页内状态，
+ *  不该让 App 路由层跟着抖一遍。 */
+const TAB_KEYS = TABS.map((item) => item.key)
+function tabFromHash() {
+  const query = (window.location.hash || '').split('?')[1] || ''
+  const key = new URLSearchParams(query).get('tab')
+  return TAB_KEYS.includes(key) ? key : 'morning'
+}
+const tab = ref(tabFromHash())
+function selectTab(key) {
+  tab.value = key
+  const [path] = (window.location.hash || '#/compliance').split('?')
+  window.history.replaceState(null, '', `${path}?tab=${key}`)
+}
 
 const leads = computed(() => staff.value.filter((person) =>
   (person.qualifications || []).some((q) => String(q).includes('组长')) &&
@@ -424,7 +439,7 @@ onBeforeUnmount(() => scope.invalidate())
           <button
             v-for="item in TABS" :key="item.key" type="button"
             class="seg-btn" :class="{ active: tab === item.key }"
-            @click="tab = item.key"
+            @click="selectTab(item.key)"
           >{{ item.label }}</button>
         </div>
         <div class="row">

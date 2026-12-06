@@ -85,7 +85,8 @@ const NAV_GROUPS = ROUTES.reduce((acc, item) => {
 }, [])
 
 const DEFAULT_ROUTE = ROUTES[0]
-const activePath = ref(window.location.hash || DEFAULT_ROUTE.path)
+// 路由路径不含 query；页内页签深链（?tab=…）只进 URL 不进匹配（见 onHashChange）。
+const activePath = ref((window.location.hash || DEFAULT_ROUTE.path).split('?')[0])
 const booting = ref(true)
 
 /**
@@ -276,7 +277,10 @@ function onHashChange() {
   // startViewTransition 的 update 回调可能被无限推迟——状态更新写在回调里
   // 就会出现「hash 变了视图不切 / 整页空白无响应，刷新才恢复」（2026-12-05/06
   // 预览面板两度实踩）。功能正确性绝不依赖动画；动画只保留给主题切换。
-  activePath.value = raw.startsWith('#/') ? raw : DEFAULT_ROUTE.path
+  // query 部分（如 `#/compliance?tab=batches`，页内页签深链）不参与路由匹配。
+  activePath.value = raw.startsWith('#/')
+    ? (raw.split('?')[0] || DEFAULT_ROUTE.path)
+    : DEFAULT_ROUTE.path
 }
 
 function onBeforeUnload(event) {

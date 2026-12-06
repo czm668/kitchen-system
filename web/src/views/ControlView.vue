@@ -815,13 +815,10 @@ const operatorLines = computed(() => {
 })
 
 /* ------------------------------------------------------------ 专家视图骨架
- * 调试面板不是另一张表，它是值班视角加上编辑态：
- * - 档位是主筛选（顶部切换器，不再是横向并排格子），判据行是主单元；
- * - 判据名（critDisplayName）、分组（ruleGroups）、动作文案（OPERATOR_SENTENCE）
- *   全部与值班视角同源同文案，不另起名字；
- * - 「对比所有档位」降为只读对照的附加能力，点击格子跳回按档位编辑。
+ * 调试面板 = 值班视角 + 编辑态：档位是主筛选（顶部切换器），判据行是主单元；
+ * 判据名（critDisplayName）、分组（ruleGroups）、动作文案（OPERATOR_SENTENCE）
+ * 全部与值班视角同源同文案，不另起名字。
  */
-const expertLayout = ref('tier') // 'tier' 按档位编辑（默认） | 'compare' 对比所有档位
 const editTier = ref('')
 const highlightCrit = ref('')
 let highlightTimer = null
@@ -904,9 +901,8 @@ function critReading(crit) {
   return { now, tone }
 }
 
-/** 从值班视角/对比视图带上下文进入：定位到该档位 + 该判据 + 高亮滚动。 */
+/** 从值班视角带上下文进入：定位到该档位 + 该判据 + 高亮滚动。 */
 function enterExpertFor(critKey, tier) {
-  expertLayout.value = 'tier'
   if (TIER_KEYS.includes(tier)) editTier.value = tier
   else if (!TIER_KEYS.includes(editTier.value)) editTier.value = viewedTier.value
   highlightCrit.value = critKey
@@ -962,20 +958,6 @@ const pendingDiffs = computed(() => dirtyRows.value.map((row) => {
 
 /** 保存成功后的值班视角反馈：critKey → diff 摘要（与 pendingDiffs 同一份语言）。 */
 const recentUpdates = ref({})
-
-/** 对比视图的只读格子文案。 */
-function ruleSummary(rule) {
-  const u = unitOf(rule.metric)
-  const parts = []
-  if (rule.kind === 'range') {
-    parts.push(`${rule.lower_bound ?? '—'} ~ ${rule.upper_bound ?? '—'}${u}`)
-  } else {
-    if (rule.upper_bound != null) parts.push(`${KIND_COMPARATOR[rule.kind] || '≥'} ${rule.upper_bound}${u}`)
-    if (rule.duration_sec != null) parts.push(`持续 ${rule.duration_sec} 秒`)
-    if (rule.window_sec != null) parts.push(`窗口 ${rule.window_sec} 秒`)
-  }
-  return parts.join(' · ') || '—'
-}
 
 /** 分组结论标题（方案三）：「冷链 · 正常运行」而不是「6 项 / 12 条」。
  *  结论永远描述系统此刻的状态——按生效档位算，不随查看的 Tab 变。 */
@@ -1248,16 +1230,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   </StateBlock>
 
   <div v-else class="stack">
-    <!-- ------------------------------------ 演示隔离横幅（隔离层，常驻） -->
-    <div v-if="demoEnabled" class="demo-banner" role="status">
-      <Icon name="alert" :size="14" />
-      <strong>演示模式</strong>
-      <span class="tiny">
-        虚拟时钟 ×{{ params?.demo_map?.time_scale ?? 1 }} · demo 口径阈值生效中 ·
-        真实部署口径未被触达（加速 / 断网 / 注入只作用于演示层）
-      </span>
-    </div>
-
     <!-- ---------------------------------------------------------- 三通道 -->
     <section class="panel">
       <div class="panel-head">
@@ -1438,37 +1410,40 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
         </div>
       </section>
       </div>
-    </details>
 
-    <!-- ----------------------------- 演示值 ↔ 真实值（仅专家模式） -->
-    <details v-if="shownExpert && demoEnabled && params?.demo_map" class="panel secondary">
-      <summary>演示阈值 ↔ 真实值（答辩核对用）</summary>
-      <div class="panel-body">
-        <table aria-label="表格：判据项、设计值、当前生效、说明" class="table cards">
-          <thead>
-            <tr>
-              <th scope="col">判据项</th>
-              <th scope="col" class="num">设计值</th>
-              <th scope="col" class="num">当前生效</th>
-              <th scope="col">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in params.demo_map.rows" :key="row.item">
-              <td data-label="判据项">{{ row.item }}</td>
-              <td data-label="设计值" class="num mono">{{ row.real_text }}</td>
-              <td data-label="当前生效" class="num mono" :class="{ 'warn-text': row.effective_sec !== row.real_sec }">
-                {{ row.effective_text }}
-              </td>
-              <td data-label="说明" class="tiny muted">{{ row.note }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="params.demo_map.hard_rule" class="tiny dim pre-wrap">
-          {{ params.demo_map.hard_rule }}
-        </p>
-        <p class="tiny dim">当前加速 ×{{ params.demo_map.time_scale }}：{{ params.demo_map.scale_note }}</p>
-      </div>
+      <section v-if="demoEnabled && params?.demo_map" class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">演示阈值 ↔ 真实值</div>
+            <div class="panel-sub">当前加速 ×{{ params.demo_map.time_scale }}：{{ params.demo_map.scale_note }}</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <table aria-label="表格：判据项、设计值、当前生效、说明" class="table cards">
+            <thead>
+              <tr>
+                <th scope="col">判据项</th>
+                <th scope="col" class="num">设计值</th>
+                <th scope="col" class="num">当前生效</th>
+                <th scope="col">说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in params.demo_map.rows" :key="row.item">
+                <td data-label="判据项">{{ row.item }}</td>
+                <td data-label="设计值" class="num mono">{{ row.real_text }}</td>
+                <td data-label="当前生效" class="num mono" :class="{ 'warn-text': row.effective_sec !== row.real_sec }">
+                  {{ row.effective_text }}
+                </td>
+                <td data-label="说明" class="tiny muted">{{ row.note }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="params.demo_map.hard_rule" class="tiny dim pre-wrap">
+            {{ params.demo_map.hard_rule }}
+          </p>
+        </div>
+      </section>
     </details>
 
     <!-- ------------------------------------------------------ 阈值配置 -->
@@ -1478,7 +1453,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
           <div class="panel-title">阈值配置</div>
           <div v-if="shownExpert" class="panel-sub">
             来源 {{ params?.source }} · 版本 v{{ params?.version }} · 当前档位 {{ params?.profile }}
-            · 调试面板 = 值班视角 + 编辑态：档位为主筛选、判据行为主单元，判据名 / 分组 / 动作同文案
             <span v-if="params?.degraded" class="tag danger">配置降级</span>
           </div>
           <div v-else class="panel-sub">
@@ -1580,21 +1554,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
           <p v-if="!canParam" class="tiny warn-text">当前角色只读，无法修改阈值。</p>
 
           <div class="expert-bar">
-            <div class="layout-switch" role="tablist" aria-label="调试面板视图">
-              <button type="button" class="btn sm" :class="expertLayout === 'tier' ? 'primary' : 'ghost'"
-                      :aria-selected="expertLayout === 'tier' ? 'true' : 'false'"
-                      @click="expertLayout = 'tier'">按档位编辑</button>
-              <button type="button" class="btn sm" :class="expertLayout === 'compare' ? 'primary' : 'ghost'"
-                      :aria-selected="expertLayout === 'compare' ? 'true' : 'false'"
-                      @click="expertLayout = 'compare'">对比所有档位</button>
-            </div>
-            <span class="spacer"></span>
             <span v-if="dirtyRows.length" class="tag warn">{{ dirtyRows.length }} 项未保存改动</span>
+            <span class="spacer"></span>
             <span class="tiny dim">只读保护项 {{ guardCount }} 项（代码内锁定）</span>
           </div>
 
-          <!-- ============ 按档位编辑（默认）：档位是主筛选，判据行是主单元 ============ -->
-          <div v-if="expertLayout === 'tier'" class="operator-console">
+          <!-- ============ 按档位编辑：档位是主筛选，判据行是主单元 ============ -->
+          <div class="operator-console">
             <div class="tier-switch" role="tablist" aria-label="选择正在编辑的档位">
               <button v-for="tab in TIER_TABS" :key="tab.key" type="button" role="tab"
                       class="tier-tab" :class="{ on: editingTier === tab.key }"
@@ -1704,55 +1670,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
               </ul>
             </div>
           </div>
-
-          <!-- ============ 对比所有档位（只读对照，点击格子跳回按档位编辑） ============ -->
-          <div v-else class="table-scroll" tabindex="0" role="region" aria-label="各档位阈值只读对照表，点击格子跳回按档位编辑">
-            <table aria-label="表格：判据行，各档位并排只读对照" class="table cards threshold-table">
-              <thead>
-                <tr>
-                  <th scope="col">判据</th>
-                  <th scope="col">各档位 / 口径阈值（只读对照）</th>
-                </tr>
-              </thead>
-              <tbody>
-                <template v-for="group in ruleGroups" :key="group.key">
-                  <tr class="group-head">
-                    <th colspan="2" scope="colgroup">
-                      <span class="group-toggle static">
-                        <span class="g-label">{{ group.label }}</span>
-                        <span class="g-hint">{{ group.hint }}</span>
-                        <span class="spacer"></span>
-                        <span class="g-count mono">{{ group.criteria.length }} 项 / {{ group.count }} 条</span>
-                      </span>
-                    </th>
-                  </tr>
-                  <tr v-for="crit in group.criteria" :key="crit.key">
-                    <td data-label="判据">
-                      <div class="metric-line small">{{ critDisplayName(crit) }}</div>
-                      <div class="tiny dim mono">{{ crit.metric }}<span v-if="crit.unit"> · {{ crit.unit }}</span></div>
-                    </td>
-                    <td data-label="各档位阈值">
-                      <div class="cells">
-                        <button v-for="rule in crit.rules" :key="rule.id" type="button"
-                                class="rule-cell as-btn"
-                                :title="`去编辑该值（${PROFILE_BADGE[profileKey(rule)]}）`"
-                                @click="enterExpertFor(crit.key, TIER_KEYS.includes(profileKey(rule)) ? profileKey(rule) : undefined)">
-                          <span class="badge mono" :class="{ active: profileBadgeActive(profileKey(rule)) }">{{ PROFILE_BADGE[profileKey(rule)] }}</span>
-                          <span class="mono tiny dim">#{{ rule.id }}</span>
-                          <span class="cell-text mono">{{ ruleSummary(rule) }}</span>
-                          <span v-if="!rule.enabled" class="tag plain">停用</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                </template>
-              </tbody>
-            </table>
-          </div>
-          <p class="tiny dim">
-            保存走 <code class="mono">KitchenConfig</code> 热更新：不重启、不重置去抖计时。三通道保守保护
-            （<code class="mono">resilience/guards.py</code>）的阈值不在本表，写死在代码里——见上方「代码内保护」分组。
-          </p>
         </template>
       </div>
     </section>
@@ -2052,19 +1969,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .op-now.danger { color: var(--danger-ink); }
 .op-now.plain { color: var(--muted); font-weight: 400; }
 
-/* ------------------------------------------------ 演示隔离横幅（隔离层） */
-.demo-banner {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 14px;
-  border: 1px solid var(--warn);
-  border-radius: var(--radius);
-  background: var(--warn-soft);
-  color: var(--warn-ink);
-}
-.demo-banner strong { flex: none; font-size: var(--fs-2); }
-
 /* --------------------------------------- 专家骨架：档位筛选 + 判据卡片
    调试面板复用值班视角的骨架（tier-switch / op-group），只加编辑态。
    输入框沿用「静默编辑」观感：默认纯数字，hover/focus 显边框。 */
@@ -2074,8 +1978,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   gap: 10px;
   flex-wrap: wrap;
 }
-.layout-switch { display: inline-flex; gap: 6px; }
-
 .crit-card {
   display: grid;
   gap: 7px;
@@ -2171,26 +2073,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .diff-box p { margin: 0 0 6px; }
 .diff-box ul { margin: 0; padding: 0 0 0 18px; display: grid; gap: 3px; }
 
-/* 对比视图：格子变成可点的只读按钮 */
-.rule-cell.as-btn {
-  border: 1px solid transparent;
-  background: none;
-  cursor: pointer;
-  font: inherit;
-  color: var(--text);
-  text-align: left;
-  padding: 3px 8px;
-  margin: 0;
-  border-radius: var(--radius);
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
-}
-@media (hover: hover) {
-  .rule-cell.as-btn:hover { border-color: var(--line); background: var(--surface-2); }
-}
-@media (pointer: coarse) {
-  .rule-cell.as-btn:active { border-color: var(--line); background: var(--surface-2); }
-}
-.cell-text { white-space: nowrap; }
 .group-toggle.static { cursor: default; }
 
 /* 档位说明 + 切换动作行：文案压住宽度，按钮靠右成组 */
