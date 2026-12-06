@@ -442,31 +442,40 @@ onBeforeUnmount(() => {
           <span class="panel-sub mono">{{ counts.busy_stations ?? 0 }}/{{ counts.stations ?? 0 }} 工位占用 · {{ relayChannels.find(ch => ch.name === 'CH3')?.state === 'normal' ? 'CH3 已复位' : 'CH3 禁止上电' }}</span>
         </div>
         <div class="panel-body chan-body">
+          <!-- 三条通道竖排成「值班清单」：右侧读数 4 行，左侧也用 3 行填满，
+               两边高度自然接近，不再靠 stretch 把短卡片拉出一大截空白。 -->
           <div class="chans">
             <div v-for="ch in relayChannels" :key="ch.name" class="chan" :class="ch.state">
-              <div class="chan-top"><span class="mono chan-name">{{ ch.name }}</span><span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span></div>
-              <div class="chan-label">{{ ch.label }}</div>
-              <p class="channel-reason">{{ channelReason(ch) }}</p>
-              <div class="channel-meta">
-                <span class="source-state" :class="{ danger: Object.keys(ch.sources).length }">{{ channelSourceText(ch) }}</span>
-                <span v-if="channelTicket(ch)" class="related-ticket">关联 #{{ channelTicket(ch).id }}</span>
+              <div class="chan-main">
+                <div class="chan-top">
+                  <span class="mono chan-name">{{ ch.name }}</span>
+                  <span class="chan-label">{{ ch.label }}</span>
+                  <span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span>
+                </div>
+                <p class="channel-reason">{{ channelReason(ch) }}</p>
+                <div class="channel-meta">
+                  <span class="source-state" :class="{ danger: Object.keys(ch.sources).length }">{{ channelSourceText(ch) }}</span>
+                  <span v-if="channelTicket(ch)" class="related-ticket">关联 #{{ channelTicket(ch).id }}</span>
+                </div>
+                <div v-if="Object.keys(ch.sources).length" class="sources">
+                  <span v-for="(level, name) in ch.sources" :key="name" class="src mono">{{ name }}·P{{ level }}</span>
+                </div>
+                <details v-if="ch.state !== 'normal'" class="channel-detail">
+                  <summary>状态记录</summary>
+                  <dl class="channel-facts">
+                    <div><dt>最近事件</dt><dd>{{ channelEvent(ch) }}</dd></div>
+                    <div><dt>状态改变</dt><dd>{{ ch.changedAt ? fmtTime(ch.changedAt) : '未记录' }}</dd></div>
+                    <div><dt>设备 / 数据</dt><dd>{{ live.overview?.online ? '链路在线' : '链路离线' }}；反馈在控制页核验</dd></div>
+                    <div v-if="ch.name === 'CH2'"><dt>执行反馈</dt><dd>电流 0 A 不代表故障，结合指令与反馈检查</dd></div>
+                  </dl>
+                </details>
               </div>
-              <div v-if="Object.keys(ch.sources).length" class="sources">
-                <span v-for="(level, name) in ch.sources" :key="name" class="src mono">{{ name }}·P{{ level }}</span>
+              <div class="chan-side">
+                <div class="channel-actions">
+                  <a v-if="ch.state !== 'normal'" href="#/control" class="channel-action">{{ channelActionText(ch) }} →</a>
+                  <a v-else href="#/control" class="channel-audit">操作与审计</a>
+                </div>
               </div>
-              <div class="channel-actions">
-                <a v-if="ch.state !== 'normal'" href="#/control" class="channel-action">{{ channelActionText(ch) }} →</a>
-                <a v-else href="#/control" class="channel-audit">操作与审计</a>
-              </div>
-              <details v-if="ch.state !== 'normal'" class="channel-detail">
-                <summary>状态记录</summary>
-                <dl class="channel-facts">
-                  <div><dt>最近事件</dt><dd>{{ channelEvent(ch) }}</dd></div>
-                  <div><dt>状态改变</dt><dd>{{ ch.changedAt ? fmtTime(ch.changedAt) : '未记录' }}</dd></div>
-                  <div><dt>设备 / 数据</dt><dd>{{ live.overview?.online ? '链路在线' : '链路离线' }}；反馈在控制页核验</dd></div>
-                  <div v-if="ch.name === 'CH2'"><dt>执行反馈</dt><dd>电流 0 A 不代表故障，结合指令与反馈检查</dd></div>
-                </dl>
-              </details>
             </div>
           </div>
         </div>
@@ -686,15 +695,13 @@ onBeforeUnmount(() => {
 .event .text { min-width: 0; flex: 1; }
 .event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-1); }
 .row select { min-height: 30px; background: var(--surface-1); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
-.chans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-/* 这一行两栏强行等高：左侧只有三张短卡片，右侧是 4 行读数表。
-   等高的收益是「面板底边对齐」，代价是左栏卡片内部要拉开分布——
-   卡片内用 space-between 把状态、名称、触发源分到上中下，看起来是排版，
-   而不是「一块面板下面空了一截」。 */
-.mid { align-items: stretch; }
-.mid > .panel { display: flex; flex-direction: column; }
-.mid > .panel > .chan-body { flex: 1; display: flex; }
-.mid .chans { flex: 1; align-items: stretch; }
+/* 比例：右侧 8 格读数是首屏主体，给 7 份宽；左侧 3 条通道竖排成值班清单，
+   给 5 份宽。两侧各 4/3 行，高度接近，不再靠 stretch 把左栏拉出大片空白。 */
+.mid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+@media (max-width: 1024px) {
+  .mid { grid-template-columns: minmax(0, 1fr); }
+}
+.chans { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
 /* 读数网格：4 行 × 2 列。值优先竖排：标签 / 大读数 / 量程条 / 判据行。
    分割线画在单元格上，不用表格是为了让每格内部自由分四层。 */
 .readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -762,20 +769,21 @@ onBeforeUnmount(() => {
 /* 刷新闪现：这一格的读数做一次 600ms 呼吸（keyframes 全站共用） */
 .reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
 /* 契约 §3/§4.5：去卡片化 + 删左侧色条。
-   组与组之间**不画线**（§4.5「组间：不画线，用 --sp-5 留白 + 组标题」），
-   原来这里给每个通道画了一条 border-top，三列并排就成了三条横线，
-   是典型的"用线代替分组"。改为留白分组：通道之间靠 .chans 的 gap 分开，
-   每条通道内部靠自身留白分层。 */
+   组与组之间**不画线**（§4.5「组间：不画线，用留白 + 组标题」），
+   通道之间靠 .chans 的 gap 分开。每条通道是「左侧事实 / 右侧动作」两栏，
+   动作列固定宽度，事实列吃掉剩余空间，文字不会再被压成一列。 */
 .chan {
   border-radius: 0;
-  padding: var(--sp-3) 0;
+  padding: 0;
   background: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: var(--sp-2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-4);
 }
-/* 8px 语义圆点（色）+ 右上 tag 文字（文），二者缺一不可 */
+.chan-main { min-width: 0; }
+.chan-side { display: flex; justify-content: flex-end; }
+/* 8px 语义圆点（色）+ 右侧 tag 文字（文），二者缺一不可 */
 .chan-top .chan-name::before {
   content: ''; display: inline-block;
   width: 8px; height: 8px; border-radius: 50%;
@@ -784,14 +792,14 @@ onBeforeUnmount(() => {
 .chan.releasing .chan-name::before { background: var(--warn); }
 .chan.latched .chan-name::before,
 .chan.manual_reset_required .chan-name::before { background: var(--danger); }
-.chan-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chan-top { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .chan-name { font-size: var(--fs-1); color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
 .chan-label { font-size: var(--fs-2); font-weight: 600; line-height: 1.4; }
 .channel-reason { margin: 0; color: var(--muted); font-size: var(--fs-1); line-height: 1.45; }
 .channel-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--fs-1); color: var(--muted); }
 .source-state.danger { color: var(--danger-ink); font-weight: 600; }
 .related-ticket { color: var(--accent-ink); }
-.channel-actions { margin-top: auto; padding-top: 4px; }
+.channel-actions { padding-top: 0; }
 .channel-action, .channel-audit { display: inline-block; font-size: var(--fs-1); font-weight: 600; line-height: 1.4; }
 .channel-action {
   display: flex;
@@ -843,12 +851,15 @@ onBeforeUnmount(() => {
 .event .text { color: var(--muted); }
 
 @media (max-width: 780px) {
-  .chans { grid-template-columns: minmax(0, 1fr); }
   /* 契约 §4.1：<768 ReadingGrid 保持 3 列（每列 >=100px），仅去列分隔线 */
   .readings { grid-template-columns: repeat(3, minmax(100px, 1fr)); }
   .reading { border-right: none; }
   /* 契约 §4.2：读数区 375px 首屏不可点，趋势链接隐藏 */
   .reading-rule .rule-link { display: none; }
+}
+@media (max-width: 640px) {
+  .chan { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  .chan-side { justify-content: flex-start; }
 }
 @media (max-width: 720px) {
   .todo-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
