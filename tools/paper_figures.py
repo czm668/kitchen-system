@@ -58,7 +58,7 @@ PROJECT = ROOT.parent.parent                            # kitchen-system
 sys.path.insert(0, str(ROOT / "src"))
 from kitchen.ai.vision_manifest import load_active_manifest  # noqa: E402
 
-ACTIVE = load_active_manifest()
+ACTIVE = load_active_manifest(allow_missing_aux=True)
 RUN = ROOT / ACTIVE["run_dir"] if not Path(ACTIVE["run_dir"]).is_absolute() else Path(ACTIVE["run_dir"])
 WEIGHTS = ACTIVE["weights_path"]
 VAL_IMAGES = ROOT / ACTIVE["val_images"] if not Path(ACTIVE["val_images"]).is_absolute() else Path(ACTIVE["val_images"])

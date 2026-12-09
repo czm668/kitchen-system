@@ -135,9 +135,114 @@ def _validate_active_evaluation(data: dict[str, Any], out: dict[str, Any]) -> No
         raise ValueError("活性评估证据 ap_class_index 与有验证实例的类别不一致")
 
 
+
+#: phone 专精辅助模型（v5 双模型方案）：主模型负责 5 类，aux 只负责 phone。
+#: 冻结判据 C3 同样是 0.30，低于此值拒绝装载——不能借「辅助模型」名义放宽。
+PHONE_AUX_MIN_AP50 = 0.30
+_PHONE_AUX_FIELDS = (
+    "model", "weights", "weights_sha256", "imgsz", "conf",
+    "expected_AP50", "verdict", "verdict_sha256", "audit", "audit_sha256",
+)
+
+
+def _validate_general_aux(data: dict[str, Any], out: dict[str, Any],
+                          verify_hashes: bool,
+                          allow_missing_aux: bool = False) -> None:
+    """通用演示检测器（COCO 预训练）：受控权重，但明确不参与活性口径。"""
+    aux = data.get("general_aux")
+    if aux is None:
+        return
+    if not isinstance(aux, dict):
+        raise ValueError("活性 manifest general_aux 必须为对象")
+    for key in ("model", "weights", "weights_sha256", "imgsz", "conf", "source"):
+        if key not in aux:
+            raise ValueError(f"general_aux 缺字段：{key}")
+    if type(aux["imgsz"]) is not int or aux["imgsz"] <= 0:
+        raise ValueError("general_aux imgsz 必须为正整数")
+    _finite_metric(aux["conf"], "general_aux.conf")
+    if not isinstance(aux["weights_sha256"], str) or not _HASH.fullmatch(aux["weights_sha256"]):
+        raise ValueError("general_aux weights_sha256 必须为 SHA-256")
+    target = _controlled_path(PROJECT_ROOT, aux["weights"], "general_aux.weights")
+    out["general_aux_path"] = target
+    if verify_hashes:
+        if not target.is_file():
+            if allow_missing_aux:
+                out.pop("general_aux_path", None)
+                return
+            raise FileNotFoundError(f"general_aux 权重不存在：{target}")
+        actual = sha256_file(target)
+        if actual.lower() != aux["weights_sha256"].lower():
+            raise ValueError(
+                f"general_aux 权重哈希不匹配：{target} 期望 {aux['weights_sha256']}，实际 {actual}")
+    out["general_aux"] = dict(aux)
+
+
+def _validate_phone_aux(data: dict[str, Any], out: dict[str, Any],
+                        verify_hashes: bool,
+                        allow_missing_aux: bool = False) -> None:
+    aux = data.get("phone_aux")
+    if aux is None:
+        return
+    if not isinstance(aux, dict):
+        raise ValueError("活性 manifest phone_aux 必须为对象")
+    missing = [key for key in _PHONE_AUX_FIELDS if key not in aux]
+    if missing:
+        raise ValueError(f"phone_aux 缺字段：{', '.join(missing)}")
+    if type(aux["imgsz"]) is not int or aux["imgsz"] <= 0:
+        raise ValueError("phone_aux imgsz 必须为正整数")
+    _finite_metric(aux["conf"], "phone_aux.conf")
+    _finite_metric(aux["expected_AP50"], "phone_aux.expected_AP50")
+    if aux["expected_AP50"] < PHONE_AUX_MIN_AP50:
+        raise ValueError(
+            f"phone_aux expected_AP50 {aux['expected_AP50']} 低于冻结判据 "
+            f"C3={PHONE_AUX_MIN_AP50}，拒绝装载")
+    for path_key, hash_key, resolved_key in (
+            ("weights", "weights_sha256", "phone_aux_path"),
+            ("verdict", "verdict_sha256", "phone_aux_verdict_path"),
+            ("audit", "audit_sha256", "phone_aux_audit_path")):
+        if not isinstance(aux[hash_key], str) or not _HASH.fullmatch(aux[hash_key]):
+            raise ValueError(f"phone_aux {hash_key} 必须为 SHA-256")
+        target = _controlled_path(PROJECT_ROOT, aux[path_key], f"phone_aux.{path_key}")
+        out[resolved_key] = target
+        if verify_hashes:
+            if not target.is_file():
+                if allow_missing_aux:
+                    for gone in ("phone_aux", "phone_aux_path",
+                                 "phone_aux_verdict_path", "phone_aux_audit_path"):
+                        out.pop(gone, None)
+                    return
+                raise FileNotFoundError(f"phone_aux 指向的文件不存在：{target}")
+            actual = sha256_file(target)
+            if actual.lower() != aux[hash_key].lower():
+                raise ValueError(
+                    f"phone_aux {hash_key} 不匹配：{target} 期望 {aux[hash_key]}，实际 {actual}")
+    if verify_hashes:
+        verdict = json.loads(out["phone_aux_verdict_path"].read_text(encoding="utf-8"))
+        if not isinstance(verdict, dict) or verdict.get("verdict") != "PASS":
+            raise ValueError("phone_aux 裁决不是 PASS，拒绝装载")
+        criteria = verdict.get("criteria") or {}
+        c3 = criteria.get("c3_phone_ge_0.30")
+        if not isinstance(c3, dict) or c3.get("pass") is not True:
+            raise ValueError("phone_aux 未通过冻结判据 C3")
+        value = c3.get("value")
+        _finite_metric(value, "phone_aux.verdict.c3.value")
+        if float(value) + 1e-9 < PHONE_AUX_MIN_AP50:
+            raise ValueError("phone_aux 裁决数值低于冻结判据 C3")
+        audit = json.loads(out["phone_aux_audit_path"].read_text(encoding="utf-8"))
+        if not isinstance(audit, dict) or audit.get("category_name") != "cell phone":
+            raise ValueError("phone_aux 审计不是 COCO cell phone 来源")
+    out["phone_aux"] = dict(aux)
+
+
 def load_active_manifest(path: Path | str | None = None, *,
-                         verify_hashes: bool = True) -> dict[str, Any]:
-    """读取活性 manifest，拒绝越界路径、非有限指标及任何证据哈希漂移。"""
+                         verify_hashes: bool = True,
+                         allow_missing_aux: bool = False) -> dict[str, Any]:
+    """读取活性 manifest，拒绝越界路径、非有限指标及任何证据哈希漂移。
+
+    默认严格：任何证据文件缺失即抛错。调用方若只关心主模型指标、可容忍可选
+    辅助模型（phone_aux / general_aux）证据资产未同步时，传 allow_missing_aux=True
+    降级为“忽略缺失的 aux”，主模型证据仍严格校验。
+    """
     manifest_path = Path(path) if path is not None else ACTIVE_MANIFEST_PATH
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -237,4 +342,6 @@ def load_active_manifest(path: Path | str | None = None, *,
         if "evaluation_path" not in out:
             raise ValueError("kitchen-v1 活性 manifest 缺少独立评估证据")
         _validate_active_evaluation(data, out)
+    _validate_phone_aux(data, out, verify_hashes, allow_missing_aux)
+    _validate_general_aux(data, out, verify_hashes, allow_missing_aux)
     return out

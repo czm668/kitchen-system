@@ -171,7 +171,8 @@ class TestOrderFlow:
                 session=admin, state="served")
 
         rows = data_of(server, "GET", "/api/orders", session=admin)
-        state = rows["orders"][0]["items"][0]["state"]
+        same = next(o for o in rows["orders"] if o["id"] == order["id"])
+        state = same["items"][0]["state"]
         assert state == "served"
 
         # 出餐时长现在应该有样本了
@@ -493,6 +494,14 @@ class TestParams:
         assert before["rules"] == after["rules"], "演示加速绝不能改阈值"
         assert "没有任何一条因为演示被改小" in after["demo_map"]["hard_rule"]
 
+    def test_演示硬规则在x1说明真实等待而非恒真(self, server, admin):
+        data = data_of(server, "GET", "/api/params", session=admin)
+        rule = data["demo_map"]["hard_rule"]
+        # 缺陷 5e8eaa1：×1 旧文案读起来是恒真（"1 分钟在演示里等于 1 分钟"）
+        assert "在演示里等于" not in rule
+        assert "当前 ×1 未加速" in rule
+        assert "业务 1 分钟 = 真实等待 1 分钟" in rule
+
     @pytest.mark.parametrize("scale", [0, 3601, 10 ** 400])
     def test_非法加速因子被拒(self, server, admin, scale):
         status, payload = call(server, "POST", "/api/params/time-scale", session=admin,
@@ -506,6 +515,14 @@ class TestParams:
         report = data_of(server, "GET", "/api/degrade", session=admin)
         assert report["severity"] == "offline"
         assert "本地保护仍生效" in report["headline"]
+
+    def test_断网补传不伪装成功且带online标记(self, server, admin):
+        data_of(server, "POST", "/api/network", session=admin, online=False)
+        payload = server.state.flush()
+        # 缺陷 5e8eaa1：offline 时 report 为 None，必须带 online=False 让前端不弹成功提示
+        assert payload["online"] is False
+        assert payload["replay"] is None
+        assert payload["queued"] >= 0
 
     def test_断网期间仍然保护(self, server, admin):
         """验收项：拔网 30 秒，三条保护仍然生效。这里用一帧超限气体验证。"""

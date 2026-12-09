@@ -40,7 +40,7 @@ class _FakeYOLO:
 @pytest.fixture
 def fake_yolo(monkeypatch):
     _FakeYOLO.calls = []
-    manifest = load_active_manifest()
+    manifest = load_active_manifest(allow_missing_aux=True)
     if manifest["expected_mAP50"] is None or manifest["expected_mAP50_95"] is None:
         pytest.skip("活性 manifest 为 pending，暂无完整基线指标可复算比对")
     if (not PACKAGE_MANIFEST.is_file()
