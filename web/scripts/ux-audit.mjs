@@ -88,4 +88,64 @@ if (issues.length) {
   console.log('  ✅ 无 R1/R2/R3 违规')
 }
 
+// ---------- R4：WCAG 颜色对比度（把「顺眼 / 可读」变成可量化）----------
+const themeCss = readFileSync(join(SRC, 'styles', 'theme.css'), 'utf8')
+
+function parseBlock(marker) {
+  const at = themeCss.indexOf(marker)
+  if (at < 0) return {}
+  const open = themeCss.indexOf('{', at)
+  const close = themeCss.indexOf('}', open)
+  const vars = {}
+  const re = /--([\w-]+)\s*:\s*([^;]+);/g
+  let mm
+  while ((mm = re.exec(themeCss.slice(open + 1, close))) !== null) vars[mm[1]] = mm[2].trim()
+  return vars
+}
+
+function hexToRgb(value) {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(value || '')
+  if (!m) return null
+  const n = parseInt(m[1], 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function luminance(rgb) {
+  const ch = rgb.map((c) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+}
+
+function contrast(a, b) {
+  const ra = hexToRgb(a)
+  const rb = hexToRgb(b)
+  if (!ra || !rb) return null
+  const la = luminance(ra)
+  const lb = luminance(rb)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+const PAIRS = [
+  ['text', 'surface-1', 4.5], ['text', 'surface-2', 4.5], ['text', 'bg', 4.5],
+  ['muted', 'surface-1', 3.0], ['muted', 'surface-2', 3.0], ['muted', 'bg', 3.0],
+  ['accent-ink', 'surface-1', 4.5],
+  ['ok-ink', 'surface-1', 3.0], ['warn-ink', 'surface-1', 3.0],
+  ['danger-ink', 'surface-1', 3.0], ['info-ink', 'surface-1', 3.0],
+]
+const themes = [['浅色', parseBlock(':root {')], ['深色', parseBlock(':root[data-theme="dark"] {')]]
+let contrastFails = 0
+console.log('--- WCAG 颜色对比度（正文≥4.5 / 辅助与状态色≥3.0）---')
+for (const [name, vars] of themes) {
+  for (const [fg, bgName, min] of PAIRS) {
+    const ratio = contrast(vars[fg], vars[bgName])
+    if (ratio == null) continue
+    const pass = ratio >= min
+    if (!pass) contrastFails += 1
+    console.log(`  [${name}] ${fg} on ${bgName}: ${ratio.toFixed(2)} ${pass ? 'PASS' : `FAIL(<${min})`}`)
+  }
+}
+console.log(`对比度体检：${contrastFails} 对未达阈值（供调 token 参考，默认不阻断）`)
+
 if (process.argv.includes('--strict') && issues.length) process.exit(1)
