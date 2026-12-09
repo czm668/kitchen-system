@@ -177,8 +177,10 @@ class Router:
         # ---------------- 状态与环境
         self.add("GET", "/api/overview", self._overview)
         self.add("GET", "/api/health", self._ping, anonymous=True)
+        self.add("GET", "/api/metrics", self._metrics, anonymous=True)
         self.add("GET", "/api/meta", self._view("meta_view"))
         self.add("GET", "/api/degrade", self._degrade)
+        self.add("GET", "/api/vision/frame", self._view("vision_frame_view"))
         self.add("GET", "/api/telemetry", self._view("telemetry_view"))
         self.add("GET", "/api/interlock", self._view("interlock_view"))
         self.add("GET", "/api/events", self._view("events_view"))
@@ -369,6 +371,24 @@ class Router:
     def _ping(self, state, session, params, data) -> dict[str, Any]:
         return {"ok": True, "ticks": state.ticks,
                 "server_time": state.to_datetime().isoformat(timespec="seconds")}
+
+    def _metrics(self, state, session, params, data) -> dict[str, Any]:
+        """只读可观测性快照：聚合数值、免登录，供监控/巡检抓取（不含敏感明细）。"""
+        overview = state.overview()
+        telemetry = overview.get("telemetry") or {}
+        return {
+            "ok": True,
+            "server_time": overview["server_time"],
+            "device_id": overview["device_id"],
+            "online": 1 if overview["online"] else 0,
+            "ticks": overview["ticks"],
+            "event_seq": overview["event_seq"],
+            "time_scale": overview["time_scale"],
+            "counts": overview["counts"],
+            "guards_tripped": list(overview["guards"]["tripped"]),
+            "telemetry_stale": sum(1 for row in telemetry.values() if row.get("stale")),
+            "telemetry_points": len(telemetry),
+        }
 
     # ------------------------------------------------------------ 匹配
     def resolve(self, method: str, path: str) -> tuple[Route, dict[str, str]]:

@@ -35,6 +35,18 @@ def lead(server):
 
 # =========================================================== 读接口
 class TestViews:
+    def test_metrics只读快照匿名可取(self, server):
+        data = data_of(server, "GET", "/api/metrics")
+        for key in ("ok", "server_time", "device_id", "online", "ticks",
+                    "event_seq", "time_scale", "counts", "guards_tripped",
+                    "telemetry_stale", "telemetry_points"):
+            assert key in data
+        assert data["ok"] is True
+        assert set(data["counts"]) >= {"orders_open", "queue", "stations",
+                                       "busy_stations", "tickets_open", "guards"}
+        assert isinstance(data["guards_tripped"], list)
+        assert isinstance(data["telemetry_stale"], int)
+
     def test_overview一次拿全(self, server, admin):
         data = data_of(server, "GET", "/api/overview", session=admin)
         for key in ("device_id", "channels", "degrade", "telemetry", "counts",
