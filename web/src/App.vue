@@ -20,6 +20,7 @@ import Icon from './components/Icon.vue'
 import CredibilityDot from './components/CredibilityDot.vue'
 import DegradeBanner from './components/DegradeBanner.vue'
 import ToastHost from './components/ToastHost.vue'
+import OnboardingGuide from './components/OnboardingGuide.vue'
 import ViewLoading from './components/ViewLoading.vue'
 import ViewError from './components/ViewError.vue'
 import LoginView from './views/LoginView.vue'
@@ -53,6 +54,8 @@ const ROUTES = [
     desc: '各工位任务与占用情况' },
   { key: 'environment', path: '#/environment', label: '环境与设备', icon: 'env', load: () => import('./views/EnvironmentView.vue'), group: '运行监控',
     desc: '温湿度 · 燃气 · 排烟 · 消毒' },
+  { key: 'vision', path: '#/vision', label: '视觉监控', icon: 'eye', load: () => import('./views/VisionView.vue'), group: '运行监控',
+    desc: '摄像头画面 · 人数 · 违规 · 遮挡' },
 
   { key: 'orders', path: '#/orders', label: '订单与调度', icon: 'orders', load: () => import('./views/OrdersView.vue'), group: '业务执行',
     desc: '下单 · 派单 · 出餐全流程' },
@@ -248,6 +251,15 @@ function go(path) {
 
 /* T23 固定快捷键：g+k/t/e/c、/、Esc、?。不做命令面板。 */
 const hotkeyHelpOpen = ref(false)
+const onboardOpen = ref(false)
+function closeOnboard() {
+  onboardOpen.value = false
+  try { localStorage.setItem('kitchen.onboarded', '1') } catch { /* 隐私模式忽略 */ }
+}
+function goFromOnboard(path) {
+  go(path)
+  closeOnboard()
+}
 function focusSearch() {
   const el = document.querySelector('input[type="search"], input[placeholder*="搜索"], input[placeholder*="搜"]')
   if (el) { el.focus(); el.select?.() }
@@ -365,6 +377,9 @@ watch(signedIn, (signed) => {
   if (signed) {
     if (!window.location.hash) go(DEFAULT_ROUTE.path)
     startLive()
+    try {
+      if (!localStorage.getItem('kitchen.onboarded')) onboardOpen.value = true
+    } catch { /* 隐私模式忽略 */ }
   } else {
     stopLive()
   }
@@ -471,6 +486,10 @@ watch(signedIn, (signed) => {
                     :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'">
               <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="14" />
             </button>
+            <button class="btn ghost sm" type="button" @click="onboardOpen = true"
+                    title="操作引导" aria-label="打开操作引导">
+              <Icon name="spark" :size="14" />
+            </button>
             <div class="user">
               <div class="user-info">
                 <strong class="small">{{ me.name }}</strong>
@@ -565,6 +584,9 @@ watch(signedIn, (signed) => {
       </section>
     </div>
 
+    <OnboardingGuide :open="onboardOpen" :groups="NAV_GROUPS"
+                     @close="closeOnboard" @go="goFromOnboard" />
+
     <ToastHost />
   </div>
 </template>
@@ -575,37 +597,57 @@ watch(signedIn, (signed) => {
   grid-template-columns: var(--sidebar) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
-  /* 兑底层：侧栏外的全部缝隙都由这层主题底色填满，不允许任何透明区透出画布 */
-  background: var(--bg);
+  /* 兑底层：外壳本身透明，展厅光从所有缝隙透进来；侧栏/顶栏各自铺玻璃。
+     滚动内容时画布光固定不动，玻璃柜是「立」在光里的。 */
+  background: transparent;
 }
 
 /* ------------------------------------------------------------ 侧栏 */
 .sidebar {
   display: flex;
   flex-direction: column;
-  background: var(--surface-1);
-  border-right: 1px solid var(--line);
+  /* 玻璃柜左壁：半透 + 折射模糊，背后展厅光透进来；内侧一道细高光当柜边。 */
+  background: color-mix(in srgb, var(--surface-1) 72%, transparent);
+  backdrop-filter: blur(22px) saturate(1.12);
+  -webkit-backdrop-filter: blur(22px) saturate(1.12);
+  border-right: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.55),
+    1px 0 24px -18px rgba(16, 40, 64, 0.25);
   min-height: 0;
+}
+:global([data-theme="dark"]) .sidebar {
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.06),
+    1px 0 24px -18px rgba(0, 0, 0, 0.5);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 18px 16px 16px;
+  padding: 20px 18px 18px;
   border-bottom: 1px solid var(--line);
 }
 .brand-mark {
   width: 34px; height: 34px;
   border-radius: 9px;
-  /* 黑白灰：面板灰底 + 细线框 + 灰字，随主题自动切换深浅 */
-  background: var(--surface-2);
+  /* 铭牌质感：从面板顶光向下收一档的金属渐变，细线框 + 灰字，随主题切换深浅 */
+  background: linear-gradient(180deg, var(--surface-1) 0%, var(--surface-2) 100%);
   border: 1px solid var(--line);
   color: var(--muted);
   display: flex; align-items: center; justify-content: center;
   flex: none;
+  /* 内顶高光 + 落影：与登录页品牌铭牌同一语言，全站身份一致 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.10);
 }
 .brand-text { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
-.brand-text strong { font-size: 13.5px; letter-spacing: -0.01em; }
+/* 品牌名是身份，不是数据——用宋体骨架，与全站文字标题同一支笔 */
+.brand-text strong {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
 
 /* 导航：分组 + 组内紧凑。组标题 11px 大写字距，只在展开态出现。 */
 .nav {
@@ -617,7 +659,7 @@ watch(signedIn, (signed) => {
   min-height: 0;
 }
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
-.nav-group + .nav-group { margin-top: 14px; }
+.nav-group + .nav-group { margin-top: 18px; }
 .nav-group-title {
   padding: 0 10px 6px;
   font-size: var(--fs-1);
@@ -630,9 +672,9 @@ watch(signedIn, (signed) => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 10px;
+  gap: 11px;
+  height: 40px;
+  padding: 0 12px;
   border-radius: var(--radius);
   border: none;
   background: none;
@@ -643,7 +685,11 @@ watch(signedIn, (signed) => {
   font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }@media (hover: hover) {
-  .nav-item:hover { background: var(--surface-2); color: var(--text); }
+  .nav-item:hover {
+    background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
 }
 @media (pointer: coarse) {
   .nav-item:active { background: var(--surface-2); color: var(--text); }
@@ -722,17 +768,24 @@ watch(signedIn, (signed) => {
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
-  background: var(--bg);
+  background: transparent;
 }
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-1);
-  min-height: 64px;
+  padding: 14px 28px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  /* 玻璃柜顶盖：与侧栏同一折射语言，页面标题与时钟坐在玻璃上 */
+  background: color-mix(in srgb, var(--surface-1) 72%, transparent);
+  backdrop-filter: blur(22px) saturate(1.12);
+  -webkit-backdrop-filter: blur(22px) saturate(1.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  min-height: 72px;
+}
+:global([data-theme="dark"]) .topbar {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .title { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .title-text { display: flex; flex-direction: column; min-width: 0; }
@@ -757,10 +810,16 @@ watch(signedIn, (signed) => {
 .clock {
   font-size: var(--fs-2);
   color: var(--muted);
-  letter-spacing: 0.04em;
-  padding: 4px 9px;
+  letter-spacing: 0.06em;
+  padding: 5px 12px;
   border-radius: var(--radius);
-  background: var(--surface-2);
+  /* 仪表读数框：薄玻璃底 + 内顶高光 + 发丝边，让服务端时间像一块小仪表 */
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+:global([data-theme="dark"]) .clock {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 /* 冒号 1Hz 呼吸：整个界面里唯一的常驻动效，让「实时」可被余光感知。
    只动 opacity（合成层），reduced-motion 下被全局规则压到 0.01ms。 */
@@ -787,10 +846,11 @@ watch(signedIn, (signed) => {
    html 的 overflow: clip 裁掉，用户既看不到右边也拿不到滚动条。
    加上之后 .content 老实收缩到父列宽度，横向滚动交给它自己的 overflow-x。 */
 .content {
-  padding: 20px 24px 40px;
+  padding: 40px 48px 72px;
   min-height: 0;
   min-width: 0;
-  background: var(--bg);
+  /* 内容区不再铺纯色：展厅光从画布底层透上来，玻璃面板浮在光上。 */
+  background: transparent;
   overflow-x: auto;
   /* 内容滚到底后不要再把滚动传给外层：桌面浏览器会把整页往上顶一下，
      移动端表现为地址栏收起，两种都让人误以为"点错了" */
@@ -880,8 +940,12 @@ watch(signedIn, (signed) => {
 }
 .hotkey-dialog {
   width: min(420px, 100%);
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius); box-shadow: var(--shadow-float);
+  background: color-mix(in srgb, var(--surface-1) 92%, transparent);
+  backdrop-filter: blur(20px) saturate(1.06);
+  -webkit-backdrop-filter: blur(20px) saturate(1.06);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.55);
   padding: var(--sp-3) var(--sp-4);
 }
 .hotkey-head { display: flex; align-items: center; justify-content: space-between; }
@@ -940,10 +1004,15 @@ watch(signedIn, (signed) => {
   width: min(260px, 92vw);
   display: flex; flex-direction: column; gap: 2px;
   padding: var(--sp-2);
-  background: var(--surface-1);
-  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-1) 90%, transparent);
+  backdrop-filter: blur(16px) saturate(1.08);
+  -webkit-backdrop-filter: blur(16px) saturate(1.08);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+:global([data-theme="dark"]) .user-menu-pop {
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .user-menu-head { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .user-menu-pop button {
@@ -960,9 +1029,15 @@ watch(signedIn, (signed) => {
   top: 0; right: 0; bottom: 0;
   width: min(320px, 86vw);
   display: flex; flex-direction: column;
-  background: var(--surface-1);
-  border-left: 1px solid var(--line);
-  box-shadow: var(--shadow-float);
+  /* 液态玻璃：半透面板 + 折射模糊 + 顶沿高光。背后是内容时读起来像一块立起来的玻璃。 */
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+:global([data-theme="dark"]) .drawer {
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .drawer-head {
   display: flex; align-items: center; justify-content: space-between;
