@@ -34,6 +34,7 @@ import { api } from '../api/client'
 import { can } from '../stores/auth'
 import { channels, live, refresh } from '../stores/live'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime, fmtInt, CHANNEL_STATE } from '../utils/format'
 import { snapshot, registerDirtyGuard } from '../utils/dirtyDraft'
@@ -1236,7 +1237,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
         <div>
           <div class="panel-title">三通道远程控制</div>
           <div class="panel-sub">
-            动作先经互锁层裁决再下发；恢复类动作需人工确认，CH3 另需双通道复核
+            互锁裁决后下发 <InfoHint text="动作先经互锁层裁决再下发；恢复类动作需人工确认，CH3 另需双通道复核。" label="控制链路说明" />
           </div>
         </div>
         <span class="row">
@@ -1655,7 +1656,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
               <header class="op-group-head">
                 <h3>代码内保护</h3>
                 <span class="tag plain">锁定 · 只读</span>
-                <span class="tiny muted">resilience/guards.py —— 阈值写死在代码里，防止配置写错导致保护静默失效</span>
+                <span class="tiny muted">代码内保护 <InfoHint text="resilience/guards.py 阈值写死在代码里，防止配置写错导致保护静默失效。" label="代码内保护说明" /></span>
               </header>
               <div v-for="(label, key) in GUARD_LABEL" :key="key" class="crit-act tiny">
                 <Icon name="shield" :size="12" /> {{ label }} —— 不经过本表，配置改动不影响

@@ -503,8 +503,9 @@ onMounted(load)
           <summary class="panel-head"><span class="panel-title">期间费用维护（高级，按日）</span>
             <span class="tiny muted">{{ overhead.date || '-' }}</span></summary>
           <div class="panel-body">
-            <div class="tiny muted" style="margin-bottom: 10px">
-              未录入时净利润等于毛利，不是完整净利润。同一天重复保存为覆盖，不会累加。
+            <div class="tiny muted row gap-8" style="margin-bottom: 10px">
+              期间费用口径
+              <InfoHint text="未录入时净利润等于毛利，不是完整净利润；同一天重复保存为覆盖，不会累加。" label="期间费用口径说明" />
             </div>
             <div v-for="f in [
                    { key: 'labor', label: '人工' }, { key: 'rent', label: '房租' },

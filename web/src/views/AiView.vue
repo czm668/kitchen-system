@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import AiStateBar from '../components/AiStateBar.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { aiReasonText, normalizeAiState } from '../utils/aiState'
 import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
@@ -290,6 +291,12 @@ onUnmounted(() => {
 
 <template>
   <div class="ai-view">
+    <header class="page-head">
+      <div>
+        <h1>AI 中枢</h1>
+        <p>L1 只读 · L2 按价签裁决 · 首屏零点击闭环</p>
+      </div>
+    </header>
     <StateBlock v-if="loading" title="正在取数并完成本轮处置" />
     <template v-else>
       <AiStateBar :state="aiState" :reason="aiReason" />
@@ -344,7 +351,7 @@ onUnmounted(() => {
         </div>
         <p>
           <label><input type="checkbox" v-model="form.require_human_t2" /> 人工复核模式：派单/催菜/指派/客诉等软件动作改为需人工点确认</label><br />
-          <small>默认关闭 = 软件动作全自动执行（可在看板直接纠正）。红线只管物理/不可逆动作：关阀、断电、恢复供电、退款、结算、改阈值——这类动作从不出现在可执行动作表，任何情况下都不会被 AI 执行。需要更严格复核时才勾选此项。</small>
+          <small>默认关闭：软件动作自动执行，可看板纠正。<InfoHint text="红线只涉物理/不可逆动作（关阀、断电、恢复供电、退款、结算、改阈值），永不由 AI 执行；需要更严格复核时再勾选此项。" label="人工复核模式说明" /></small>
         </p>
         <div class="actions"><button class="btn" :disabled="configBusy" @click="previewConfig">预览差异与出站字段</button><button class="btn" :disabled="configBusy" @click="testConfig">测试连接</button><button class="btn" :disabled="configBusy" @click="saveConfig">预检并保存</button><button class="btn ghost" :disabled="!config.rollback_available" @click="rollbackConfig">回滚上一版</button><button class="btn ghost" @click="resetProvider">人工复位</button></div>
         <details v-if="preview" open class="evidence"><summary>保存前字段级清单（不落库）</summary><pre>{{ JSON.stringify(preview.diff, null, 2) }}</pre><ul><li v-for="field in preview.outbound_fields" :key="field.path">{{ field.path }}：{{ field.description }}</li></ul></details>
@@ -370,9 +377,17 @@ onUnmounted(() => {
 
 <style scoped>
 .ai-view { display: grid; gap: 14px; }
-.panel { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--shadow-float); }
+/* 收口到全局 .panel（契约 §3：去卡片化，零圆角零阴影）。本地只补内边距，
+   不再私自加圆角与 --shadow-float —— 那是旧卡片风，与全站发丝线面板不一致。 */
+.panel { padding: 18px; }
 /* 契约 §3 全站 0 色条：删左侧色条，语义由内部状态标签文字承载 */
-.frontline { border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+/* 「本次处置」是 AI 中枢的主角面板：顶部一层极淡检定蓝，作为全站唯一一处
+   呼应「智能」的材质，克制、单色，仍守零圆角零阴影。 */
+.frontline {
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-2);
+  background: linear-gradient(180deg, var(--accent-soft), transparent 96px), var(--surface-1);
+}
 .head, .line, .actions, .metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .head { justify-content: space-between; }
 h2 { margin: 0; font-size: var(--fs-2); }
@@ -388,12 +403,16 @@ h2 { margin: 0; font-size: var(--fs-2); }
 .handoff { padding: 10px; color: var(--warn); }
 .metrics { margin: 14px 0; }
 .metrics span { min-width: 130px; display: grid; color: var(--muted); font-size: var(--fs-1); }
-.metrics b { font-size: 22px; color: var(--text); }
+.metrics b { font-size: 22px; color: var(--text); font-variant-numeric: tabular-nums; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 14px 0; }
 .form-grid label, .secondary label { display: grid; gap: 4px; font-size: var(--fs-1); color: var(--muted); }
 input, select { padding: 7px; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
 .scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 14px; }
 .scenario { display: grid; gap: 5px; padding: 10px; background: var(--surface-2); }
+@media (hover: hover) {
+  .scenario { transition: background var(--dur-1) var(--ease-out); }
+  .scenario:hover { background: var(--surface-1); }
+}
 .scenario span, .scenario small { color: var(--muted); }
 .run { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-1); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -26,6 +26,7 @@ import Icon from '../components/Icon.vue'
 import UndoToast from '../components/UndoToast.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
@@ -406,7 +407,7 @@ onMounted(load)
     </section>
 
     <p class="tiny muted">
-      超时工单会升级通知组长；接单后停止重复升级，关闭前仍会保留在待处理列表。
+      超时升级 <InfoHint text="超时工单会升级通知组长；接单后停止重复升级，关闭前仍会保留在待处理列表。" label="超时规则说明" />
     </p>
 
     <ConfirmDialog

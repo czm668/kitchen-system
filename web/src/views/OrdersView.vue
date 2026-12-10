@@ -25,6 +25,7 @@ import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { can } from '../stores/auth'
 import { live } from '../stores/live'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
@@ -412,7 +413,7 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <div class="panel-foot tiny muted">
-          沽清状态立即影响下单（`SoldOutError`），不需要重启。
+          沽清即时生效 <InfoHint text="沽清状态立即影响下单（SoldOutError），无需重启。" label="沽清说明" />
         </div>
       </section>
     </div>
