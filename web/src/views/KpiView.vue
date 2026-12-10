@@ -664,7 +664,8 @@ onBeforeUnmount(() => {
 .lower-pair > .secondary { grid-column: 1 / -1; grid-row: 2; }
 /* 两栏底边对齐（不固定 500 拉伸）：高度取两栏较高者，短栏自然补齐、长栏超限内滚；
    面板头改成「标题一行 / 操作一行」，窄栏下标题不再被压成竖排。 */
-.lower-pair > .panel { height: auto; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
+/* B：两栏由 grid stretch 自然等高（取内容较高者），底边齐；短栏留白但不固定 500 硬拉 */
+.lower-pair > .panel { display: flex; flex-direction: column; }
 .lower-pair > .panel > .panel-head { flex-direction: column; align-items: stretch; gap: 8px; flex: none; }
 .lower-pair > .panel > .panel-body { flex: 1; min-height: 0; }
 .lower-pair > .events-panel > .panel-head .row { flex-wrap: wrap; }
