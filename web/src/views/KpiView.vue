@@ -219,6 +219,9 @@ const TONE_CLASS = { danger: 'is-danger', warn: 'is-warn', stale: 'is-stale' }
  * 展开状态持久保留（不是滚动渐隐），符合「一次展开后别再玩消失」的可用性要求。
  */
 const showRules = ref(false)
+/* 总览页图表库（ECharts ~206KB gzip）默认不下载：`<details>` 运营指标展开后
+   才挂载 ChartPanel。首屏只给读数，不给图表库付字节成本；收起即卸载并 dispose。 */
+const showChart = ref(false)
 function readingAlert(item) {
   const tone = readingTone(item)
   if (tone === 'danger') return '超阈值'
@@ -447,46 +450,20 @@ onBeforeUnmount(() => {
       @act="go('#/tickets')"
     />
 
-    <div class="grid grid-2 mid">
-      <!-- 三通道 -->
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">联锁与设备状态</span>
-          <span class="panel-sub mono">{{ counts.busy_stations ?? 0 }}/{{ counts.stations ?? 0 }} 工位占用 · {{ relayChannels.find(ch => ch.name === 'CH3')?.state === 'normal' ? 'CH3 已复位' : 'CH3 禁止上电' }}</span>
-        </div>
-        <div class="panel-body chan-body">
-          <div class="chans">
-            <div v-for="ch in relayChannels" :key="ch.name" class="chan" :class="ch.state">
-              <div class="chan-top"><span class="mono chan-name">{{ ch.name }}</span><span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span></div>
-              <div class="chan-label">{{ ch.label }}</div>
-              <p class="channel-reason">{{ channelReason(ch) }}</p>
-              <div class="channel-meta">
-                <span class="source-state" :class="{ danger: Object.keys(ch.sources).length }">{{ channelSourceText(ch) }}</span>
-                <span v-if="channelTicket(ch)" class="related-ticket">关联 #{{ channelTicket(ch).id }}</span>
-              </div>
-              <div v-if="Object.keys(ch.sources).length" class="sources">
-                <span v-for="(level, name) in ch.sources" :key="name" class="src mono">{{ name }}·P{{ level }}</span>
-              </div>
-              <div class="channel-actions">
-                <a v-if="ch.state !== 'normal'" href="#/control" class="channel-action">{{ channelActionText(ch) }} →</a>
-                <a v-else href="#/control" class="channel-audit">操作与审计</a>
-              </div>
-              <details v-if="ch.state !== 'normal'" class="channel-detail">
-                <summary>状态记录</summary>
-                <dl class="channel-facts">
-                  <div><dt>最近事件</dt><dd>{{ channelEvent(ch) }}</dd></div>
-                  <div><dt>状态改变</dt><dd>{{ ch.changedAt ? fmtTime(ch.changedAt) : '未记录' }}</dd></div>
-                  <div><dt>设备 / 数据</dt><dd>{{ live.overview?.online ? '链路在线' : '链路离线' }}；反馈在控制页核验</dd></div>
-                  <div v-if="ch.name === 'CH2'"><dt>执行反馈</dt><dd>电流 0 A 不代表故障，结合指令与反馈检查</dd></div>
-                </dl>
-              </details>
-            </div>
-          </div>
-        </div>
-      </section>
+    <!-- 状态概览行：三通道当前态一屏横排；给「处理 / 查看」按钮，直接跳环境与设备页看完整信息 -->
+    <div v-if="relayChannels && relayChannels.length" class="status-strip">
+      <div v-for="ch in relayChannels" :key="ch.name" class="strip-chip" :class="ch.state">
+        <span class="chip-dot" aria-hidden="true"></span>
+        <span class="chip-name mono">{{ ch.name }}</span>
+        <span class="chip-label">{{ ch.label }}</span>
+        <span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span>
+        <a class="chip-action" href="#/environment">{{ ch.state === 'normal' ? '查看 →' : '处理 →' }}</a>
+      </div>
+    </div>
 
-      <!-- 关键遥测 -->
-      <section class="panel">
+    <!-- 关键读数：左栏「联锁与设备状态」的详情已并入顶部概览行的二级，这里独占整宽；
+         4 列读数摊开，一屏扫到全部数值，不用再点「展开判据」也能看全。 -->
+    <section class="panel">
         <div class="panel-head">
           <span class="panel-title">关键读数</span>
           <span class="panel-sub mono">
@@ -534,8 +511,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </section>
-    </div>
 
+
+    <div class="grid grid-2 lower-pair">
     <section class="panel pending-panel">
       <div class="panel-head">
         <span class="panel-title">待复核工单<span v-if="pendingTickets.length" class="panel-sub"> · {{ pendingTickets.length }} 单未闭环</span></span>
@@ -555,7 +533,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <details class="secondary">
+    <details class="secondary" @toggle="showChart = $event.target.open">
       <summary>运营指标（无样本不展示 0，不挤占安全首屏）</summary>
       <!-- 台账行：经营指标刻意低安全一等——无卡片外衣，数字坐在画布上，
            指标之间用发丝线分隔（票据的排法）。层级靠材质差异表达。 -->
@@ -609,18 +587,18 @@ onBeforeUnmount(() => {
       </div>
       <div class="grid grid-2">
         <section class="panel">
-          <div class="panel-head"><span class="panel-title">出餐时长<span class="panel-sub"> · 派单到出餐，单位秒</span></span></div>
-          <div class="panel-body"><ChartPanel :option="cookOption" :height="180" :is-empty="kpi?.cook_duration?.samples === 0" empty="暂无完成出餐样本；完成业务流程后自动统计" label="出餐时长：派单到出餐的耗时" /></div>
+          <div class="panel-head"><span class="panel-title">出餐时长<span class="panel-sub"> · 派单到出餐，单位秒</span></span><a class="panel-sub" href="#/orders">去造单 →</a></div>
+          <div class="panel-body"><ChartPanel v-if="showChart" :option="cookOption" :height="180" :is-empty="kpi?.cook_duration?.samples === 0" empty="暂无完成出餐样本；完成业务流程后自动统计" label="出餐时长：派单到出餐的耗时" /></div>
         </section>
         <section class="panel">
-          <div class="panel-head"><span class="panel-title">历史消毒达标率<span class="panel-sub"> · 不含进行中会话</span></span></div>
-          <div class="panel-body"><ChartPanel :option="disinfectOption" :height="180" :is-empty="kpi?.disinfection?.samples === 0" empty="暂无已结束会话，不能计算历史达标率" label="已结束消毒会话达标率" /></div>
+          <div class="panel-head"><span class="panel-title">历史消毒达标率<span class="panel-sub"> · 不含进行中会话</span></span><a class="panel-sub" href="#/environment">查看 →</a></div>
+          <div class="panel-body"><ChartPanel v-if="showChart" :option="disinfectOption" :height="180" :is-empty="kpi?.disinfection?.samples === 0" empty="暂无已结束会话，不能计算历史达标率" label="已结束消毒会话达标率" /></div>
         </section>
       </div>
     </details>
 
     <!-- 事件流 -->
-    <section class="panel">
+    <section class="panel events-panel">
       <div class="panel-head">
         <span class="panel-title">事件与处置留痕<span class="panel-sub"> · {{ connectionText }} · 最多保留 200 条</span></span>
         <div class="row">
@@ -643,11 +621,65 @@ onBeforeUnmount(() => {
         </ul>
       </div>
     </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .overview { gap: var(--sp-3); }
+/* 状态概览行：三通道当前态一屏横排；dot 复用通道语义色（normal 灰 / releasing 橙 / 锁定 红） */
+.status-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.strip-chip {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  min-width: 0;
+}
+:global([data-theme="dark"]) .strip-chip {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.chip-action {
+  flex: none;
+  display: inline-flex; align-items: center;
+  min-height: 24px;
+  font-size: var(--fs-1);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+@media (hover: hover) { .chip-action:hover { text-decoration: underline; } }
+.chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.strip-chip.releasing .chip-dot { background: var(--warn); }
+.strip-chip.latched .chip-dot,
+.strip-chip.manual_reset_required .chip-dot { background: var(--danger); }
+.chip-name { font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.02em; color: var(--muted); }
+.chip-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
+@media (max-width: 780px) { .status-strip { grid-template-columns: minmax(0, 1fr); } }
+/* 下部并排：待复核工单（左）与事件留痕（右）同一排；运营折叠区横跨整行落到其下。
+   DOM 顺序不动，用显式 grid 行列排位，避免大块搬移出错。 */
+.lower-pair { align-items: start; }
+.lower-pair > .pending-panel { grid-column: 1; grid-row: 1; }
+.lower-pair > .events-panel { grid-column: 2; grid-row: 1; }
+.lower-pair > .secondary { grid-column: 1 / -1; grid-row: 2; }
+/* 两栏不再强行等高拉伸：按内容各自自适应高度，超过 max-height 才内部滚动；
+   面板头改成「标题一行 / 操作一行」，窄栏下标题不再被压成竖排。 */
+.lower-pair > .panel { height: auto; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
+.lower-pair > .panel > .panel-head { flex-direction: column; align-items: stretch; gap: 8px; flex: none; }
+.lower-pair > .panel > .panel-body { flex: 1; min-height: 0; }
+.lower-pair > .events-panel > .panel-head .row { flex-wrap: wrap; }
+.lower-pair .pending-panel .panel-body,
+.lower-pair .events-panel .panel-body.tight { display: flex; flex-direction: column; }
+.lower-pair .todo-list { flex: 1; min-height: 0; overflow: auto; }
+.lower-pair .events { flex: 1; max-height: none; min-height: 0; overflow: auto; }
+@media (max-width: 1024px) {
+  .lower-pair { grid-template-columns: minmax(0, 1fr); }
+  .lower-pair > .pending-panel,
+  .lower-pair > .events-panel,
+  .lower-pair > .secondary { grid-column: 1; grid-row: auto; }
+  /* 堆成单列后高度回到自适应，避免两块各占一屏高的空框 */
+  .lower-pair > .panel { height: auto; }
+}
 /* SafetyBand 已抽取为独立组件（T8），此处旧 .safety-summary 样式全部移除（含 4px 左侧色条）。 */
 .todo-list { list-style: none; padding: 0; margin: 0; display: grid; }
 .todo-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px 64px; align-items: center; gap: 12px; padding: 10px 0; line-height: 1.45; border-bottom: 1px solid var(--line); }
@@ -718,19 +750,23 @@ onBeforeUnmount(() => {
 .mid > .panel { display: flex; flex-direction: column; }
 .mid > .panel > .chan-body { flex: 1; display: flex; }
 .mid .chans { flex: 1; align-items: stretch; }
-/* 读数网格：4 行 × 2 列。默认只到「标签 / 时间 / 可信度 / 数值」四层，
-   量程条与判据进同一格的折叠层。分割线画在单元格上，不用表格。 */
-.readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 读数网格：整宽后 4 列，摊开更好扫；边线由每格右下细线组成完整网格 */
+.readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .rule-toggle { margin-left: auto; flex: none; }
 .reading {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 5px;
-  padding: 10px var(--sp-4) 9px;
+  gap: 6px;
+  padding: 14px var(--sp-4) 13px;
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   min-width: 0;
+  transition: background var(--dur-1) var(--ease-out);
+}
+/* 读数格 hover 极轻高亮：确认「哪一格是活的」，不改成按钮、不加边框 */
+@media (hover: hover) {
+  .reading:hover { background: var(--surface-2); }
 }
 .reading-extra { margin-top: auto; display: grid; gap: 5px; }
 /* 折叠时不丢异常：数值仍着色，旁边保留文字角标（不能只靠颜色）。 */
@@ -752,8 +788,7 @@ onBeforeUnmount(() => {
   .disclose-enter-active,
   .disclose-leave-active { transition: none; }
 }
-.reading:nth-child(2n) { border-right: none; }
-.reading:nth-last-child(-n + 2) { border-bottom: none; }
+/* 整宽 4 列后保留每格的右下细线，组成一块完整网格；不再用 nth-child 去边（列数变了会错位） */
 .reading-top {
   display: flex;
   justify-content: space-between;
@@ -792,11 +827,12 @@ onBeforeUnmount(() => {
 /* 读数本体：24px mono 加粗，全页最大的字。正常 = 墨色（彩色只留给异常），
    逼近上限 warn 橙、越限 danger 红——颜色本身就是判据的一部分。 */
 .r-value {
-  font-size: 24px;
+  font-size: clamp(28px, 2.4vw, 34px);
   font-weight: 650;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .r-value em { font-style: normal; font-size: var(--fs-1); font-weight: 450; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
 .reading.is-warn .r-value { color: var(--warn-ink); }

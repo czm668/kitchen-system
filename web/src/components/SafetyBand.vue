@@ -69,12 +69,12 @@ const stateLabel = computed(() => ({
         <h2 id="safety-title" class="title" aria-live="polite">{{ title }}</h2>
       </div>
 
-      <!-- 有事态：4 节点纵向因果链（焦点在末端主按钮） -->
+      <!-- 有事态：4 节点纵向因果链（焦点在末端主按钮）。不用 1/2/3/4 圆圈数字，
+           每个节点直接用明确的中文标签表达「是什么 → 为什么」，避免数字含义不清。 -->
       <ol v-if="incident" class="causal-chain">
         <li v-if="cause" class="chain-node node-cause">
-          <span class="node-idx" aria-hidden="true">1</span>
           <div class="node-body">
-            <div class="node-cap">异常读数</div>
+            <div class="node-cap">触发读数 · 已越阈值</div>
             <div class="cause-reading">
               <span class="cause-label">{{ cause.label }}</span>
               <span class="cause-value num">{{ cause.value }}<span v-if="cause.unit" class="unit">{{ cause.unit }}</span></span>
@@ -85,19 +85,17 @@ const stateLabel = computed(() => ({
           </div>
         </li>
         <li v-if="action" class="chain-node node-action">
-          <span class="node-idx" aria-hidden="true">2</span>
-          <div class="node-body"><div class="node-cap">保护动作</div><div class="node-text">{{ action }}</div></div>
+          <div class="node-body"><div class="node-cap">保护动作 · 已执行</div><div class="node-text">{{ action }}</div></div>
         </li>
         <li v-if="ticket" class="chain-node node-ticket">
-          <span class="node-idx" aria-hidden="true">3</span>
           <div class="node-body">
-            <div class="node-cap">产生工单</div>
+            <div class="node-cap">关联工单 · 待复核</div>
             <div class="node-text">工单 #{{ ticket.id }}<span v-if="ticket.overdueText" class="overdue">{{ ticket.overdueText }}</span></div>
           </div>
         </li>
         <li v-if="showAction" class="chain-node node-act">
-          <span class="node-idx" aria-hidden="true">4</span>
           <div class="node-body">
+            <div class="node-cap">下一步处置</div>
             <button type="button" class="btn primary act-btn" :disabled="disabled" @click="emit('act')">
               {{ actionLabel }}
             </button>
@@ -118,32 +116,61 @@ const stateLabel = computed(() => ({
 <style scoped>
 .safety-band {
   display: flex; flex-direction: column; gap: var(--sp-3);
-  padding: var(--sp-5);
+  padding: var(--sp-4) var(--sp-4) calc(var(--sp-4) + 2px);
   background: var(--surface-1);
   border-top: 1px solid var(--line);
+  /* 与面板同一道顶沿内高光：结论带不是浮卡，是压在台面上的一块铭板 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: background 240ms var(--ease-out), border-color 240ms var(--ease-out);
 }
+:global([data-theme="dark"]) .safety-band {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* 首屏「结论带」：异常/注意时，整条透一层极淡的状态色氛围、顶沿换成 2px 状态色线，
+   让答辩第一屏的『安全结论』有分量；正常时保持干净画布，不喧宾夺主。 */
+.safety-band.warn {
+  background: linear-gradient(180deg, rgba(178, 93, 0, 0.08), var(--surface-1) 160px);
+  border-top: 2px solid var(--warn);
+}
+.safety-band.danger {
+  background: linear-gradient(180deg, rgba(215, 0, 21, 0.09), var(--surface-1) 160px);
+  border-top: 2px solid var(--danger);
+}
+/* 事故态信息密度：4 节点因果链是答辩最常展开的画面，收紧字号与间距，让「因→果」一屏读完 */
+.safety-band.incident { gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
+.safety-band.incident .title { font-size: clamp(22px, 2.2vw, 28px); }
+.safety-band.incident .chain-node { padding: var(--sp-1) 0; }
+.safety-band.incident .cause-value { font-size: clamp(30px, 3vw, 40px); }
 @media (max-width: 767px) { .safety-band { padding: var(--sp-4); } }
 
-.conclusion { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
-.state-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.conclusion { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
+.state-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); align-self: center; }
 .state-dot.ok { background: var(--ok); }
 .state-dot.warn { background: var(--warn); }
 .state-dot.danger { background: var(--danger); }
-.state-word { font-size: var(--fs-1); color: var(--muted); }
-.title { font-size: var(--fs-3); font-weight: 700; line-height: 1.2; text-wrap: balance; letter-spacing: -0.02em; }
+.state-word { font-size: var(--fs-1); color: var(--muted); font-weight: 600; letter-spacing: 0.02em; align-self: center; }
+/* 结论句是这块铭板的题铭：宋体骨架 + 收一档的光学字距，比黑体大标题更有「落定感」 */
+.title {
+  font-family: var(--font-heading);
+  font-size: clamp(26px, 2.6vw, 34px);
+  font-weight: 700;
+  line-height: 1.16;
+  text-wrap: balance;
+  letter-spacing: -0.028em;
+}
 .safety-band.danger .title { color: var(--danger-ink); }
 .safety-band.warn .title { color: var(--warn-ink); }
 
-/* 巨数：完全禁止动画 */
-.giant { font-size: var(--fs-5); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+/* 巨数：完全禁止动画。字号收一档，不再一个数字占掉半屏 */
+.giant { font-size: var(--fs-5); font-weight: 700; line-height: 1.02; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
 .text { font-size: var(--fs-2); color: var(--muted); line-height: 1.6; margin: 0; }
 .partial-note { font-size: var(--fs-1); color: var(--warn-ink); }
 
 /* 4 节点纵向因果链：1px --line 连接，表达「因为→所以」 */
 .causal-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .chain-node {
-  position: relative; display: flex; gap: var(--sp-3);
-  padding: var(--sp-3) 0;
+  position: relative; display: flex; gap: var(--sp-2);
+  padding: var(--sp-2) 0;
   border-top: 1px solid var(--line);
 }
 .chain-node:first-child { border-top: none; padding-top: 0; }
@@ -158,7 +185,7 @@ const stateLabel = computed(() => ({
 .node-text { font-size: var(--fs-2); color: var(--text); line-height: 1.6; }
 .cause-reading { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
 .cause-label { font-size: var(--fs-2); }
-.cause-value { font-size: var(--fs-4); font-weight: 650; letter-spacing: -0.02em; }
+.cause-value { font-size: clamp(36px, 3.6vw, 48px); font-weight: 650; letter-spacing: -0.03em; }
 .cause-over { font-size: var(--fs-1); color: var(--danger-ink); }
 .overdue { font-size: var(--fs-1); color: var(--danger-ink); margin-left: var(--sp-2); }
 .node-act { border-top: 1px solid var(--line); }
