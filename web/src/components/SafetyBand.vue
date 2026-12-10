@@ -136,11 +136,13 @@ const stateLabel = computed(() => ({
   background: linear-gradient(180deg, rgba(215, 0, 21, 0.09), var(--surface-1) 160px);
   border-top: 2px solid var(--danger);
 }
-/* 事故态信息密度：4 节点因果链是答辩最常展开的画面，收紧字号与间距，让「因→果」一屏读完 */
-.safety-band.incident { gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
-.safety-band.incident .title { font-size: clamp(22px, 2.2vw, 28px); }
-.safety-band.incident .chain-node { padding: var(--sp-1) 0; }
-.safety-band.incident .cause-value { font-size: clamp(30px, 3vw, 40px); }
+/* 事故态信息密度：4 节点链进一步收紧，一屏读完，并减少右侧留白 */
+.safety-band.incident { gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+.safety-band.incident .title { font-size: clamp(20px, 1.9vw, 24px); }
+.safety-band.incident .chain-node { padding: 4px 0; }
+.safety-band.incident .node-body { gap: 2px; }
+.safety-band.incident .cause-value { font-size: clamp(24px, 2.4vw, 30px); }
+.safety-band.incident .cause-reading { justify-content: space-between; }
 @media (max-width: 767px) { .safety-band { padding: var(--sp-4); } }
 
 .conclusion { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }

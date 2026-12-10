@@ -261,7 +261,7 @@ let inFlight = null
  * 信息不全的「关键读数」不如改叫读数——值班第一屏要一眼看到所有探头。
  */
 const KEY_METRICS = ['gas_level', 'hood_temp', 'fridge_temp', 'freezer_temp',
-  'sterilize_temp', 'sample_temp', 'sct_current', 't']
+  'sterilize_temp', 'sample_temp', 't']
 const GUARD_PRIORITY = ['gas_level', 'hood_temp', 't']  // 燃气 > 超温 > 长时无人(环境温度)
 
 const keyTelemetry = computed(() => {
@@ -658,13 +658,13 @@ onBeforeUnmount(() => {
 @media (max-width: 780px) { .status-strip { grid-template-columns: minmax(0, 1fr); } }
 /* 下部并排：待复核工单（左）与事件留痕（右）同一排；运营折叠区横跨整行落到其下。
    DOM 顺序不动，用显式 grid 行列排位，避免大块搬移出错。 */
-.lower-pair { align-items: start; }
+.lower-pair { align-items: stretch; }
 .lower-pair > .pending-panel { grid-column: 1; grid-row: 1; }
 .lower-pair > .events-panel { grid-column: 2; grid-row: 1; }
 .lower-pair > .secondary { grid-column: 1 / -1; grid-row: 2; }
-/* 两栏不再强行等高拉伸：按内容各自自适应高度，超过 max-height 才内部滚动；
+/* 两栏底边对齐（不固定 500 拉伸）：高度取两栏较高者，短栏自然补齐、长栏超限内滚；
    面板头改成「标题一行 / 操作一行」，窄栏下标题不再被压成竖排。 */
-.lower-pair > .panel { height: auto; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
+.lower-pair > .panel { height: auto; min-height: 320px; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
 .lower-pair > .panel > .panel-head { flex-direction: column; align-items: stretch; gap: 8px; flex: none; }
 .lower-pair > .panel > .panel-body { flex: 1; min-height: 0; }
 .lower-pair > .events-panel > .panel-head .row { flex-wrap: wrap; }
