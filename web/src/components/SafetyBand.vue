@@ -74,7 +74,7 @@ const stateLabel = computed(() => ({
       <ol v-if="incident" class="causal-chain">
         <li v-if="cause" class="chain-node node-cause">
           <div class="node-body">
-            <div class="node-cap">触发读数 · 已越阈值</div>
+            <div class="node-cap">触发读数</div>
             <div class="cause-reading">
               <span class="cause-label">{{ cause.label }}</span>
               <span class="cause-value num">{{ cause.value }}<span v-if="cause.unit" class="unit">{{ cause.unit }}</span></span>
@@ -85,17 +85,17 @@ const stateLabel = computed(() => ({
           </div>
         </li>
         <li v-if="action" class="chain-node node-action">
-          <div class="node-body"><div class="node-cap">保护动作 · 已执行</div><div class="node-text">{{ action }}</div></div>
+          <div class="node-body"><div class="node-cap">保护动作</div><div class="node-text">{{ action }}</div></div>
         </li>
         <li v-if="ticket" class="chain-node node-ticket">
           <div class="node-body">
-            <div class="node-cap">关联工单 · 待复核</div>
+            <div class="node-cap">关联工单</div>
             <div class="node-text">工单 #{{ ticket.id }}<span v-if="ticket.overdueText" class="overdue">{{ ticket.overdueText }}</span></div>
           </div>
         </li>
         <li v-if="showAction" class="chain-node node-act">
           <div class="node-body">
-            <div class="node-cap">下一步处置</div>
+            <div class="node-cap">处置</div>
             <button type="button" class="btn primary act-btn" :disabled="disabled" @click="emit('act')">
               {{ actionLabel }}
             </button>
@@ -141,7 +141,7 @@ const stateLabel = computed(() => ({
 .safety-band.incident .title { font-size: clamp(20px, 1.9vw, 24px); }
 .safety-band.incident .chain-node { padding: 4px 0; }
 .safety-band.incident .node-body { gap: 2px; }
-.safety-band.incident .cause-value { font-size: clamp(24px, 2.4vw, 30px); }
+.safety-band.incident .cause-value { font-size: clamp(38px, 3.8vw, 52px); }
 .safety-band.incident .cause-reading { justify-content: space-between; }
 @media (max-width: 767px) { .safety-band { padding: var(--sp-4); } }
 
