@@ -664,7 +664,7 @@ onBeforeUnmount(() => {
 .lower-pair > .secondary { grid-column: 1 / -1; grid-row: 2; }
 /* 两栏底边对齐（不固定 500 拉伸）：高度取两栏较高者，短栏自然补齐、长栏超限内滚；
    面板头改成「标题一行 / 操作一行」，窄栏下标题不再被压成竖排。 */
-.lower-pair > .panel { height: auto; min-height: 320px; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
+.lower-pair > .panel { height: auto; max-height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
 .lower-pair > .panel > .panel-head { flex-direction: column; align-items: stretch; gap: 8px; flex: none; }
 .lower-pair > .panel > .panel-body { flex: 1; min-height: 0; }
 .lower-pair > .events-panel > .panel-head .row { flex-wrap: wrap; }
@@ -752,6 +752,8 @@ onBeforeUnmount(() => {
 .mid .chans { flex: 1; align-items: stretch; }
 /* 读数网格：整宽后 4 列，摊开更好扫；边线由每格右下细线组成完整网格 */
 .readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* 读数项数为 4n+3（移除电流后为 7 项）时，末项跨两列填满，末行不再空一格 */
+.readings > :last-child:nth-child(4n + 3) { grid-column: span 2; }
 .rule-toggle { margin-left: auto; flex: none; }
 .reading {
   display: flex;
