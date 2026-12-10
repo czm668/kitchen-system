@@ -21,6 +21,7 @@ import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime } from '../utils/format'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { createRequestScope } from '../utils/requestScope'
 
 const scope = createRequestScope()
@@ -325,7 +326,7 @@ onMounted(load)
       </div>
 
       <div v-if="canShowEmpty && !hasFinancialActivity" class="notice">
-        <strong>当前区间无经营记录</strong> · 下方金额为账本空区间结果，不代表已实测的经营数据。
+        <strong>当前区间无经营记录</strong> · 金额为账本空区间结果，非实测数据。
       </div>
 
       <!-- KPI -->
@@ -369,7 +370,7 @@ onMounted(load)
             <span class="tiny muted">{{ overview.from }} ~ {{ overview.to }}</span></div>
           <div class="panel-body">
             <div v-if="canShowEmpty && (!overview.trend.length || !trendHasValue)" class="empty compact">
-              区间内尚无营业额记录 · 上桌并确认订单后，这里按日显示趋势
+              区间内尚无营业额 · 上桌确认订单后按日显示
             </div>
             <div v-else class="bars">
               <div v-for="row in overview.trend" :key="row.date" class="bar-col">
@@ -380,8 +381,9 @@ onMounted(load)
                 <div class="bar-day tiny muted">{{ row.date.slice(5) }}</div>
               </div>
             </div>
-            <div v-if="trendHasValue" class="tiny muted" style="margin-top: 10px">
-              柱高按区间内最高营业额归一；悬停可在下方流水明细中按日期核对。
+            <div v-if="trendHasValue" class="tiny muted row gap-8" style="margin-top: 10px">
+              日趋势
+              <InfoHint text="柱高按区间内最高营业额归一；可在下方流水明细按日期核对。" label="趋势图说明" />
             </div>
           </div>
         </section>
@@ -464,9 +466,9 @@ onMounted(load)
           <summary class="panel-head"><span class="panel-title">标准成本维护（高级）</span>
             <span class="tiny muted">售价 × 35% 为估算默认值</span></summary>
           <div class="panel-body">
-            <div class="tiny muted" style="margin-bottom: 8px">
-              修改只影响之后确认的账目，历史账面冻结不重算。当前区间按毛利率升序，
-              最低的排最前，优先核对这几道菜。
+            <div class="tiny muted row gap-8" style="margin-bottom: 8px">
+              成本口径
+              <InfoHint text="改后仅影响之后确认的账目，历史冻结不重算；按毛利率升序，优先核对最低几道。" label="成本维护说明" />
             </div>
             <div v-for="row in dishes.slice(0, 8)" :key="row.dish_id" class="kv-row">
               <template v-if="editingCostId === row.dish_id">

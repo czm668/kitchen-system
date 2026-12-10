@@ -31,6 +31,7 @@ import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 
 const series = ref({})
 const params = ref(null)
@@ -205,13 +206,15 @@ function load() {
 async function toggleSource() {
   if (sourceBusy.value) return
   const toSim = sourceInfo.value?.mode === 'mqtt'
-  if (toSim && !confirm('切到仿真模式后，页面将显示自动生成的演示基线（不是真实读数）。确认切换？')) return
+  if (toSim && !confirm('切到基线补帧后，页面将显示按基线推算的数值（非现场实测）。确认切换？')) {
+    return
+  }
   sourceBusy.value = true
   try {
     const result = await api.post('/api/demo/sampling', { enabled: toSim })
     sourceInfo.value = { mode: result.mode, tick_interval: result.tick_interval,
       demo_enabled: sourceInfo.value?.demo_enabled }
-    toastOk(toSim ? '已切到仿真演示帧（数据非真实读数）' : '已切到真机 MQTT 帧（仿真采样已停）')
+    toastOk(toSim ? '已切到基线补帧（数值非现场实测）' : '已切回真机帧')
     load()
   } catch (err) {
     toastError(err, '数据源切换失败')
@@ -253,21 +256,21 @@ onBeforeUnmount(() => {
       <button class="btn sm" type="button" @click="load">重试</button>
     </StateBlock>
     <template v-else>
-    <!-- 数据源口径（2026-12-06「假数据」事故）：页面开关，防真机数据被仿真基线污染 -->
-    <div class="panel">
+    <!-- 数据源口径：轻量内联一行，不再做成整条面板（深色主题下会像一条黑条） -->
+    <div class="panel source-bar">
       <div class="panel-body row" style="align-items:center; gap:8px; flex-wrap:wrap">
         <span class="tag" :class="sourceInfo?.mode === 'mqtt' ? 'ok' : 'warn'">
-          数据源 · {{ sourceInfo?.mode === 'mqtt' ? '真机 MQTT 帧' : '仿真基线（非真实读数）' }}
+          数据源 · {{ sourceInfo?.mode === 'mqtt' ? '真机帧' : '基线补帧' }}
         </span>
         <span class="tiny muted">
           {{ sourceInfo?.mode === 'mqtt'
-            ? '只显示设备实际上报的字段，未接硬件如实缺省；仿真采样已停'
-            : '无真机帧时自动补演示基线帧，页面数值不是真实传感器读数' }}
+            ? '只显示设备实际上报的字段，未接硬件如实缺省'
+            : '无真机帧时按基线补帧，数值非现场实测' }}
         </span>
         <span class="spacer"></span>
         <button v-if="can('channel.trip')" class="btn ghost sm" type="button"
                 :disabled="sourceBusy" @click="toggleSource">
-          {{ sourceInfo?.mode === 'mqtt' ? '切到仿真演示帧' : '切回真机帧（停仿真）' }}
+          {{ sourceInfo?.mode === 'mqtt' ? '切到基线帧' : '切回真机帧' }}
         </button>
       </div>
     </div>
@@ -320,8 +323,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p class="tiny muted hint">
-          互锁优先级：CH1 燃气（P0）&gt; CH3 工位电（P1）&gt; CH2 排风（P2）&gt; 视觉违规（P3）。
-          高优先级占用期间，低优先级恢复一律被拒。
+          互锁优先级
+          <InfoHint text="CH1 燃气（P0）&gt; CH3 工位电（P1）&gt; CH2 排风（P2）&gt; 视觉违规（P3）。高优先级占用期间，低优先级恢复一律被拒。" label="互锁优先级说明" />
         </p>
       </div>
     </section>
@@ -410,6 +413,10 @@ onBeforeUnmount(() => {
 .requires li .muted { margin-left: auto; }
 
 .hint { margin: 11px 0 0; }
+
+/* 数据源内联条：去掉整块面板底色/边框，避免深色主题下成为一条黑条 */
+.panel.source-bar { background: transparent; border: none; }
+.panel.source-bar > .panel-body { padding-left: 0; padding-right: 0; padding-top: 0; padding-bottom: 0; }
 
 .legend-readout {
   display: flex;

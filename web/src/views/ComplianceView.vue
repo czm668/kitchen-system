@@ -31,6 +31,7 @@ import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmt, fmtInt } from '../utils/format'
@@ -610,7 +611,8 @@ onBeforeUnmount(() => scope.invalidate())
         <!-- 批次与溯源：四类资料的录入/编辑 -->
         <template v-else>
           <div class="trace-hint tiny muted">
-            这里的改动会即时生效并写入配置归档，服务重启后仍在；顾客扫码读的就是这份数据。
+            溯源说明
+            <InfoHint text="这里的改动会即时生效并写入配置归档，服务重启后仍在；顾客扫码读的就是这份数据。" label="溯源说明" />
           </div>
 
           <!-- 原料批次：溯源主体 -->

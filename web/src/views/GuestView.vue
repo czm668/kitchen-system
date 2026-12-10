@@ -19,6 +19,7 @@ import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { can } from '../stores/auth'
 import { toastError, toastOk, toastWarn } from '../composables/useToast'
 import { fmtDateTime } from '../utils/format'
@@ -316,8 +317,8 @@ onMounted(load)
     </div>
 
     <div class="notice tiny">
-      演示环境无支付链路：审批通过只生成补偿凭证，不发生实际退款。AI 结论仅供参考，
-      核实与终审必须由组长 / 管理人员分别完成（双人复核）。
+      合规口径
+      <InfoHint text="演示环境无支付链路：审批通过只生成补偿凭证，不发生实际退款。AI 结论仅供参考，核实与终审必须由组长 / 管理人员分别完成（双人复核）。" label="合规口径说明" />
     </div>
 
     <StateBlock v-if="loadError" state="error" title="客诉数据加载失败" :hint="loadError">
@@ -350,8 +351,8 @@ onMounted(load)
             <div v-if="row.wants_refund" class="tiny muted">
               补偿基数 ¥{{ row.amount }} · 需两级审批
             </div>
-            <div v-if="row.blocker" class="tiny muted">
-              卡点：{{ row.blocker }}
+            <div v-if="row.blocker || row.overdue" class="row between tiny muted">
+              <span v-if="row.blocker">卡点：{{ row.blocker }}</span>
               <span v-if="row.overdue" class="tag warn">已超时</span>
             </div>
           </div>
@@ -665,6 +666,9 @@ onMounted(load)
 }
 
 .row-item.active { background: var(--accent-soft); }
+/* 状态标签靠边：`.between` 之前没定义，标签贴在行首左侧，与「待核实/结案」没对齐。
+   定义后，所有 `.row.between`（行首状态、AI 卡片、补偿/质检标签）统一右对齐靠边。 */
+.row.between { justify-content: space-between; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
 .text { font-size: 13px; line-height: 1.7; margin: 10px 0; }
