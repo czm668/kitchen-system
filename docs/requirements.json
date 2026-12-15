@@ -17,6 +17,15 @@
   "miniapp_readonly": "16/16",
   "miniapp_write": "24/24"
  },
+ "guards": {
+  "claim_guard_claims": 11635,
+  "claim_guard_min_target": 10000,
+  "claim_guard_history_fix_commits": 60,
+  "claim_guard_history_active_locks": 55,
+  "claim_guard_history_retired": 5,
+  "claim_guard_skip_whitelist_sites": 23,
+  "claim_guard_skip_runtime_baseline": 63
+ },
  "extension_route_breakdown": {
   "guest_api": 17,
   "finance_api": 9,
@@ -34,8 +43,8 @@
    "不喂隐私（openid/手机号/卡号/顾客 key）",
    "prompt_version + model + mode 可复现",
    "首屏零点击闭环：其他/无异常直接SILENT_ARCHIVE；provider预检/降级/熔断/人工复位与场景灰度；ai_events六数五指标越红线自动回滚配置",
-    "T1仅open_ticket经既有ticket.close补偿；assign_ticket/urge_item无通用逆操作，归T2事前双确认，绝不伪报撤回；ai_events重启只读恢复",
-    "人力基线须PUT /api/ai/burden/baseline持久化真实班次观察；未录入标unmeasured，不以演示基线推断实测减负"
+   "T1仅open_ticket经既有ticket.close补偿；assign_ticket/urge_item无通用逆操作，归T2事前双确认，绝不伪报撤回；ai_events重启只读恢复",
+   "人力基线须PUT /api/ai/burden/baseline持久化真实班次观察；未录入标unmeasured，不以演示基线推断实测减负"
   ],
   "new_scenarios": [
    "anomaly_explain",

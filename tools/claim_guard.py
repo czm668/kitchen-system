@@ -27,6 +27,7 @@
 | skip.whitelist | tests/ 的每个 skip 站点必须在带理由白名单内，白名单不许有失效项 |
 | miniapp.page | app.json 登记的每个页面四件套（js/json/wxml/wxss）齐全 |
 | doc.exception | 文档引用的白名单例外条目必须真实命中且写明理由（不许过期/凑数） |
+| meta.declared | 守卫自身口径也回到唯一数字源 requirements.json：`guards.*` 各项与实测总数/历史锁/skip 白名单一致，L0 引用的断言数等于声明值 |
 
 ## 用法
 
@@ -965,6 +966,99 @@ def check_miniapp_pages(layout: Layout, rep: Report) -> None:
                 rep.fail("miniapp.page", f"页面缺文件：{page}{ext}")
 
 
+# ---------------------------------------------------- 13. 守卫口径自洽（meta）
+
+
+def check_meta_declared(layout: Layout, rep: Report,
+                        expected_total: int | None = None) -> None:
+    """守卫自身的数字口径也必须来自唯一数字源 docs/requirements.json。
+
+    `expected_total` 非 None 时（仅全量运行）校验 `guards.claim_guard_claims`
+    等于本轮实际断言总数（含本类）；子集运行（--categories）不做总数比对。
+    """
+    req_path = layout.kitchen / "docs" / "requirements.json"
+    guards = (_load_json(req_path).get("guards") or {}) if req_path.is_file() else {}
+    if not isinstance(guards, dict):
+        guards = {}
+
+    def _need(key: str) -> int | None:
+        val = guards.get(key)
+        if not isinstance(val, int) or isinstance(val, bool):
+            rep.fail("meta.declared", f"requirements.json guards.{key} 缺失或非整数：{val!r}")
+            return None
+        return val
+
+    # 1) 目标下限
+    min_target = _need("claim_guard_min_target")
+    if min_target is not None:
+        if min_target != MIN_TOTAL_CLAIMS:
+            rep.fail("meta.declared",
+                     f"guards.claim_guard_min_target={min_target} ≠ MIN_TOTAL_CLAIMS={MIN_TOTAL_CLAIMS}")
+        else:
+            rep.claim("meta.declared")
+
+    # 2-4) 历史修复锁口径 = history_locks.json 实算
+    hist = _load_json(layout.kitchen / DATA_DIR / "history_locks.json")
+    locks = hist.get("locks", [])
+    counts = hist.get("counts") or {}
+    active = sum(1 for lock in locks if lock.get("status") != "retired")
+    retired = sum(1 for lock in locks if lock.get("status") == "retired")
+    fix_count = counts.get("fix_commits")
+    for key, actual in (("claim_guard_history_fix_commits", fix_count),
+                        ("claim_guard_history_active_locks", active),
+                        ("claim_guard_history_retired", retired)):
+        val = _need(key)
+        if val is not None:
+            if actual is None or val != actual:
+                rep.fail("meta.declared", f"guards.{key}={val}，history_locks.json 实算 {actual}")
+            else:
+                rep.claim("meta.declared")
+
+    # 5-6) skip 白名单口径 = skip_whitelist.json 实算
+    sk = _load_json(layout.kitchen / DATA_DIR / "skip_whitelist.json")
+    sites = sk.get("sites", [])
+    for key, actual in (("claim_guard_skip_whitelist_sites", len(sites)),
+                        ("claim_guard_skip_runtime_baseline", sk.get("runtime_baseline_skipped"))):
+        val = _need(key)
+        if val is not None:
+            if not isinstance(actual, int) or val != actual:
+                rep.fail("meta.declared", f"guards.{key}={val}，skip_whitelist.json 实算 {actual!r}")
+            else:
+                rep.claim("meta.declared")
+
+    # 7) L0 引用的断言总数必须等于声明值（防 L0 手写数字漂移）
+    declared = _need("claim_guard_claims")
+    l0_path = layout.proj / "00_当前状态.md"
+    if declared is not None:
+        l0_text = l0_path.read_text(encoding="utf-8", errors="ignore") if l0_path.is_file() else ""
+        num_pat = r"(?<![\d,])(?:\d{1,3}(?:,\d{3})+|\d+)(?![\d,])"
+        hit = bool(re.search(
+            rf"claim_guard[^\n]{{0,400}}?{num_pat}", l0_text
+        ) and any(
+            int(m.group(0).replace(",", "")) == declared
+            for seg in re.findall(r"claim_guard[^\n]{0,400}", l0_text)
+            for m in re.finditer(num_pat, seg)
+        ))
+        if hit:
+            rep.claim("meta.declared")
+        else:
+            rep.fail("meta.declared",
+                     f"{_rel(l0_path, layout.proj)} 未出现与 guards.claim_guard_claims={declared} "
+                     "一致的 claim_guard 断言数")
+
+    # 8) 全量运行时：声明总数 == 本轮实际断言总数
+    if expected_total is not None:
+        if declared is not None:
+            if declared != expected_total:
+                rep.fail("meta.declared",
+                         f"guards.claim_guard_claims={declared}，本轮实际断言总数 {expected_total}")
+            else:
+                rep.claim("meta.declared")
+        else:
+            rep.fail("meta.declared",
+                     f"guards.claim_guard_claims 缺失，本轮实际断言总数 {expected_total}")
+
+
 # ------------------------------------------------------------- 运行入口
 
 CHECKS: list[tuple[str, Callable[["Layout", Report], None]]] = []
@@ -1007,6 +1101,9 @@ def run_checks(layout: Layout, categories: Iterable[str] | None = None) -> Repor
         check_skip_whitelist(layout, rep)
     if wanted is None or "miniapp.page" in wanted:
         check_miniapp_pages(layout, rep)
+    if wanted is None or "meta.declared" in wanted:
+        # 本类固定 7 条（全量时再加声明总数 1 条）=> 全量期望总数 = 之前 + 8
+        check_meta_declared(layout, rep, rep.total + 8 if wanted is None else None)
     return rep
 
 
@@ -1019,7 +1116,7 @@ def format_report(rep: Report) -> str:
         "web.api_call": "前端 API 字面量", "web.import": "前端 import",
         "py.import": "Python 内部 import", "test.baseline": "用例基线锁定",
         "history.fix_lock": "历史修复锁定", "skip.whitelist": "skip 白名单",
-        "miniapp.page": "小程序页面四件套",
+        "miniapp.page": "小程序页面四件套", "meta.declared": "守卫口径自洽",
     }
     for cat, cnt in sorted(rep.counts.items(), key=lambda kv: -kv[1]):
         lines.append(f"  {names.get(cat, cat):<16} {cnt:>6} 条断言")
@@ -1126,12 +1223,14 @@ def self_test() -> int:
             check_skip_whitelist(tlayout, rep)
         elif cat == "miniapp.page":
             check_miniapp_pages(tlayout, rep)
+        elif cat == "meta.declared":
+            check_meta_declared(tlayout, rep)
         else:
             raise ValueError(f"未知类别 {cat}")
         return rep
 
     def mutate(cat: str, name: str, rel: str, mode: str,
-               *args: Any, expect_detected: bool = True) -> None:
+               *args: Any, expect_detected: bool = True, full_run: bool = False) -> None:
         path = (T / rel) if not rel.startswith("proj:") else (P / rel[5:])
         orig_exists = path.exists()
         orig = path.read_bytes() if orig_exists else None
@@ -1157,7 +1256,7 @@ def self_test() -> int:
                 path.write_text(args[0], encoding="utf-8")
             else:
                 raise ValueError(mode)
-            rep = run_category(cat)
+            rep = run_checks(tlayout) if full_run else run_category(cat)
             detected = bool(rep.failures)
             ok = detected == expect_detected
             detail = rep.failures[0][:120] if rep.failures else "clean"
@@ -1316,6 +1415,22 @@ def self_test() -> int:
     mutate("miniapp.page", "miniapp_delete_page_file", "miniapp/pages/menu/menu.wxml", "delete")
     mutate("miniapp.page", "miniapp_ghost_page", "miniapp/app.json", "json",
            lambda d: d["pages"].append("pages/ghost-selftest/ghost-selftest"))
+
+    # ---------------- M. 守卫口径自洽（4）
+    mutate("meta.declared", "meta_min_target_tamper", "docs/requirements.json", "json",
+           lambda d: d["guards"].__setitem__("claim_guard_min_target", 999))
+    mutate("meta.declared", "meta_history_active_tamper", "docs/requirements.json", "json",
+           lambda d: d["guards"].__setitem__(
+               "claim_guard_history_active_locks",
+               d["guards"]["claim_guard_history_active_locks"] + 1))
+    mutate("meta.declared", "meta_skip_sites_tamper", "docs/requirements.json", "json",
+           lambda d: d["guards"].__setitem__(
+               "claim_guard_skip_whitelist_sites",
+               d["guards"]["claim_guard_skip_whitelist_sites"] - 1))
+    mutate("meta.declared", "meta_claims_total_tamper", "docs/requirements.json", "json",
+           lambda d: d["guards"].__setitem__(
+               "claim_guard_claims", d["guards"]["claim_guard_claims"] + 1),
+           full_run=True)
 
     # 汇总 + 恢复必绿（未注入状态整轮应 0 失败）
     passed = sum(1 for r in results if r[2])
