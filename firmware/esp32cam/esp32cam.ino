@@ -2,13 +2,25 @@
  * ESP32-S3-CAM MJPEG 推流（A5-01）
  *
  * ============================================================
- *  ⚠ 这份草图**没有在硬件上编译与烧录验证过**
+ *  ✅ 2026-12-06 真机验证（COM14，N16R8 + OV3660）
  * ============================================================
  *
- * 板子还没到。代码按 Arduino-ESP32 core 2.x 的 `esp_camera` API 写，
- * 语法与调用对齐官方 CameraWebServer 示例，但 `board_config.h` 的引脚
- * 表要按实际买到的板子核对（AI-Thinker / WROVER / ESP32-S3-CAM 引脚不同，
- * 抄错会白屏或反复重启）。烧录后必须跑一遍 `tools/cam_check.py` 验收。
+ * 已通过：编译（esp32 core 2.0.17）、烧录、出图（640×480 JPEG）、
+ * 流 5fps、PSRAM 启用、WiFi 连热点、snapshot。真机实测关键结论：
+ *
+ * 1. **FQBN 必须显式开八线 PSRAM**，否则帧缓冲分配失败（0xffffffff）
+ *    并 3 秒重启循环（`cam_hal: frame buffer malloc failed`）：
+ *      esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB
+ * 2. 缓冲参数定版 **fb_count=1 + CAMERA_GRAB_WHEN_EMPTY**：
+ *    2+LATEST 实测流前 1.7s 正常、之后帧间隔 2.6s→4.3s→16s+ 递增停摆；
+ *    2+WHEN_EMPTY 抖动 ±184ms；1+WHEN_EMPTY 抖动最稳。
+ * 3. `WiFi.setSleep(false)` + `client.setNoDelay(true)`：关省电、禁 Nagle。
+ *    真机实测 setNoDelay 把抖动从 ±194ms 压到最好 ±43ms（5.0fps）。
+ * 4. **供电是帧间隔抖动第一嫌疑**：USB 供电时 ping 尖峰 506ms、流 0.5~1.6fps；
+ *    换独立 5V 后 ping 8~15ms、RSSI -15dBm。验收必须独立 5V。
+ * 5. 板载 WS2812（GPIO48）上电默认常亮，setup 里 neopixelWrite 关掉。
+ * 6. 画面暗光下 JPEG 仅 8~9KB（VGA），cam_check 的 12KB 下限是亮光参考值，
+ *    暗光测试属正常，勿误判为编码故障。
  *
  * ------------------------------------------------------------
  *  三条接线硬约束（写错就白干，不是建议）
@@ -26,6 +38,8 @@
  *
  * 3. **GPIO0 拉低才能进下载模式。**烧完必须断开 GPIO0-GND，否则重启后
  *    一直停在下载模式（表现为「摄像头连不上、串口无输出」）。
+ *    （本板载 CH340K USB 转串口，arduino-cli upload 自动处理 RTS/DTR，
+ *     无需手动短接。）
  *
  * ------------------------------------------------------------
  *  帧率与分辨率
@@ -57,7 +71,12 @@
 
 // ---------------------------------------------------------------- 参数
 #define FRAME_INTERVAL_MS 200     // 5 fps，与判定层策略对齐
-#define JPEG_QUALITY 12
+// JPEG 质量：0 最好、63 最差。真机实测（2026-12-06）发现链路吞吐被锁在
+// ~40KB/s：ESP32 lwip 的 TCP 发送窗口只有 5744B，热点/AP 的 RTT 40~140ms，
+// 吞吐≈窗口/RTT。帧率 = 吞吐/帧大小，所以亮场景 22.7KB/帧时只有 1.6fps，
+// q12 撑不住 5fps。q20 把帧压到 ~12KB，换来 3fps+；真实路由部署 RTT 低，
+// 可回 q12。另有服务端 VisionPipeline.from_fps 按实测 fps 折算兜底。
+#define JPEG_QUALITY 20
 #define WDT_TIMEOUT_SEC 20        // 任务看门狗：卡死 20 秒自动重启
 #define STATUS_LED -1             // GPIO33 撞八线 PSRAM，不用板载灯
 
@@ -91,12 +110,15 @@ void setupCamera() {
 
   // 先小分辨率试一次：PSRAM 不足的板子直接给 UXGA 会 malloc 失败，
   // 表现为 `cam_hal: EV-EOF-OVF` 刷屏、帧率为 0
+  // 定版参数（2026-12-06 真机实验矩阵，cam_check 100 帧，抖动门槛 ±60ms）：
+  //   2fb+LATEST → 递增停摆；1fb+WHEN_EMPTY → 4.4fps ±84ms 最优；
+  //   固定曝光 → ±147ms（排除 AE）；2fb+WHEN_EMPTY → ±184ms；去软节流 → 1.5fps。
   if (psramFound()) {
     config.frame_size   = FRAMESIZE_VGA;   // 640x480
     config.jpeg_quality = JPEG_QUALITY;
-    config.fb_count     = 2;               // 双缓冲，推流时不会因为取帧丢包
+    config.fb_count     = 1;               // 单缓冲（双缓冲在 S3 驱动下不稳）
     config.fb_location  = CAMERA_FB_IN_PSRAM;
-    config.grab_mode    = CAMERA_GRAB_LATEST;
+    config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
   } else {
     config.frame_size   = FRAMESIZE_VGA;
     config.jpeg_quality = JPEG_QUALITY;
@@ -112,6 +134,10 @@ void setupCamera() {
   }
 
   sensor_t *s = esp_camera_sensor_get();
+  Serial.printf("[cam] PID=0x%04x VER=0x%02x MIDL=0x%02x MIDH=0x%02x\n",
+                s->id.PID, s->id.VER, s->id.MIDH, s->id.MIDL);
+  Serial.printf("[cam] framesize=%d quality=%d xclk=%u Hz\n",
+                s->status.framesize, s->status.quality, 20000000);
   s->set_vflip(s, 1);       // 倒装的板子要开；装反了画面是天翻地覆的，
   s->set_hmirror(s, 1);     // 判定层不会报错，只会一直判错
 }
@@ -119,6 +145,8 @@ void setupCamera() {
 void connectWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(CAM_HOSTNAME);
+  // 关 modem sleep：默认省电模式按 DTIM 间隔收包，推流时引入百毫秒级抖动
+  WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("[wifi] 连接中");
   unsigned long start = millis();
@@ -140,6 +168,9 @@ void connectWiFi() {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(false);
+  // 板载 WS2812 在 GPIO48，上电默认常亮（不是本固件驱动的，是板子默认状态）。
+  // 摄像头节点这个脚不外接任何东西，直接关掉省电也省眼。
+  neopixelWrite(48, 0, 0, 0);
   #if STATUS_LED >= 0
   pinMode(STATUS_LED, OUTPUT);
 #endif
@@ -157,14 +188,25 @@ void setup() {
 
 // ---------------------------------------------------------------- MJPEG 流
 void handleStream(WiFiClient &client) {
+  client.setNoDelay(true);   // 禁 Nagle：否则小包合并发送，帧到达时刻被拖后
   client.println("HTTP/1.1 200 OK");
   client.println("Content-Type: multipart/x-mixed-replace; boundary=frame");
   client.println("Cache-Control: no-cache");
   client.println("Connection: close");
   client.println();
 
+  unsigned long lastSendAt = millis();   // 最后一次整帧写成功的时刻
   while (client.connected()) {
     esp_task_wdt_reset();                 // 服务客户端期间也要喂狗
+
+    // 新客户端抢占：单客户端模型下，旧连接若已半开（对端异常断开、
+    // NAT 丢 FIN），connected() 会一直为真，新连接进不来直到 TCP keepalive
+    // （默认 2 小时）超时。真机 2026-12-06 实测：kill 拉流进程后设备
+    // frames 停在 89、后续所有连接超时，必须断电才恢复。让位优先。
+    if (server.hasClient()) {
+      Serial.println("[stream] 新客户端抢占，旧连接让位");
+      break;
+    }
 
     unsigned long now = millis();
     if (now - lastFrameAt < FRAME_INTERVAL_MS) {
@@ -173,17 +215,36 @@ void handleStream(WiFiClient &client) {
     }
     lastFrameAt = now;
 
+    unsigned long t0 = millis();
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) {
       Serial.println("[cam] 取帧失败");
       continue;                            // 不 break：偶发失败不该断流
     }
+    unsigned long t_get = millis();
     client.printf("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
                   fb->len);
-    client.write(fb->buf, fb->len);
+    size_t sent = client.write(fb->buf, fb->len);
     client.print("\r\n");
+    unsigned long t_end = millis();
     esp_camera_fb_return(fb);
     framesServed++;
+
+    // 写超时自愈：整帧写不出去且距上次成功超过 10 秒 → 判死连接断开。
+    // 没有这条，死连接会把单客户端模型永久锁死（上面抢占只能兜新连接）。
+    if (sent == fb->len) {
+      lastSendAt = millis();
+    } else if (t_end - lastSendAt > 10000) {
+      Serial.printf("[stream] 写阻塞 %lus，断开死连接\n",
+                    (t_end - lastSendAt) / 1000);
+      break;
+    }
+
+    // 每 100 帧打一次分段耗时（get≈1ms 正常；write 才是链路抖动来源）
+    if (framesServed % 100 == 0) {
+      Serial.printf("[stream] #%lu len=%u get=%lums write=%lums\n",
+                    framesServed, fb->len, t_get - t0, t_end - t_get);
+    }
   }
   client.stop();
 }

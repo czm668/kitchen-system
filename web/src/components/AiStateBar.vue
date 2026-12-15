@@ -80,7 +80,7 @@ const text = computed(() => props.reason || meta.value.hint)
 .step-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: 0;
   border: 1px solid var(--line);
   background: transparent;
   flex: none;

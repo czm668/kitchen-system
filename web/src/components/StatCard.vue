@@ -151,8 +151,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 契约 §10 T7：ledger 推广为默认——去卡片化，数字直接坐在画布上，
-   分隔交给父级发丝线。零卡片圆角、零阴影、零左侧色条。 */
+/* StatCard · 数字坐纸面，标签做小型大写；颜色只留给异常值。 */
 .stat {
   background: none;
   border: none;
@@ -164,11 +163,13 @@ onBeforeUnmount(() => {
   gap: var(--sp-2);
   position: relative;
   overflow: visible;
+  min-width: 0;
 }
-/* 契约 §3 状态标记：8px 语义圆点 + label 文字（色+文双重，取消色条） */
 .tone-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  flex: none; background: var(--muted);
+  width: 8px; height: 8px;
+  border-radius: 0;
+  flex: none;
+  background: var(--muted);
 }
 .tone-dot.ok { background: var(--ok); }
 .tone-dot.warn { background: var(--warn); }
@@ -177,31 +178,29 @@ onBeforeUnmount(() => {
 
 .top { display: flex; align-items: center; gap: var(--sp-2); }
 .label {
-  font-size: var(--fs-1);
+  font-size: 11px;
   color: var(--muted);
-  letter-spacing: 0.01em;
-  font-weight: 500;
+  letter-spacing: 0.08em;
+  font-weight: 700;
   line-height: 1.4;
 }
 .mark { color: var(--muted); opacity: 0.75; flex: none; margin-left: auto; }
-/* 可信度标记贴右；紧跟其后的图标不再重复吃 auto 外边距 */
 .cred-mark { margin-left: auto; }
 .cred-mark + .mark { margin-left: 0; }
 
-/* 字号 5 档：结论数字用 --fs-4(40px)，文字态用 --fs-3(21px)。num 已带 tabular-nums。 */
 .value {
-  font-size: var(--fs-4);
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-size: clamp(42px, 4.4vw, 60px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
-.value.text { font-size: var(--fs-3); letter-spacing: -0.01em; font-weight: 600; }
-.value-skeleton { height: 44px; width: 58%; }
+.value.text { font-size: var(--fs-3); letter-spacing: -0.02em; font-weight: 700; }
+.value-skeleton { height: 48px; width: 58%; }
 .unit {
   font-size: var(--fs-2);
-  font-weight: 450;
+  font-weight: 500;
   color: var(--muted);
   margin-left: 4px;
   letter-spacing: 0;
@@ -214,11 +213,5 @@ onBeforeUnmount(() => {
 .hint { font-size: var(--fs-1); color: var(--muted); }
 .note { font-size: var(--fs-1); color: var(--muted); line-height: 1.5; }
 .samples { margin-left: auto; }
-
-/* ledger prop 保留为兼容入口：默认已是去卡片化形态，无需额外样式。
-   .stat.ledger .value { margin-top: 0; } 由调用方按需覆盖。 */
-
-/* 数值刷新脉冲：一次透明度呼吸（纯 opacity，合成层）。
-   keyframes 引用 theme.css 的全站 value-flash（KpiView 读数同款）。 */
 .value.flash { animation: value-flash 600ms var(--ease-out); }
 </style>

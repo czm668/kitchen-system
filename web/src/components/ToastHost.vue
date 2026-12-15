@@ -68,7 +68,7 @@ const ICONS = { ok: 'check', warn: 'alert', danger: 'alert', info: 'link' }
   cursor: pointer;
   padding: 2px;
   display: flex;
-  border-radius: 4px;
+  border-radius: var(--radius);
   flex: none;
 }@media (hover: hover) {
   .close:hover { color: var(--text); background: var(--surface-2); }

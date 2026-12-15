@@ -64,6 +64,15 @@ export function fmtDuration(seconds) {
 }
 
 /** ISO 字符串或 epoch 秒 → `HH:MM:SS`。 */
+/** 秒数 → 时分秒时钟（00:00:00），用于时长类指标：等宽定长，天然对齐。 */
+export function fmtClock(seconds) {
+  if (isBlank(seconds)) return DASH
+  const total = Math.max(0, Math.floor(Number(seconds)))
+  if (!Number.isFinite(total)) return DASH
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`
+}
+
 export function fmtTime(value, { seconds = true } = {}) {
   const date = toDate(value)
   if (!date) return DASH

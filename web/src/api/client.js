@@ -39,21 +39,49 @@ export function onUnauthorized(fn) {
   return () => listeners.delete(fn)
 }
 
-export function getToken() {
+/** 取存储对象：浏览器、隐私模式、Node 测试沙箱里都可能不存在，缺就退化为 null。 */
+function store(name) {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) || ''
+    return globalThis[name] || null
   } catch {
-    // 隐私模式下 sessionStorage 可能抛异常，退化成「不记住令牌」
+    return null
+  }
+}
+
+function readStore(s) {
+  try {
+    return s ? (s.getItem(TOKEN_KEY) || '') : ''
+  } catch {
+    // 隐私模式下存储可能抛异常，退化成「不记住令牌」
     return ''
   }
 }
 
-export function setToken(token) {
+export function getToken() {
+  // 勾选「记住登录」时令牌落在 localStorage（跨会话免密），否则只在本标签 sessionStorage。
+  // 注意先取对象再读值：直接写 readStore(localStorage) 会在参数求值时抛 ReferenceError，
+  // 函数内的 try/catch 救不到（隐私模式/Node 沙箱都会踩到）。
+  return readStore(store('localStorage')) || readStore(store('sessionStorage'))
+}
+
+export function setToken(token, remember = false) {
+  const local = store('localStorage')
+  const session = store('sessionStorage')
   try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token)
-    else sessionStorage.removeItem(TOKEN_KEY)
+    if (token) {
+      if (remember) {
+        local?.setItem(TOKEN_KEY, token)
+        session?.removeItem(TOKEN_KEY)
+      } else {
+        session?.setItem(TOKEN_KEY, token)
+        local?.removeItem(TOKEN_KEY)
+      }
+    } else {
+      local?.removeItem(TOKEN_KEY)
+      session?.removeItem(TOKEN_KEY)
+    }
   } catch {
-    /* 忽略：见上 */
+    /* 忽略：存储不可用时不记住登录 */
   }
 }
 

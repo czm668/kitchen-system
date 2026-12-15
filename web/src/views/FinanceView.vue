@@ -286,8 +286,7 @@ onMounted(load)
       <div class="panel-body">
         <div class="h2">经营账本仅店长可见</div>
         <div class="caption" style="margin-top: 8px">
-          毛利、净利、标准成本与期间费用属于店内经营数据，组长、操作员与观察员账号无权查看。
-          如需访问请用店长账号登录。
+          仅店长可见 <InfoHint text="毛利、净利、标准成本与期间费用属于店内经营数据，组长、操作员与观察员账号无权查看。如需访问请用店长账号登录。" label="权限说明" />
         </div>
       </div>
     </section>
@@ -299,10 +298,10 @@ onMounted(load)
       </StateBlock>
       <template v-else-if="overview">
       <div v-if="stale" class="notice" role="alert">
-        <strong>当前数据已过期</strong> · {{ error }}。下方保留上一次成功结果，请勿作为最新经营结论。
+        <strong>当前数据已过期</strong> · {{ error }}<InfoHint text="下方保留上一次成功结果，请勿作为最新经营结论。" label="过期提示" />
         <button class="btn ghost sm" type="button" @click="load">重新加载</button>
       </div>
-      <div v-else-if="loading" class="tiny muted" role="status">正在刷新当前区间数据…</div>
+      <div v-else-if="loading" class="tiny muted" role="status">刷新中…</div>
       <!-- 顶部：区间 + 导出 -->
       <div class="toolbar">
         <div class="segmented">
@@ -315,7 +314,7 @@ onMounted(load)
           <span class="tiny muted">至</span>
           <input v-model="end" class="input sm" type="date" aria-label="结束日期" @change="invalidateRange" />
           <button class="btn ghost sm" :disabled="busy || loading" @click="load">刷新</button>
-          <button class="btn sm" :disabled="busy" @click="exportCsv">导出流水 CSV</button>
+          <button class="btn sm" :disabled="busy" @click="exportCsv">导出 CSV</button>
         </div>
       </div>
 
@@ -326,13 +325,13 @@ onMounted(load)
       </div>
 
       <div v-if="canShowEmpty && !hasFinancialActivity" class="notice">
-        <strong>当前区间无经营记录</strong> · 金额为账本空区间结果，非实测数据。
+        <strong>当前区间无经营记录</strong> · 账单空区间结果，非实测数据。
       </div>
 
       <!-- KPI -->
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="tiny muted">营业额（已上桌确认）<CredibilityDot /></div>
+          <div class="tiny muted">营业额<CredibilityDot /></div>
           <div class="kpi-num mono">{{ money(overview.revenue) }}</div>
           <div class="tiny muted">{{ overview.order_count || 0 }} 单 · 客单价 {{ money(overview.avg_ticket) }}</div>
         </div>
@@ -370,7 +369,7 @@ onMounted(load)
             <span class="tiny muted">{{ overview.from }} ~ {{ overview.to }}</span></div>
           <div class="panel-body">
             <div v-if="canShowEmpty && (!overview.trend.length || !trendHasValue)" class="empty compact">
-              区间内尚无营业额 · 上桌确认订单后按日显示
+              暂无营业额 <InfoHint text="上桌确认订单后按日显示。" label="说明" />
             </div>
             <div v-else class="bars">
               <div v-for="row in overview.trend" :key="row.date" class="bar-col">
@@ -398,7 +397,7 @@ onMounted(load)
           <div class="panel-body">
             <!-- 生成中（首次，还没有旧日报可看）：骨架按「标题条 + 点评卡 + 正文块」
                  的真实形状占位，读屏器能听到状态；覆盖在线模型约 1s 的等待期 -->
-            <StateBlock v-if="reportBusy && !report" title="正在生成当日经营日报…">
+            <StateBlock v-if="reportBusy && !report" title="生成日报中…">
               <template #skeleton>
                 <div style="display: flex; flex-direction: column; gap: 12px">
                   <div class="skeleton" style="height: 26px; width: 46%"></div>
@@ -409,7 +408,7 @@ onMounted(load)
                 </div>
               </template>
             </StateBlock>
-            <div v-else-if="canShowEmpty && !report" class="empty compact">点击「生成」查看当日经营日报与 AI 点评</div>
+            <div v-else-if="canShowEmpty && !report" class="empty compact">点击生成查看日报</div>
             <template v-else>
               <div class="row between" style="margin-bottom: 8px">
                 <span class="mono bold">{{ report.title }}</span>
@@ -420,7 +419,7 @@ onMounted(load)
               <div class="ai-card">
                 <div class="tiny">{{ report.summary }}</div>
                 <div v-if="report.degraded_reason" class="tiny muted" style="margin-top: 6px">
-                  在线模型不可用，已自动降级：{{ report.degraded_reason }}
+                  在线模型不可用，已降级：{{ report.degraded_reason }}
                 </div>
               </div>
               <pre class="report-md mono">{{ report.content_md }}</pre>
@@ -436,23 +435,23 @@ onMounted(load)
       <!-- 菜品毛利排行 -->
       <section class="panel">
         <div class="panel-head"><span class="panel-title">菜品毛利排行</span>
-          <span class="tiny muted">按毛利降序 · 成本口径逐行标注</span></div>
+          <span class="tiny muted">按毛利降序 <InfoHint text="成本口径逐行标注" label="排序说明" /></span></div>
         <div class="panel-body">
-          <div v-if="canShowEmpty && !overview.dishes?.length" class="empty compact">区间内暂无已上桌订单</div>
+          <div v-if="canShowEmpty && !overview.dishes?.length" class="empty compact">暂无已上桌订单</div>
           <table aria-label="表格：菜品、销量、营业额、食材成本、毛利、毛利率、成本口径" v-else class="table cards">
             <thead><tr>
-              <th scope="col">菜品</th><th scope="col">销量</th><th scope="col">营业额</th><th scope="col">食材成本</th>
-              <th scope="col">毛利</th><th scope="col">毛利率</th><th scope="col">成本口径</th>
+              <th scope="col">菜品</th><th scope="col">销量</th><th scope="col">营收</th><th scope="col">食材</th>
+              <th scope="col">毛利</th><th scope="col">毛利率</th><th scope="col">口径</th>
             </tr></thead>
             <tbody>
               <tr v-for="row in overview.dishes" :key="row.dish_id">
                 <td data-label="菜品">{{ row.name }}</td>
                 <td data-label="销量" class="mono">{{ row.qty }}</td>
-                <td data-label="营业额" class="mono">{{ money(row.revenue) }}</td>
-                <td data-label="食材成本" class="mono">{{ money(row.cost) }}</td>
+                <td data-label="营收" class="mono">{{ money(row.revenue) }}</td>
+                <td data-label="食材" class="mono">{{ money(row.cost) }}</td>
                 <td data-label="毛利" class="mono">{{ money(row.gross) }}</td>
                 <td data-label="毛利率" class="mono">{{ pct(row.margin) }}</td>
-                <td data-label="成本口径"><span class="tag" :class="row.cost_source === 'manual' ? 'ok' : 'plain'">
+                <td data-label="口径"><span class="tag" :class="row.cost_source === 'manual' ? 'ok' : 'plain'">
                   {{ row.cost_source === 'manual' ? '手工' : '估算 35%' }}</span></td>
               </tr>
             </tbody>
@@ -464,7 +463,7 @@ onMounted(load)
         <!-- 成本维护 -->
         <details v-if="canWrite || dishes.length" class="panel secondary">
           <summary class="panel-head"><span class="panel-title">标准成本维护（高级）</span>
-            <span class="tiny muted">售价 × 35% 为估算默认值</span></summary>
+            <span class="tiny muted">售价 × 35% 估算</span></summary>
           <div class="panel-body">
             <div class="tiny muted row gap-8" style="margin-bottom: 8px">
               成本口径
@@ -537,7 +536,7 @@ onMounted(load)
           </div>
         </div>
         <div class="panel-body">
-          <div v-if="canShowEmpty && !entries.length" class="empty compact">区间内暂无账目（下单未上桌的不进流水）</div>
+          <div v-if="canShowEmpty && !entries.length" class="empty compact">暂无账目 <InfoHint text="下单未上桌的不进流水" label="口径说明" /></div>
           <table aria-label="表格：时间、流水号、类型、分类、单号 / 菜品、金额、口径、备注" v-else class="table cards">
             <thead><tr>
               <th scope="col">时间</th><th scope="col">流水号</th><th scope="col">类型</th><th scope="col">分类</th>
@@ -572,26 +571,35 @@ onMounted(load)
 .finance-view { display: grid; gap: var(--sp-4); align-content: start; }
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* 空态只留一句结论：30px 上下留白 + 空面板会把首屏变成「什么都没有」。 */
-.empty.compact { padding: 14px var(--sp-3); }
+.empty.compact { padding: 10px var(--sp-3); }
+.empty.compact::before { width: 96px; height: 1px; margin-bottom: 0; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 /* 与 StatCard 同一套读数比例：34px / 640 字重 / 负字距，两页数字看起来是一个系统 */
 .kpi {
   padding: 15px 18px; border-radius: var(--radius); background: var(--surface-1);
-  border: 1px solid rgba(0, 0, 0, 0.05);
-  box-shadow: var(--shadow-float);
+  border: 1px solid var(--line);
+  box-shadow: none;
   display: flex; flex-direction: column; gap: 6px;
-  transition: box-shadow var(--dur-1) var(--ease-out);
+  transition: border-color var(--dur-1) var(--ease-out);
 }
+/* 标题行（含可信度点）不换行：标题过长时「● 实时」不再被挤到第二行，
+   6 张卡才会真正等高、读数与脚注上下对齐 */
+.kpi > .tiny.muted:first-child {
+  display: flex; align-items: center; gap: 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 脚注贴底：等高卡里所有说明行对齐到同一基线 */
+.kpi > .tiny.muted:last-child { margin-top: auto; }
 :root[data-theme="dark"] .kpi { border-color: var(--line); }@media (hover: hover) {
-  .kpi:hover { box-shadow: var(--shadow-float); }
+  .kpi:hover { border-color: var(--ink-line); }
 }
 @media (pointer: coarse) {
-  .kpi:active { box-shadow: var(--shadow-float); }
+  .kpi:active { border-color: var(--ink-line); }
 }
 
 .kpi.negative .kpi-num { color: var(--danger-ink); }
 .kpi-num {
-  font-size: 26px; font-weight: 640; letter-spacing: -0.03em;
+  font-size: 30px; font-weight: 700; letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums; line-height: 1.15;
 }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: var(--sp-4); }
@@ -613,19 +621,19 @@ onMounted(load)
 .bar-fill {
   /* 柱高变化走 scaleY（origin 底部）：height transition 每帧触发布局，
      transform 只走合成层。占满 track 高度、用缩放表达比例。 */
-  width: 100%; height: 100%; border-radius: 5px 5px 2px 2px;
+  width: 100%; height: 100%; border-radius: 0;
   background: var(--accent); opacity: .82;
   transform-origin: bottom center;
   transition: transform var(--dur-2) var(--ease-out);
 }
 .bar-day { margin-top: 6px; font-size: var(--fs-1); white-space: nowrap; }
 .segmented {
-  display: inline-flex; padding: 3px; border-radius: 8px;
+  display: inline-flex; padding: 3px; border-radius: var(--radius-lg);
   background: var(--surface-2); gap: 2px; border: 1px solid var(--line);
 }
 .segmented button {
   border: none; background: none; color: var(--muted); cursor: pointer;
-  min-height: 32px; padding: 6px 12px; border-radius: 6px; font-size: var(--fs-1); font-weight: 500;
+  min-height: 32px; padding: 6px 12px; border-radius: var(--radius-lg); font-size: var(--fs-1); font-weight: 500;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }@media (hover: hover) {
   .segmented button:hover { color: var(--text); }

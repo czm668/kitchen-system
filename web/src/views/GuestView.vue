@@ -283,7 +283,7 @@ onMounted(load)
                 @click="filter = item.key">{{ item.label }}</button>
       </div>
       <span class="spacer"></span>
-      <span class="tiny muted">待处理 {{ overview?.pending || 0 }} 单</span>
+      <span class="tiny muted">待办 {{ overview?.pending || 0 }} 单</span>
       <CredibilityDot />
       <span v-if="overview?.overdue && overview.overdue.length" class="tag warn">
         SLA 超时 {{ overview.overdue.length }} 单
@@ -291,21 +291,21 @@ onMounted(load)
       <!-- 质检口径：低分与慢响应优先于单量被看到 -->
       <span v-if="quality.feedback_count" class="tag"
             :class="quality.csat >= 4 ? 'ok' : 'warn'">
-        满意度 {{ quality.csat }} 分（{{ quality.feedback_count }} 条评价）
+        满意度 {{ quality.csat }} 分（{{ quality.feedback_count }} 条）
       </span>
       <span v-if="quality.feedback_count" class="tiny muted">
-        首响中位 {{ quality.first_response_min }} 分
+        首响 {{ quality.first_response_min }} 分
       </span>
       <CredibilityDot />
       <span v-if="quality.followup_pending" class="tag danger">
-        低分待回访 {{ quality.followup_pending }} 单
+        待回访 {{ quality.followup_pending }} 单
         <template v-if="quality.followup_overdue"> · 超时 {{ quality.followup_overdue }}</template>
       </span>
       <span v-if="quality.followup_total" class="tiny muted">
         回访 {{ quality.followup_done }}/{{ quality.followup_total }}
         <template v-if="quality.followup_done">
           · 及时率 {{ Math.round(quality.followup_on_time_rate * 100) }}%
-          <template v-if="quality.followup_late_done">（超时补做 {{ quality.followup_late_done }}）</template>
+          <template v-if="quality.followup_late_done">（补做 {{ quality.followup_late_done }}）</template>
         </template>
       </span>
       <span v-if="qa.count" class="tag" :class="qa.avg >= 90 ? 'ok' : qa.avg >= 70 ? 'info' : 'warn'">
@@ -333,7 +333,7 @@ onMounted(load)
         </div>
         <div class="panel-body tight">
           <StateBlock v-if="loading" />
-          <div v-else-if="!shown.length" class="empty">暂无工单，可从小程序「智能客服」提交一条。</div>
+          <div v-else-if="!shown.length" class="empty">暂无工单<InfoHint text="可从小程序「智能客服」提交。" label="说明" /></div>
           <div v-for="row in shown" :key="row.id"
                class="row-item" :class="{ active: row.id === selectedId }"
                role="button" tabindex="0" :aria-pressed="row.id === selectedId"
@@ -387,11 +387,11 @@ onMounted(load)
               <span v-else class="tag plain">SLA 剩 {{ selected.handling.sla_remain_min }} 分</span>
             </div>
             <div class="tiny" style="margin-top:6px">
-              当前环节：{{ selected.handling.stage_label || selected.state }}
+              环节：{{ selected.handling.stage_label || selected.state }}
             </div>
             <div class="tiny">
               卡点：{{ selected.handling.blocker || '无' }}
-              <span v-if="selected.handling.blocker_owner"> · 责任人 {{ selected.handling.blocker_owner }}</span>
+              <span v-if="selected.handling.blocker_owner"> · 负责 {{ selected.handling.blocker_owner }}</span>
             </div>
             <div v-if="actionText(selected.handling)" class="tiny muted" style="margin-top:6px">
               已执行：{{ actionText(selected.handling) }}
@@ -405,26 +405,26 @@ onMounted(load)
           <!-- AI 建议：只读参考 -->
           <div class="ai-card">
             <div class="row between">
-              <span class="label">AI 辅助建议（仅供参考）</span>
+              <span class="label">AI 建议（仅供参考）</span>
               <span class="tag plain">
                 {{ selected.ai_suggestion?.mode === 'live' ? '在线模型' : '离线规则引擎' }}
               </span>
             </div>
             <div class="tiny">{{ selected.ai_suggestion?.summary || '—' }}</div>
             <div v-if="selected.ai_suggestion?.reply" class="tiny" style="margin-top:6px">
-              对客回复：{{ selected.ai_suggestion.reply }}
+              回复：{{ selected.ai_suggestion.reply }}
             </div>
             <div v-if="selected.ai_suggestion?.degraded_reason" class="tiny muted">
-              自动降级：{{ selected.ai_suggestion.degraded_reason }}
+              降级：{{ selected.ai_suggestion.degraded_reason }}
             </div>
             <div v-if="selected.ai_suggestion?.injection_suspected" class="tiny danger-text">
-              检测到疑似指令注入，已强制转人工（原文未被修改）
+              检测到疑似指令注入，已强制转人工 <InfoHint text="原文未被修改。" label="说明" />
             </div>
           </div>
 
           <!-- 证据 -->
           <div class="label" style="margin-top: 14px">证据（{{ selected.verified_count || 0 }} 条已核实）</div>
-          <div v-if="!selected.evidences.length" class="tiny muted">顾客未提交证据</div>
+          <div v-if="!selected.evidences.length" class="tiny muted">无证据</div>
           <label v-for="ev in selected.evidences" :key="ev.id" class="ev-row checkbox-control">
             <input v-if="canReview && selected.needs_evidence" v-model="checked[ev.id]"
                    type="checkbox" />
@@ -446,7 +446,7 @@ onMounted(load)
               <span class="tag plain mono">{{ selected.compensation.cap_label }}</span>
             </div>
             <div class="tiny" style="margin-top: 6px">
-              标准方案：<b>{{ (COMPENSATIONS.find(c => c.key === selected.compensation.suggest) || {}).label || selected.compensation.suggest }}</b>
+              标准：<b>{{ (COMPENSATIONS.find(c => c.key === selected.compensation.suggest) || {}).label || selected.compensation.suggest }}</b>
               <span v-if="selected.compensation.alternatives.length">
                 · 可选：{{ selected.compensation.alternatives.map(k => (COMPENSATIONS.find(c => c.key === k) || {}).label || k).join(' / ') }}
               </span>
@@ -458,21 +458,21 @@ onMounted(load)
               · {{ why }}
             </div>
             <div v-if="selected.compensation.chosen" class="tiny" style="margin-top: 6px">
-              已选方案：{{ selected.compensation.chosen_label || selected.compensation.chosen }}
+              已选：{{ selected.compensation.chosen_label || selected.compensation.chosen }}
             </div>
           </div>
 
           <!-- 质检评分卡：只评可取证项，服务态度明确交人工 -->
           <div v-if="selected.qa" class="ai-card" style="margin-top: 12px">
             <div class="row between">
-              <span class="label">质检评分卡 · 机器可判 {{ Math.round(selected.qa.coverage * 100) }}%</span>
+              <span class="label">质检卡 · 机器可判 {{ Math.round(selected.qa.coverage * 100) }}%</span>
               <span class="tag" :class="qaGradeClass[selected.qa.grade] || 'plain'">
                 {{ selected.qa.grade }} {{ selected.qa.normalized }} 分
               </span>
             </div>
             <div class="tiny muted" style="margin: 6px 0">
-              自动 {{ selected.qa.score }}/{{ selected.qa.applicable_max }} 分 ·
-              服务态度 30 分待人工补评 · 不是完整质检分
+              自动 {{ selected.qa.score }}/{{ selected.qa.applicable_max }} 分
+              <InfoHint text="服务态度 30 分待人工补评 · 不是完整质检分" label="质检口径" />
             </div>
             <div v-if="selected.qa.deductions.length" class="qa-list">
               <div v-for="d in selected.qa.deductions" :key="d.id" class="qa-line">
@@ -484,14 +484,14 @@ onMounted(load)
               可判项零扣分
             </div>
             <div class="tiny muted" style="margin-top: 6px">
-              人工补评：{{ selected.qa.manual_items.map(x => x.name + '(' + x.max + ')').join('、') }}
+              补评：{{ selected.qa.manual_items.map(x => x.name + '(' + x.max + ')').join('、') }}
             </div>
           </div>
 
           <!-- 低分当日回访：发事件只是"看到"，这里才是"跟到"的闭环 -->
           <div v-if="selected.followup_due" class="ai-card" style="margin-top: 12px">
             <div class="row between">
-              <span class="label">低分当日回访 · {{ selected.feedback_score }} 分</span>
+              <span class="label">当日回访 · {{ selected.feedback_score }} 分</span>
               <span class="tag" :class="selected.followup_late ? 'warn'
                     : (selected.followup_state === 'done' ? 'ok'
                     : (selected.followup_overdue ? 'danger' : 'warn'))">
@@ -501,23 +501,23 @@ onMounted(load)
               </span>
             </div>
             <div class="tiny muted" style="margin-top:6px">
-              当日截止 {{ selected.followup_due.slice(0, 16).replace('T', ' ') }}
+              截止 {{ selected.followup_due.slice(0, 16).replace('T', ' ') }}
               <template v-if="selected.followup_state === 'done'">
                 · {{ selected.followup_by }} 于 {{ selected.followup_at.slice(0, 16).replace('T', ' ') }} 回访
               </template>
             </div>
             <div v-if="selected.followup_state === 'done'" class="tiny" style="margin-top:6px">
-              联系情况：{{ selected.followup_note }}
+              联系：{{ selected.followup_note }}
             </div>
             <template v-else>
               <div v-if="selected.followup_script" class="tiny" style="margin-top:8px">
-                建议话术：{{ selected.followup_script.text }}
+                话术：{{ selected.followup_script.text }}
               </div>
               <div class="tiny muted" style="margin-top:4px">{{ selected.followup_script.forbid }}</div>
               <div v-if="canFollowup" class="actions" style="margin-top:8px">
                 <input v-model="followupNote" class="input sm grow"
                        aria-label="回访联系情况"
-                       placeholder="填写联系情况（如：已电话联系，顾客接受重做方案）" />
+                       placeholder="填写联系情况（如：已电话联系，顾客接受重做）" />
                 <button class="btn sm primary" :disabled="busy" @click="doFollowup">
                   记录回访并关闭
                 </button>
@@ -527,7 +527,7 @@ onMounted(load)
 
           <!-- 金额：只读 -->
           <div v-if="selected.wants_refund" class="kv-row">
-            <span class="tiny muted">补偿基数（下单价格快照）</span>
+            <span class="tiny muted">补偿基数</span>
             <span class="mono bold">¥{{ selected.amount }}</span>
           </div>
           <div v-if="selected.voucher_no" class="kv-row">
@@ -545,11 +545,11 @@ onMounted(load)
                         :disabled="c.disabled">{{ c.label }}</option>
               </select>
               <button class="btn sm primary" :disabled="busy" @click="resolve">
-                单人直通处理
+                单人直通
               </button>
             </template>
             <template v-if="canReview && selected.needs_evidence">
-              <button class="btn sm" :disabled="busy" @click="review">核实勾选的证据</button>
+              <button class="btn sm" :disabled="busy" @click="review">核实证据</button>
             </template>
             <template v-if="canApprove && selected.needs_approval && !canResolve">
               <select v-model="compensation" class="select sm">
@@ -568,18 +568,17 @@ onMounted(load)
             </select>
             <input v-model="rejectReason" class="input sm grow"
                    aria-label="驳回内部原因"
-                   placeholder="内部原因（管理端与审计可见，不推给顾客）" />
+                   placeholder="内部原因（内部可见，不推给顾客）" />
             <button class="btn ghost sm" :disabled="busy" @click="reject">确认驳回</button>
           </div>
           <div v-if="showReject" class="tiny muted" style="margin-top: 6px">
             顾客将收到按「{{
               (REJECT_CODES.find(c => c.key === rejectCode) || {}).label
-            }}」生成的标准说明（含补证操作与 7 天期限）；上面的内部原因只进审计。
+            }}」生成的标准说明（含补证与 7 天期限）<InfoHint text="上面的内部原因只进审计。" label="说明" />
           </div>
           <div v-if="canResolve && (selected.needs_evidence || selected.needs_approval)"
                class="tiny muted" style="margin-top: 8px">
-            管理员可单人直通：选方案后一步完成核实与终审。需要双人复核时设
-            KITCHEN_DUAL_REVIEW=1 重启服务，即可恢复「核实人≠终审人」流程。
+            管理员可单人直通 <InfoHint text="选方案后一步完成核实与终审。需要双人复核时设 KITCHEN_DUAL_REVIEW=1 重启服务，即可恢复「核实人≠终审人」流程。" label="单人直通说明" />
           </div>
           <div v-else-if="!canApprove && selected.needs_approval" class="tiny muted" style="margin-top: 8px">
             终审仅管理人员可操作。
@@ -591,18 +590,18 @@ onMounted(load)
             {{ fmtDateTime(h.time) }} · {{ h.actor }} · {{ h.action }} → {{ h.state }}
           </div>
         </div>
-        <div v-else class="panel-body"><div class="empty">选择左侧工单查看详情</div></div>
+        <div v-else class="panel-body"><div class="empty">选择左侧工单</div></div>
       </section>
 
       <!-- 画像 + AI 审计 -->
       <section class="panel side">
         <div class="panel-head"><span class="panel-title">顾客画像</span></div>
         <div class="panel-body tight">
-          <div v-if="profileLoading" class="tiny muted">正在加载当前顾客画像…</div>
+          <div v-if="profileLoading" class="tiny muted">加载画像…</div>
           <StateBlock v-else-if="profileError" state="error" compact title="顾客画像加载失败" :hint="profileError">
             <button class="btn ghost sm" type="button" @click="loadProfile">重试</button>
           </StateBlock>
-          <div v-else-if="!profile" class="tiny muted">选择工单后加载匿名档案</div>
+          <div v-else-if="!profile" class="tiny muted">选择工单查看档案</div>
           <template v-else>
             <div class="tiny mono">{{ profile.profile.guest_key }}</div>
             <div class="text" style="margin-top: 8px">
@@ -648,11 +647,11 @@ onMounted(load)
 .seg { display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: var(--radius);
   background: var(--surface-1); border: 1px solid var(--line); }
 .seg-btn { border: none; background: none; color: var(--muted); padding: 4px 11px;
-  min-height: 32px; border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  min-height: 32px; border-radius: var(--radius); cursor: pointer; font-size: 12px; white-space: nowrap; }
 .seg-btn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .notice { padding: 9px 14px; border-radius: var(--radius);
   background: var(--accent-soft); color: var(--text); }
-.layout { display: grid; grid-template-columns: 280px minmax(0, 1fr) 260px; gap: 14px; align-items: start; }
+.layout { display: grid; grid-template-columns: 280px minmax(0, 1fr) 260px; gap: 14px; align-items: stretch; }
 @media (max-width: 1240px) { .layout { grid-template-columns: 260px minmax(0, 1fr); }
   .side { grid-column: 1 / -1; } }
 @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
@@ -677,7 +676,7 @@ onMounted(load)
 .ai-card { padding: 10px 12px; border-radius: var(--radius);
   background: var(--surface-2); border-top: 1px solid var(--line); }
 .ev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
-.ev-photo { flex: none; width: 44px; height: 44px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+.ev-photo { flex: none; width: 44px; height: 44px; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); }
 .ev-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .btn.primary { background: var(--accent, #0071e3); color: #fff; border-color: var(--accent, #0071e3); }
 .grow { flex: 1; min-width: 0; }

@@ -94,14 +94,20 @@ def test_runtime_warms_detector_once_and_closes_reader():
     assert runtime._thread is None
 
 
-def test_runtime_open_failure_closes_reader_and_does_not_start_thread():
+def test_runtime_open_failure_keeps_thread_for_reconnect():
+    """帧源首连失败不得阻塞管理端：线程保留并持续重连（2026-12-06 真机断网）。"""
     reader = FakeReader(fail_open=True)
     runtime = VisionRuntime(
         reader, FakeDetector(), fps=5.0, rois=(),
         pipeline_factory=lambda *args, **kwargs: FakePipeline())
-    with pytest.raises(OSError, match="camera offline"):
-        runtime.start()
-    assert reader.closed == 1
+    runtime.start()                       # 不再抛：视觉是附加能力
+    try:
+        assert reader.opened == 1
+        assert reader.closed == 1
+        assert runtime._thread is not None
+        assert runtime._thread.is_alive()
+    finally:
+        runtime.stop()
     assert runtime._thread is None
 
 
@@ -147,8 +153,8 @@ def test_default_runtime_uses_active_manifest_factory(monkeypatch):
     detector = FakeDetector()
     calls = []
 
-    def active_manifest():
-        calls.append("active")
+    def active_manifest(*, device="cpu"):
+        calls.append(("active", device))
         return detector
 
     class Runtime:
@@ -164,7 +170,7 @@ def test_default_runtime_uses_active_manifest_factory(monkeypatch):
                         active_manifest)
     monkeypatch.setattr("kitchen.vision.bootstrap.VisionRuntime", Runtime)
     runtime = build_vision_runtime("http://camera/stream", (), fps=5.0)
-    assert calls == ["active"]
+    assert calls == [("active", "cpu")]
     assert runtime.detector is detector
     assert runtime.started is True
 
@@ -189,6 +195,9 @@ def test_production_main_assembles_active_manifest_runtime_once(tmp_path, monkey
 
         def attach_vision_runtime(self, runtime):
             self.vision_runtime = runtime
+
+        def set_vision_setup_error(self, message):
+            self.vision_setup_error = message
 
         def observe_vision_tick(self, result):
             self.vision_tick = result
@@ -215,8 +224,10 @@ def test_production_main_assembles_active_manifest_runtime_once(tmp_path, monkey
 
     runtime.stop = stop_runtime
 
-    def build(url, rois, *, fps, on_tick=None):
-        calls.append((url, rois, fps, on_tick))
+    def build(url, rois, *, fps, on_tick=None, flame_guard=None, disposal=None,
+              detector_device="cpu", detector_mode="manifest"):
+        calls.append((url, rois, fps, on_tick, flame_guard, disposal,
+                      detector_device, detector_mode))
         return runtime
 
     monkeypatch.setattr("kitchen.api.state.AppState", FakeState)
@@ -239,18 +250,27 @@ def test_production_main_assembles_active_manifest_runtime_once(tmp_path, monkey
     assert calls[0][1][0].station_id == 1
     assert calls[0][2] == 5.0
     assert calls[0][3] == states[0].observe_vision_tick
+    # v5：服务端必须装配 #16 处置（单路 CH3），且推理设备默认 cpu
+    from kitchen.vision.disposal import ViolationDisposal
+
+    disposal = calls[0][5]
+    assert isinstance(disposal, ViolationDisposal)
+    assert disposal.bank.capacity == 1
+    assert calls[0][6] == "cpu"
     assert states[0].vision_runtime is runtime
     assert runtime.stopped is True
 
+    # 镜像不支持视觉时降级继续运行（旧行为是整服务启动失败），原因进看板
     monkeypatch.setenv("KITCHEN_VISION_RUNTIME_SUPPORTED", "0")
-    with pytest.raises(RuntimeError, match="标准生产镜像未包含视觉推理依赖"):
-        server_module.main([
-            "--var", str(tmp_path), "--no-seed",
-            "--vision-mjpeg-url", "http://camera/stream",
-            "--vision-rois-json", '[{"station_id":1,"bbox":[0,0,1,1]}]',
-        ])
+    result = server_module.main([
+        "--var", str(tmp_path), "--no-seed",
+        "--vision-mjpeg-url", "http://camera/stream",
+        "--vision-rois-json", '[{"station_id":1,"bbox":[0,0,1,1]}]',
+    ])
+    assert result == 0
     assert len(calls) == 1
     assert states[-1].stopped is True
+    assert "标准生产镜像" in states[-1].vision_setup_error
 
 
 def test_production_main_stops_state_when_state_start_fails(tmp_path, monkeypatch):

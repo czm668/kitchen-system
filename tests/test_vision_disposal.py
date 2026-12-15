@@ -282,3 +282,22 @@ class TestDescription:
         _bank, disposal = build()
         text = disposal.dispose(violation(), now=T0).describe()
         assert "power_cut" in text and "语音" not in text.split("｜")[0]
+
+
+def test_切电与恢复触发动作下发回调():
+    """视觉切电必须经 on_action 转发到设备（2026-12-07 补的下行桥）。
+
+    只改互锁状态机不转发时，真机表现是「看板已断电、继电器不动」。
+    """
+    from datetime import datetime
+
+    calls = []
+    bank = StationPowerBank(
+        capacity=1, on_action=lambda action, channel: calls.append((action, channel)))
+    moment = datetime(2026, 12, 7, 11, 0)
+    assert bank.cut(1, source="vision_violation", now=moment) == "cut"
+    assert calls == [("power_cut", "CH3")]
+    bank.confirm(1, "web", "lead01")
+    bank.confirm(1, "tft", "lead01")
+    assert bank.restore(1) == "restored"
+    assert calls[-1] == ("power_restore", "CH3")

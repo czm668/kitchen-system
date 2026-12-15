@@ -301,7 +301,7 @@ onUnmounted(() => {
     <template v-else>
       <AiStateBar :state="aiState" :reason="aiReason" />
       <section class="panel frontline" aria-live="polite">
-        <div class="head"><h2>本次处置</h2><span class="tag ok">本页本次 0 次点击</span></div>
+        <div class="head"><h2>本次处置</h2><span class="tag ok">本次 0 点击</span></div>
         <template v-if="receipt">
           <p class="line"><b>{{ timeText }}</b><span class="muted">窗口 {{ frontline.window_sec }}s · 每 {{ frontline.sampling_interval_sec }}s 采样 · {{ frontline.sample_count }} 点</span></p>
           <p class="line done">{{ rolledBack ? '已撤回本轮 AI 建单，未留新增待办' : frontline.done_text }}</p>
@@ -321,7 +321,7 @@ onUnmounted(() => {
             <p>{{ receipt.advice?.prompt_version }} · {{ receipt.advice?.model }} · {{ execution.audit_id || '仅归档，无执行审计号' }}</p>
           </div>
         </template>
-        <p v-else class="muted">当前角色仅可查看面板与审计，首屏自动判断需 ai.advise 权限。</p>
+        <p v-else class="muted">仅可查看面板与审计 <InfoHint text="首屏自动判断需 ai.advise 权限。" label="权限说明" /></p>
       </section>
 
       <section v-if="burden" class="panel">
@@ -331,7 +331,11 @@ onUnmounted(() => {
           <span>提案 <b>{{ burden.base?.proposals }}</b><CredibilityDot /></span><span>自动完成 <b>{{ burden.base?.auto_executed }}</b><CredibilityDot /></span>
           <span>人工介入 <b>{{ burden.base?.human_interventions }}</b><CredibilityDot /></span><span>待办增量 <b>{{ burden.base?.pending_delta }}</b><CredibilityDot /></span>
         </div>
-        <p class="muted">自动完成率 {{ pct(burden.metrics?.automation_rate) }} · 人工介入率 {{ pct(burden.metrics?.human_intervention_rate) }} · 拒绝率 {{ pct(burden.metrics?.rejection_rate) }} · 撤回率 {{ pct(burden.metrics?.rollback_rate) }} · 人均待办增量 {{ burden.metrics?.pending_delta_per_capita }}</p>
+        <p class="muted">
+          自动完成 {{ pct(burden.metrics?.automation_rate) }} · 人工介入 {{ pct(burden.metrics?.human_intervention_rate) }} ·
+          拒绝 {{ pct(burden.metrics?.rejection_rate) }} · 撤回 {{ pct(burden.metrics?.rollback_rate) }} ·
+          人均待办 {{ burden.metrics?.pending_delta_per_capita }}
+        </p>
         <p class="muted">{{ burden.baseline_kind === 'observed_shift' ? `已录班次 ${burden.baseline?.shift_id} · ${burden.baseline?.observed_at}` : '未测量：尚无实际上班观察基线，不能据此宣称实测减负。' }}</p>
         <button v-if="canExport" class="btn ghost sm" @click="exportAudit">导出审计</button>
       </section>
@@ -350,14 +354,14 @@ onUnmounted(() => {
           <label v-for="[key, label] in sceneOptions" :key="key">{{ label }}灰度 %<input v-model.number="form.scenario_rollout[key]" type="number" min="0" max="100" step="1" /></label>
         </div>
         <p>
-          <label><input type="checkbox" v-model="form.require_human_t2" /> 人工复核模式：派单/催菜/指派/客诉等软件动作改为需人工点确认</label><br />
-          <small>默认关闭：软件动作自动执行，可看板纠正。<InfoHint text="红线只涉物理/不可逆动作（关阀、断电、恢复供电、退款、结算、改阈值），永不由 AI 执行；需要更严格复核时再勾选此项。" label="人工复核模式说明" /></small>
+          <label><input type="checkbox" v-model="form.require_human_t2" /> 人工复核模式：软件动作需人工确认</label><br />
+          <small>默认关闭：软件动作自动执行 <InfoHint text="默认关闭时软件动作自动执行，可看板纠正。勾选后派单/催菜/指派/客诉等软件动作改为需人工点确认。红线只涉物理/不可逆动作（关阀、断电、恢复供电、退款、结算、改阈值），永不由 AI 执行。" label="人工复核模式说明" /></small>
         </p>
         <div class="actions"><button class="btn" :disabled="configBusy" @click="previewConfig">预览差异与出站字段</button><button class="btn" :disabled="configBusy" @click="testConfig">测试连接</button><button class="btn" :disabled="configBusy" @click="saveConfig">预检并保存</button><button class="btn ghost" :disabled="!config.rollback_available" @click="rollbackConfig">回滚上一版</button><button class="btn ghost" @click="resetProvider">人工复位</button></div>
         <details v-if="preview" open class="evidence"><summary>保存前字段级清单（不落库）</summary><pre>{{ JSON.stringify(preview.diff, null, 2) }}</pre><ul><li v-for="field in preview.outbound_fields" :key="field.path">{{ field.path }}：{{ field.description }}</li></ul></details>
         <p v-if="probe" :class="probe.ok ? 'ok-text' : 'danger-text'">{{ probe.state }} · {{ probe.ok ? '预检通过' : probe.error }}</p>
         <details class="evidence"><summary>录入实际上班观察基线</summary>
-          <p class="muted">填上线前同口径原始计数；空表不代表零，禁止填演示数冒充实测。</p>
+          <p class="muted">空表不代表零，禁止填演示数冒充实测 <InfoHint text="填上线前同口径原始计数。" label="基线口径" /></p>
           <div class="form-grid">
             <label>班次标识<input v-model.trim="baselineForm.shift_id" required /></label>
             <label>观察时刻（含时区）<input v-model="baselineForm.observed_at" type="datetime-local" step="1" required /></label>
@@ -394,7 +398,7 @@ h2 { margin: 0; font-size: var(--fs-2); }
 .line { margin: 12px 0; gap: 16px; }
 .done { font-size: 18px; font-weight: 650; }
 .muted { color: var(--muted); font-size: var(--fs-2); }
-.tag { padding: 3px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: var(--fs-1); }
+.tag { padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--fs-1); }
 .tag.ok, .ok-text { color: var(--ok-ink); }
 .tag.danger, .danger-text { color: var(--danger-ink); }
 .actions { margin: 10px 0; }

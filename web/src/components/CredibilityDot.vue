@@ -66,7 +66,7 @@ const title = computed(() => props.hint || `${word.value}数据`)
 .cred-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: 0;
   flex: none;
   background: var(--muted);
   box-sizing: border-box;

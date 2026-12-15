@@ -1,105 +1,61 @@
 /* ============================================================================
-   设计变量与基础样式
+   设计变量与基础样式 · 瑞士国际主义 + Bento 网格（2026-12-10 重构）
    ----------------------------------------------------------------------------
-   ## 设计定位：精密仪表台，不是通用 SaaS 后台
+   设计主张：**网格与对比替代装饰**。
+   · 无衬线一支笔（Noto Sans SC / Helvetica），标题用字重与字距分层，不用宋体；
+   · 纯白纸面、1px 网格线、0 圆角、0 阴影；层级靠黑白对比与留白；
+   · 颜色只承载语义：红 = 危险，绿 = 正常，橙 = 注意；主操作是黑，不抢语义色；
+   · Bento 栅格 = 12 列 + 跨列 + 1px 缝露出底色，格与格之间是一条真实的网格线。
 
-   后厨监控台的读者只有两类：站在灶台边花 3 秒扫一眼的操作员，和答辩时盯着
-   投影看的评委。两种场景的共同要求是**低认知负荷**——一眼能分出「哪里出事了」
-   和「哪里只是数据」。
-
-   所以整套视觉只做一件事：**用层级差异代替装饰**。靠字号、留白、明度台阶
-   和一根 2px 状态色条来分层，不堆渐变、不堆图标、不堆卡片嵌套。参考的三套
-   成熟做法：Linear 的密度与克制（同一屏放更多信息但不挤）、Vercel Dashboard
-   的边框+微阴影分层（浅色下有清晰边界又不显重）、Apple HIG 的材质与色彩
-   （语义色只用于语义，不做装饰）。
-
-   ## 为什么不用 UI 组件库
-
-   Element Plus 在这个项目里只用到「表格 + 按钮 + 弹窗 + 抽屉」，而这四样在
-   一个 12 页的管理端里手写不到 400 行 CSS。换来的是：没有 500KB 的依赖、
-   没有版本升级时的样式覆盖战、也不用给每个组件写 `:deep()`。
-
-  ## 配色基准：检定仪表台（2026-12 改版）
-
-  语义色承担安全语义不动（绿/橙/红仍是 iOS 系一档），改的是**中性面与强调色**：
-  浅色底从苹果冷灰 #F5F5F7 换成带一丝灶间余温的暖灰 `#f7f6f3`（不锈钢在灶间
-  的反光不是冷灰），强调色从苹果蓝换成**检定章蓝** `#0f5e8c`——计量检定合格章
-  的那种沉蓝，比 #0071E3 深两档，白字对比从 4.56:1 提到 7.0:1。界面上的彩色
-  越少、越沉，红绿橙的安全语义就越响。灰阶全部随底色转暖。
-
-  ## 读数字为什么用 mono 字体栈
-
-  `--mono` 全站承担「读数、时间戳、编号」三类文字。字体栈首选 Cascadia Mono
-  （Windows 10+ 自带）/ SF Mono（macOS 自带），**不引 webfont**：本机 CI 与
-  `file://` 兜底演示都要求离线可用，webfont 加载失败会退化成衬线体，比系统
-  mono 难看得多。等宽 + tabular-nums 让读数刷新时小数点不左右抖——这是仪表
-  的字体，不是 Linear 的字体。
-
-   ## 语义色为什么拆成 fill / ink 两组
-
-   同一个 `--ok` 既要当进度条填充色（要鲜亮），又要当 soft 底上的文字色
-   （要够深才读得清），一个值满足不了两个场景：#34C759 当 11px 文字只有
-   1.9:1，肉眼几乎糊成一片。所以拆开——
-
-     `--ok`      = 填充/描边/图形色，负责「看起来是绿的」
-     `--ok-ink`  = soft 底或白底上的文字色，负责「读得清」，已按 WCAG AA 复算
-
-   这组拆分同时修掉了原方案里 11 处 4.5:1 不达标的文字。
-
-   ## 数字为什么用 `tabular-nums`
-
-   温度从 78.4 跳到 78.9 时，非等宽数字会让整行左右抖一下。监控台上一排数字
-   一起抖，看着像数据在跳变。
+   这一版刻意删掉了玻璃拟物、黄铜/镀铬渐变、景深光斑与大面积内阴影：
+   它们是「看起来很像某个模板」的来源。识别度改由**瑞士式版面**提供——
+   超大标题、细网格、反色块、编号与字距。
    ========================================================================== */
 
-/* ============================================================================
-   设计变量与基础样式 · 21 号契约 token 体系（2026-12-04）
-   ----------------------------------------------------------------------------
-   精密仪表台：用 1px 发丝线与明度阶梯取代卡片与阴影，首屏压到 2-3 个信息单元。
-   语义色只承载安全语义；检定章蓝 --accent 仅用于主按钮 / 当前导航 / 链接。
-   回滚：theme.legacy.css 为改版前完整快照。
-   ========================================================================== */
 :root {
-  /* 表面与线条：中性 6 色。强线用 color-mix 派生，不新增 token。 */
-  --bg: #f7f6f3;
-  --surface-1: #fbfaf7;
-  --surface-2: #f0eee8;
-  --line: #e4e1d8;
-  --text: #211f1b;
-  --muted: #6e6c64;
+  /* 表面与线条：纸白 + 中性灰线。--ink-line 是主分割线（黑）。 */
+  --bg: #f1f1ee;
+  --surface-1: #ffffff;
+  --surface-2: #e8e8e3;
+  --surface-3: #deded8;
+  --line: #d2d2cb;
+  --ink-line: #111111;
+  --text: #111111;
+  --muted: #5e5e58;
 
-  /* 强调色：检定章蓝，白字 7.0:1。仅限主按钮 / 当前导航 / 链接。 */
-  --accent: #0f5e8c;
-  --accent-ink: #0f5e8c;
-  --accent-hover: #0c4d72;
-  --accent-solid: #0f5e8c;
-  --accent-soft: rgba(15, 94, 140, 0.09);
-  --accent-line: rgba(15, 94, 140, 0.30);
+  /* 强调色 = 黑：主按钮 / 当前导航 / 链接。语义色留给真正的语义。 */
+  --accent: #111111;
+  --accent-ink: #111111;
+  --accent-hover: #000000;
+  --accent-solid: #111111;
+  --accent-soft: rgba(17, 17, 17, 0.06);
+  --accent-line: rgba(17, 17, 17, 0.85);
+  --on-accent: #ffffff;
 
-  /* 语义色：fill + ink 双组，ink 按 soft 底 12px ≥4.5:1 复算。 */
-  --ok: #248a3d;
-  --ok-ink: #1a7431;
-  --ok-soft: rgba(36, 138, 61, 0.13);
-  --warn: #b25d00;
-  --warn-ink: #96500a;
-  --warn-soft: rgba(178, 93, 0, 0.14);
-  --danger: #d70015;
-  --danger-ink: #c4000f;
-  --danger-soft: rgba(215, 0, 21, 0.09);
-  --info: #0f5e8c;
-  --info-ink: #0f5e8c;
+  /* 语义色：瑞士红是唯一的高饱和色，出现在「出事」的地方。 */
+  --ok: #1f7a45;
+  --ok-ink: #176b3d;
+  --ok-soft: rgba(31, 122, 69, 0.12);
+  --warn: #a35b00;
+  --warn-ink: #8a4c00;
+  --warn-soft: rgba(163, 91, 0, 0.13);
+  --danger: #e10600;
+  --danger-ink: #b00600;
+  --danger-soft: rgba(225, 6, 0, 0.09);
+  --info: #111111;
+  --info-ink: #111111;
   --on-danger: #ffffff;
 
-  /* 字体：家族 2（Heading 宋 / Body 黑），字重 3（700/400/600）。无 --font-mono。 */
-  --font-heading: "Noto Serif SC", serif;
-  --font-body: "Noto Sans SC", sans-serif;
+  /* 字体：单一家族，无衬线。字重 400/500/600/700。 */
+  --font-heading: "Noto Sans SC", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-body: "Noto Sans SC", "Helvetica Neue", Helvetica, Arial, sans-serif;
 
-  /* 字号 5 档：12 / 14(→16) / 21 / 40 / 48–64。删 13/15/17/26/28/36。 */
+  /* 字号 5 档：12 / 14(→16) / 24 / 44 / 56–80。 */
   --fs-1: 12px;
   --fs-2: 14px;
-  --fs-3: 21px;
-  --fs-4: 40px;
-  --fs-5: clamp(48px, 5vw, 64px);
+  --fs-3: 24px;
+  --fs-4: 44px;
+  --fs-5: clamp(56px, 6vw, 80px);
 
   /* 间距 6 档 */
   --sp-1: 4px;
@@ -109,111 +65,122 @@
   --sp-5: 24px;
   --sp-6: 32px;
 
-  /* 圆角 1 档（仅输入/按钮/分段；面板圆角 = 0） */
-  --radius: 4px;
-  /* 阴影 1 档（仅浮层：抽屉/弹窗/toast） */
-  --shadow-float: 0 2px 8px rgba(0, 0, 0, 0.06), 0 16px 48px rgba(0, 0, 0, 0.12);
+  /* 方角是这套版面的一部分：0 圆角，仅保留 1px 网格。 */
+  --radius: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 0px;
+  --shadow-float: 4px 4px 0 rgba(17, 17, 17, 0.14), 0 18px 40px rgba(0, 0, 0, 0.10);
 
-  /* 焦点环：契约硬约束 2px + offset 2px；用较深的 ink 保证浅底上可见 */
-  --focus-ring-color: var(--accent-ink);
+  /* —— 兼容旧构件的材质变量：全部收敛为平面，避免「新皮肤 + 旧玻璃」混搭 —— */
+  --light-angle: 180deg;
+  --mat-edge-light: inset 0 0 0 0 transparent;
+  --mat-edge-light-strong: inset 0 0 0 0 transparent;
+  --mat-edge-side: inset 0 0 0 0 transparent;
+  --mat-edge-dark: inset 0 0 0 0 transparent;
+  --mat-sheen: none;
+  --mat-metal: var(--surface-1);
+  --mat-metal-flat: var(--surface-1);
+  --mat-chrome: var(--surface-2);
+  --mat-brass: var(--surface-2);
+  --mat-glass: var(--surface-1);
+  --mat-glass-blur: none;
+  --shadow-raised: none;
+  --shadow-raised-sm: none;
+  --shadow-sunken: none;
 
-  /* 动效：曲线 3 / 时长 3。禁 linear/ease/bounce/elastic。 */
+  /* Bento：格与格之间露出的那条线，就是网格本身。 */
+  --bento-gap: 1px;
+  --bento-line: var(--line);
+
+  --focus-ring-color: #111111;
+
+  /* 动效：曲线 3 / 时长 3。禁用 linear/bounce。 */
   --dur-1: 120ms;
-  --dur-2: 220ms;
-  --dur-3: 340ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-inout: cubic-bezier(0.2, 0, 0, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
 
-  /* z-index 阶梯，禁止魔法数字 */
   --z-sticky: 10;
   --z-tabbar: 20;
   --z-toast: 30;
-  /* 普通提示层（ToastHost）：高于 toast、低于 dialog（契约 §2.7 补的一档） */
   --z-toast-top: 35;
   --z-dialog: 40;
   --tabbar-h: 56px;
   --statusbar-h: 56px;
-  --sidebar: 216px;
+  --sidebar: 236px;
 
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #1b1a18;
-  --surface-1: #262624;
-  --surface-2: #30302e;
-  --surface-3: #3a3a37;
-  --line: #3f3f3c;
-  --text: #f5f5f7;
-  --muted: #b1afa8;
+  --bg: #0f0f0e;
+  --surface-1: #171716;
+  --surface-2: #232321;
+  --surface-3: #2c2c29;
+  --line: #3a3a36;
+  --ink-line: #f4f4f0;
+  --text: #f4f4f0;
+  --muted: #a8a8a2;
 
-  --accent: #3f8fb9;
-  --accent-ink: #7fc2e2;
-  --accent-hover: #2e6f94;
-  --accent-solid: #3f8fb9;
-  --accent-soft: rgba(63, 143, 185, 0.14);
-  --accent-line: rgba(63, 143, 185, 0.40);
+  --accent: #f4f4f0;
+  --accent-ink: #f4f4f0;
+  --accent-hover: #ffffff;
+  --accent-solid: #f4f4f0;
+  --accent-soft: rgba(244, 244, 240, 0.10);
+  --accent-line: rgba(244, 244, 240, 0.70);
+  --on-accent: #111111;
 
-  --ok: #30d158;
-  --ok-ink: #4ade7a;
-  --ok-soft: rgba(48, 209, 88, 0.12);
-  --warn: #ff9f0a;
-  --warn-ink: #ffb340;
-  --warn-soft: rgba(255, 159, 10, 0.10);
+  --ok: #4ade7a;
+  --ok-ink: #7ff0a6;
+  --ok-soft: rgba(74, 222, 122, 0.12);
+  --warn: #ffb340;
+  --warn-ink: #ffd08a;
+  --warn-soft: rgba(255, 179, 64, 0.12);
   --danger: #ff453a;
-  --danger-ink: #ff8078;
-  --danger-soft: rgba(255, 69, 58, 0.10);
-  --info: #3f8fb9;
-  --info-ink: #7fc2e2;
-  --on-danger: #1d1d1f;
+  --danger-ink: #ff8a80;
+  --danger-soft: rgba(255, 69, 58, 0.12);
+  --info: #f4f4f0;
+  --info-ink: #f4f4f0;
+  --on-danger: #111111;
 
-  --focus-ring-color: var(--accent-ink);
+  --mat-metal: var(--surface-1);
+  --mat-metal-flat: var(--surface-1);
+  --mat-chrome: var(--surface-2);
+  --mat-brass: var(--surface-2);
+  --mat-glass: var(--surface-1);
+  --shadow-raised: none;
+  --shadow-raised-sm: none;
+  --shadow-sunken: none;
+
+  --bento-line: #3a3a36;
+  --focus-ring-color: #f4f4f0;
+  --shadow-float: 4px 4px 0 rgba(0, 0, 0, 0.5), 0 18px 40px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
 
-/* 375px 硬约束：长单词 / URL 不撑破容器。overflow-wrap:anywhere 在任意字符处断行，
-   比 break-word 更稳（后者对超长无空格串无效）。html 的 overflow:clip 是第二道保险。 */
 body { overflow-wrap: anywhere; }
-
 html, body, #app { height: 100%; }
+html, body { scroll-padding-bottom: calc(var(--tabbar-h) + var(--sp-4)); }
 
-/* 键盘可达：Tab 聚焦视口底部的元素时，焦点环不能被 fixed 的底栏压住
-   （契约 §9.2「焦点可见」+ §9.1 第 10 项「粘性元素不互相覆盖」）。
-   本项目真实的滚动容器是 .content（overflow-y:auto），html 是 overflow:clip
-   不滚动，所以真正起作用的那条写在 App.vue 的窄屏段里；这里保留 html/body
-   一份，防止将来滚动容器改动后这条保险失效。 */
-html, body {
-  scroll-padding-bottom: calc(var(--tabbar-h) + var(--sp-4));
-}
-
-/* 画布兜底：html 显式铺主题底色，即使 body 背景被什么覆盖，画布也永远是主题色。
-   overflow: clip 掐掉文档级滚动条——所有滚动都发生在 .content 内部，
-   文档级的横向溢出只会产生一条不该存在的滚动条。 */
 html {
   background: var(--bg);
   overflow: clip;
-  /* iOS 横屏时会自作主张放大正文字号，整套间距就跟着错位；明确关掉 */
   -webkit-text-size-adjust: 100%;
-  /* 点按高亮由下面的 :active 自己给，不要系统那层半透明方块：
-     深色主题下它是一块突兀的浅灰，浅色主题下又几乎看不见 */
   -webkit-tap-highlight-color: transparent;
 }
 
-/* 触屏上双击会被当成"缩放"而等 300ms 才派发 click。这个项目没有双击手势，
-   全部控件直接声明 manipulation，点下去立即响应。 */
-button, a, [role="button"], input, select, textarea, label {
-  touch-action: manipulation;
-}
-/* 既然关掉了系统高亮，就自己给一层「按下去有反应」的反馈 */
+button, a, [role="button"], input, select, textarea, label { touch-action: manipulation; }
 @media (pointer: coarse) {
   button:active, .btn:active, .nav-item:active { opacity: 0.78; }
 }
 
-#app { background: var(--bg); }
+#app { background: transparent; }
 
+/* 纸面：纯色，没有任何光斑/渐变。版面自己承担层次。 */
 body {
   margin: 0;
   background: var(--bg);
@@ -222,47 +189,45 @@ body {
   font-size: var(--fs-2);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
-  /* 中文在 macOS 上默认字距偏松，收一点点让标题更紧实 */
   text-rendering: optimizeLegibility;
-
-  /* ---- 中文排版规范（契约 §2.6）----
-     这三项都是**纯渐进增强**：浏览器不认就忽略，文字照排，版面不跳、
-     功能不缺。按契约 §9.1 第 14 项（2026-12-04 修正口径），这种情况
-     不要求写显式 @supports 分支，直接写属性即可。
-     逐项「关闭后功能是否完整」见
-     docs/ui-probe/P1-5_supports_证据清单_2026-12-04.md */
-  /* 行首行尾禁则：不让标点掉到行首/行尾 */
   line-break: strict;
-  /* 标点挤压：全角标点自动收半角 */
   text-spacing-trim: space-first;
-  /* 悬挂标点：行首标点挂出边界，不占字宽 */
   hanging-punctuation: first last;
 }
 
 a { color: var(--accent-ink); text-decoration: none; }
-/* a:hover 移到文件末尾的 @media (hover:hover) 块（见「指针能力分层」段） */
+::selection { background: var(--text); color: var(--surface-1); }
 
-h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -0.015em; }
-/* 标题均衡换行：多行时每行长度接近，不会最后一行孤零零挂一个词 */
+/* ---------------------------------------------------------------- 字族分工
+   单一无衬线：大字用字重 + 负字距做「瑞士标题」，小字用字距 + 大写字形做标签。
+   标题不做宋体碑刻感——那正是上一版最重的模板痕迹。 */
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
 h1, h2, h3, .panel-title { text-wrap: balance; }
-h1 { font-size: var(--fs-3); line-height: 1.3; }
-h2 { font-size: var(--fs-2); line-height: 1.4; }
-h3 { font-size: var(--fs-2); line-height: 1.45; }
+h1, .h1, .display-title {
+  font-family: var(--font-heading);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+h1 { font-size: var(--fs-3); }
+h2 { font-size: var(--fs-2); letter-spacing: -0.012em; }
+h3 { font-size: var(--fs-2); letter-spacing: -0.008em; }
+.small, .panel-sub, .title-desc { letter-spacing: -0.004em; }
+.tiny:not(.mono):not(.num) { letter-spacing: 0.02em; }
 
 button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
 
-/* ------------------------------------------------------------ 键盘可达性
-   全站统一焦点环。`:focus-visible` 只在键盘触发时出现，鼠标点击不闪边框。
-   `:where()` 零特异性，业务组件想覆盖直接写自己的即可。
-   summary 天然可聚焦（details 折叠头），漏掉会退化成浏览器默认 1px 环。 */
 :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
-/* 表单控件与折叠头的焦点环与自身圆角对齐 */
-:where(input, select, textarea, summary):focus-visible { border-radius: var(--radius); }
+:where(input, select, textarea, summary):focus-visible { border-radius: 0; }
 
-/* 尊重系统「减少动态效果」：全站动画与过渡一次性关掉，而不是逐个组件声明 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -272,15 +237,6 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   }
 }
 
-/* ------------------------------------------------------------ 展开与主题切换的渐进增强
-   两项都是「支持则更顺滑、不支持则原样工作」的原生能力，零依赖：
-   · `interpolate-size: allow-keywords` + `::details-content` 让 <details>
-     展开高度从 0 过渡到 auto（Chromium 131+；旧浏览器忽略该规则，
-     details 行为不变）。overflow 裁掉的是过渡瞬间的溢出，不影响内部
-     sticky 表头——clip 不是滚动容器。
-   · 主题切换走 View Transitions API（App.vue / LoginView.vue 里用
-     特性检测包裹），这里只把默认交叉溶解压到 240ms，防止大面积换色
-     时旧帧拖太久。 */
 @media (prefers-reduced-motion: no-preference) {
   :root { interpolate-size: allow-keywords; }
   details::details-content {
@@ -291,39 +247,23 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
       block-size var(--dur-3) var(--ease-out);
   }
   details[open]::details-content { block-size: auto; }
-  /* ---- 路由切换 / 主题切换共用的一对 VT 动画 ----
-     旧页快照淡出（退场用 --ease-in），新页快照 8px 上移淡入（进场用
-     --ease-out-expo，仪表指针落定感）。主题切换同样走这对动画：大面积
-     换色时带一点垂直流向，比纯 crossfade 更有「翻页」的意图感。
-     transform 作用在 VT 快照伪元素上，不在真实 DOM 祖先上，所以
-     不会触发 <select> 弹层锚定问题。 */
-  ::view-transition-old(root) { animation: vt-out 180ms var(--ease-in) both; }
-  ::view-transition-new(root) { animation: vt-in 280ms var(--ease-out) both; }
-}
-@keyframes vt-out {
-  to { opacity: 0; }
-}
-@keyframes vt-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
 }
 
-/* ---- 数值刷新闪现（全站共用：StatCard / 关键读数）----
-   数据「活着」的最低成本表达：旧值淡出、新值落定，一次 600ms 呼吸。 */
+/* 数值刷新闪现：全站共用，一次 600ms 呼吸。 */
 @keyframes value-flash {
   from { opacity: 0.15; }
   to { opacity: 1; }
 }
 
-/* ---------------------------------------------------------------- 布局件
-   D3 发丝线 + 明度阶梯去卡片化：常态零阴影零圆角。
-   分组用 --surface-1 抬升 + 1px --line，不用卡片套卡片。 */
+/* ---------------------------------------------------------------- 面板
+   平面白块 + 1px 线 + 0 圆角。面板之间不再互相套卡、也不调阴影。 */
 .panel,
 .card {
   background: var(--surface-1);
   border: 1px solid var(--line);
   border-radius: 0;
   box-shadow: none;
+  min-width: 0;
 }
 
 .panel-head {
@@ -331,30 +271,24 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: 13px var(--sp-4);
-  border-bottom: 1px solid var(--line);
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ink-line);
+  /* 统一标题行高度：相邻面板即使一个带按钮一个只有文字，分隔线也落在同一水平 */
+  min-height: 60px;
 }
-
-.panel-title {
-  font-size: var(--fs-2);
-  font-weight: 600;
-  letter-spacing: 0.005em;
-  color: var(--text);
-}
+.panel-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
 .panel-sub { font-size: var(--fs-1); color: var(--muted); font-weight: 400; letter-spacing: 0; }
-/* 内边距 12px 与 --radius(18)/--radius-sm(6) 构成同心圆角（18 = 6 + 12） */
-.panel-body { padding: var(--sp-4); }
+.panel-body { padding: 20px; }
 .panel-body.tight { padding: 0; }
-/* 卡脚：补充说明、合计、次级操作。与 body 用细线分隔，读的时候不会被当成数据行 */
 .panel-foot {
-  padding: 10px var(--sp-4);
+  padding: 12px 18px;
   border-top: 1px solid var(--line);
-  background: var(--surface-2);
+  background: var(--surface-1);
   font-size: var(--fs-1);
   color: var(--muted);
 }
 
-/* 页面级容器：所有视图的外层。统一最大宽度与区块节奏，避免每页各写一套。 */
+/* 页面级容器 */
 .view { display: flex; flex-direction: column; gap: var(--sp-4); }
 .page-head {
   display: flex;
@@ -362,20 +296,23 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   justify-content: space-between;
   gap: var(--sp-4);
   flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--ink-line);
 }
-.page-head h1 { font-size: var(--fs-3); }
-.page-head p { margin: 2px 0 0; font-size: var(--fs-2); color: var(--muted); }
+.page-head h1 { font-size: clamp(28px, 3vw, 40px); letter-spacing: -0.035em; }
+.page-head p { margin: 4px 0 0; font-size: var(--fs-2); color: var(--muted); }
 .section-title {
-  font-size: var(--fs-2);
-  font-weight: 600;
-  color: var(--muted);
-  letter-spacing: 0.01em;
+  font-size: var(--fs-1);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding-left: 10px;
+  border-left: 4px solid var(--ink-line);
 }
-/* 页面内的大号结论文字（合规凭证的「全部达标」等），比 h2 更有重量 */
-.h1 { font-size: var(--fs-4); font-weight: 650; letter-spacing: -0.025em; line-height: 1.2; }
-.h2 { font-size: var(--fs-2); font-weight: 600; }
+.h1 { font-size: var(--fs-4); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.h2 { font-size: var(--fs-2); font-weight: 700; }
 
-/* 说明条（§3 Notice）：单行 --fs-1 --muted，无左侧色条、无边框、无底色 */
 .notice {
   font-size: var(--fs-1);
   color: var(--muted);
@@ -383,15 +320,11 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 .notice strong { color: var(--text); font-weight: 600; }
 
+/* ---------------------------------------------------------------- 栅格 */
 .grid { display: grid; gap: var(--sp-4); }
-/* 双栏默认不拉伸：左右两栏内容量天然不等，stretch 会把内容少的那栏
-   拉成一大片空白卡片（总览的「三通道」被「关键读数」撑高就是这个原因）。 */
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-/* 断点三档：≥1180 完整栅格 / 1024–1179 降列 / <1024 双栏收单列 / <780 全部单列。
-   860 宽这类平板竖屏下，KPI 卡仍保持 2 列（每列 365px 放得下 34px 读数），
-   全收成一列会让一屏只剩两张卡。 */
 @media (max-width: 1180px) {
   .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -403,54 +336,58 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* ---------------------------------------------------------------- Bento
+   12 列；1px 缝露出 --bento-line，格子的白底把缝切成一张真实的网格。
+   跨列用 .span-*，跨行用 .row-span-2。窄屏统一回落为单列。 */
+.bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--bento-gap);
+  background: var(--bento-line);
+  border: 1px solid var(--bento-line);
+}
+.bento > * {
+  background: var(--surface-1);
+  min-width: 0;
+  min-height: 0;
+}
+.bento > .panel,
+.bento > .card,
+.bento > .safety-band { border: 0; }
+.span-12 { grid-column: span 12; }
+.span-9 { grid-column: span 9; }
+.span-8 { grid-column: span 8; }
+.span-6 { grid-column: span 6; }
+.span-4 { grid-column: span 4; }
+.span-3 { grid-column: span 3; }
+.row-span-2 { grid-row: span 2; }
+
+@media (max-width: 1180px) {
+  .span-8, .span-9 { grid-column: span 12; }
+  .span-4, .span-3 { grid-column: span 6; }
+}
+@media (max-width: 780px) {
+  .span-12, .span-9, .span-8, .span-6, .span-4, .span-3 { grid-column: span 12; }
+  .row-span-2 { grid-row: auto; }
+}
+
 .row { display: flex; align-items: center; gap: var(--sp-2); }
 .row.wrap { flex-wrap: wrap; }
 .spacer { flex: 1 1 auto; }
 .stack { display: flex; flex-direction: column; gap: var(--sp-4); }
 
 /* ------------------------------------------------------------ 模块入场
-   页面里的模块依次错开入场：40ms 一步，最多照顾前 8 个；切换页面时组件
-   重建（路由 :key），动画会重新播一次。9px 上移 + 淡入——纯 opacity 的
-   「淡入」肉眼几乎察觉不到，位移才是让入场被看见的那一半。
-
-   ⚠ 已知取舍：动画进行中的祖先带 transform 时，原生 <select> 弹层锚定
-   会算错（弹层飞到左上角）。这里接受这个窗口：位移量小（9px）、单元素
-   动画 340ms + 最多 240ms 延迟，动画结束 transform 归零（fill 只用
-   backwards），用户在页面渲染后 600ms 内就打开 select 的概率趋近于零；
-   换来的入场「看得见」是明确的产品要求。 */
+   只保留一次极短的淡入；不做依次错开的位移队列（瑞士版面不需要舞台感）。 */
 @keyframes rise-in {
-  from { opacity: 0; transform: translateY(9px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
-/* 仅首次进入页面播放一次；路由 :key 重建（body[data-nav]）时不再重播 */
-body:not([data-nav]) .content .stack > *,
-body:not([data-nav]) .content .grid > *,
 body:not([data-nav]) .content .view > *,
-body:not([data-nav]) .content .guards > *,
-body:not([data-nav]) .content .chans > * {
-  animation: rise-in var(--dur-3) var(--ease-out) backwards;
+body:not([data-nav]) .content .stack > * {
+  animation: rise-in var(--dur-2) var(--ease-out) backwards;
 }
-.stack > :nth-child(1), .grid > :nth-child(1), .view > :nth-child(1),
-.guards > :nth-child(1), .chans > :nth-child(1) { animation-delay: 30ms; }
-.stack > :nth-child(2), .grid > :nth-child(2), .view > :nth-child(2),
-.guards > :nth-child(2), .chans > :nth-child(2) { animation-delay: 60ms; }
-.stack > :nth-child(3), .grid > :nth-child(3), .view > :nth-child(3),
-.guards > :nth-child(3), .chans > :nth-child(3) { animation-delay: 90ms; }
-.stack > :nth-child(4), .grid > :nth-child(4), .view > :nth-child(4),
-.guards > :nth-child(4), .chans > :nth-child(4) { animation-delay: 120ms; }
-.stack > :nth-child(5), .grid > :nth-child(5), .view > :nth-child(5),
-.guards > :nth-child(5), .chans > :nth-child(5) { animation-delay: 150ms; }
-.stack > :nth-child(6), .grid > :nth-child(6), .view > :nth-child(6),
-.guards > :nth-child(6), .chans > :nth-child(6) { animation-delay: 180ms; }
-.stack > :nth-child(7), .grid > :nth-child(7), .view > :nth-child(7),
-.guards > :nth-child(7), .chans > :nth-child(7) { animation-delay: 210ms; }
-.stack > :nth-child(n + 8), .grid > :nth-child(n + 8), .view > :nth-child(n + 8),
-.guards > :nth-child(n + 8), .chans > :nth-child(n + 8) { animation-delay: 240ms; }
-/* 用户声明 prefers-reduced-motion 时全部免掉（上面的全局规则已覆盖，
-   这里显式再写一次，避免 !important 被更高优先级规则顶掉） */
 @media (prefers-reduced-motion: reduce) {
-  .content .stack > *, .content .grid > *, .content .view > *,
-  .guards > *, .chans > * { animation: none; }
+  .content .view > *, .content .stack > * { animation: none; }
 }
 
 /* ---------------------------------------------------------------- 文本 */
@@ -466,71 +403,66 @@ body:not([data-nav]) .content .chans > * {
 .pre-wrap { white-space: pre-wrap; word-break: break-word; }
 
 /* ---------------------------------------------------------------- 按钮
-   默认 34px 高——30px 在一排操作里点起来是「找靶心」，34px 刚好落在手上。
-   触摸场景（平板点检）由 .btn::after 把热区扩到 44px。 */
+   方角、1px 描边；主按钮是实心黑块（反色块），危险按钮是瑞士红。 */
 .btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 var(--sp-4);
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 0;
+  border: 1px solid var(--ink-line);
   background: var(--surface-1);
   color: var(--text);
   font-size: var(--fs-2);
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
-  transition: background var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out),
-    transform var(--dur-1) var(--ease-out);
+  box-shadow: none;
+  transition: transform var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
   white-space: nowrap;
 }
-/* 热区扩展：视觉上仍是 34px，可点范围到 44px，符合 WCAG 2.5.8 */
 .btn::after {
   content: '';
   position: absolute;
   inset: -5px;
-  border-radius: var(--radius);
+  border-radius: 0;
 }
-
-.btn:active { transform: translateY(0.5px) scale(0.99); }
-.btn[disabled] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+.btn:active { transform: translateY(1px); }
+.btn[disabled] { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
 
 .btn.primary {
   background: var(--accent-solid);
   border-color: var(--accent-solid);
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(15, 94, 140, 0.24);
+  color: var(--on-accent);
 }
-
+.btn.primary:active { background: var(--accent-hover); }
 
 .btn.danger {
-  background: var(--danger-soft);
+  background: var(--danger);
   border-color: var(--danger);
-  color: var(--danger-ink);
-  font-weight: 600;
+  color: var(--on-danger);
+  font-weight: 700;
 }
-
-
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
-
-
-.btn.sm { height: 30px; padding: 0 11px; font-size: var(--fs-1); }
+.btn.ghost:active { background: var(--surface-2); color: var(--text); }
+.btn.sm { height: 30px; padding: 0 10px; font-size: var(--fs-1); }
 .btn.block { width: 100%; }
-
 .seg-btn, .segmented button { min-height: 32px; }
 
 /* ---------------------------------------------------------------- 表单 */
 .field { display: flex; flex-direction: column; gap: 6px; }
-.field > label { font-size: var(--fs-1); color: var(--muted); letter-spacing: 0.02em; font-weight: 500; }
+.field > label {
+  font-size: var(--fs-1);
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  text-transform: uppercase;
+}
 
-/* 复选框视觉保持 16px，但整个 label 是实际命中区。原生 input 只有 13px，
-   既容易点空，也不满足 WCAG 2.5.8 的 24×24 CSS px 下限。 */
 .checkbox-control {
   display: inline-flex;
   align-items: center;
@@ -541,58 +473,47 @@ body:not([data-nav]) .content .chans > * {
   cursor: pointer;
 }
 .checkbox-control input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  flex: none;
+  width: 16px; height: 16px;
+  margin: 0; flex: none;
   accent-color: var(--accent-solid);
   cursor: pointer;
 }
 .checkbox-control:has(input:disabled) { opacity: .45; cursor: not-allowed; }
-.checkbox-control:has(input:disabled) input { cursor: not-allowed; }
 .checkbox-control:has(input:focus-visible) {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
 
 .input, .select {
-  height: 36px;
+  height: 38px;
   padding: 0 11px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
+  border-radius: 0;
+  border: 1px solid var(--ink-line);
   background: var(--surface-1);
   color: var(--text);
   font-size: var(--fs-2);
-  /* 这里原来有 `outline: none`，把全局 :focus-visible 焦点环（2px + offset 2px）
-     整个打掉了：实测 Tab 到输入框时 outline 计算值是 `none 3px offset 2px`，
-     焦点只剩一层 3px 的 --accent-soft（透明度 9%）box-shadow，对比度远低于
-     契约 §9.2 对图形要求的 3:1，等于焦点不可见。
-     删掉这行，让 theme.css 顶部的全局 :focus-visible 规则接管。
-     输入框自身的选中框（:focus 的 border-color + soft 底）保留，两者不冲突。 */
-  transition: border-color var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out);
+  box-shadow: none;
+  transition: background var(--dur-1) var(--ease-out);
   width: 100%;
 }
 .input::placeholder { color: var(--muted); }
-
 .input:focus, .select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--bg);
+  box-shadow: inset 3px 0 0 var(--ink-line);
 }
 .input.num { font-family: var(--font-body); }
 
 /* ---------------------------------------------------------------- 徽标
-   22px 高 / 12px 字：11px 在 1440 屏上要凑近才认得出。
-   soft 底 + ink 字，不再加同色描边——「框中框」会让一排徽标显得脏。 */
+   方角块：语义色只做底色，文字用深色 ink。 */
 .tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 var(--sp-2);
-  border-radius: 999px;
+  padding: 0 7px;
+  border-radius: 0;
   font-size: var(--fs-1);
-  font-weight: 550;
+  font-weight: 700;
   line-height: 1;
   border: 1px solid transparent;
   white-space: nowrap;
@@ -600,17 +521,17 @@ body:not([data-nav]) .content .chans > * {
 .tag.ok { background: var(--ok-soft); color: var(--ok-ink); }
 .tag.warn { background: var(--warn-soft); color: var(--warn-ink); }
 .tag.danger { background: var(--danger-soft); color: var(--danger-ink); }
-.tag.info { background: var(--accent-soft); color: var(--info-ink); }
+.tag.info { background: var(--accent-soft); color: var(--text); }
 .tag.plain { background: var(--surface-2); color: var(--muted); }
 
 .badge {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 var(--sp-2);
-  border-radius: 999px;
+  padding: 0 7px;
+  border-radius: 0;
   font-size: var(--fs-1);
-  font-weight: 550;
+  font-weight: 700;
   background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;
@@ -620,28 +541,29 @@ body:not([data-nav]) .content .chans > * {
 .badge.fail, .badge.bad, .badge.danger { background: var(--danger-soft); color: var(--danger-ink); }
 .badge.na, .badge.muted { background: var(--surface-2); color: var(--muted); }
 
+/* 语义点：改成 6px 方块，与方角网格同语言。 */
 .dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: currentColor; flex: none;
+  width: 6px; height: 6px;
+  border-radius: 0;
+  background: currentColor;
+  flex: none;
 }
 .dot.pulse { animation: dot-pulse 1.8s ease-in-out infinite; }
-@keyframes dot-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.28; }
-}
+@keyframes dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
 /* ---------------------------------------------------------------- 表格
-   表头不做 sticky 底色条，改成浅底 + 细线：数据行是主角，表头只是路标。 */
+   表头是一条黑线 + 小型大写；数据行用 1px 线，白底。 */
 .table { width: 100%; border-collapse: collapse; }
 .table th {
   text-align: left;
   font-size: var(--fs-1);
-  font-weight: 550;
-  letter-spacing: 0.03em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
   padding: 10px var(--sp-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
+  border-bottom: 2px solid var(--ink-line);
+  background: var(--surface-1);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -653,40 +575,21 @@ body:not([data-nav]) .content .chans > * {
   font-size: var(--fs-2);
 }
 .table tbody tr { transition: background var(--dur-1) var(--ease-out); }
-
 .table tbody tr:last-child td { border-bottom: none; }
 .table td.num, .table th.num { text-align: right; }
-/* 数值列统一等宽数字：读数刷新时小数点不左右抖 */
 .table td.num { font-variant-numeric: tabular-nums; }
 
-/* ------------------------------------------------------------ 窄屏横排换行
-   `.row` 默认不换行。手机上只要一行里有两个输入框/按钮就装不下，而它不会
-   换行、只会把**整个 `.content` 撑宽**——实测经营页的日期区间把 299px 的
-   容器撑到 477px，页面级却不报溢出（`.content` 自己是横向滚动容器），
-   表现就是「右边的卡片被切掉一半」。窄屏统一允许换行。 */
 @media (max-width: 720px) {
   .row { flex-wrap: wrap; }
-  /* 面板头是「标题 + 操作」的横排，窄屏下不换行会把标题压成竖排字 */
   .panel-head { flex-wrap: wrap; }
 }
 
-/* ------------------------------------------------------------ 窄屏表格卡片化
-   360~720 宽度下四列表格每列只剩 60~80px：中文列名放不下、数字被折行，只能
-   横向滚动——而手机上「横向滚动」等于「右边三列不存在」（没人会一边看表格
-   一边左右推）。所以窄屏不再让表格当表格用，改成一行一张卡：字段名在左
-   （来自 `td[data-label]`），值在右，长文本整行铺开。
-
-   只有显式带 `cards` 类的表才转（列名由构建脚本从 `<thead>` 抄到
-   `data-label`）。没有列名的表宁可不转——卡片里出现一串没有标题的数字，
-   比横向滚动更糟。
-
-   表头不 `display:none`：读屏器还要靠它理解列；视觉上收成一个点。 */
+/* ------------------------------------------------------------ 窄屏表格卡片化 */
 @media (max-width: 720px) {
   .table.cards { display: block; }
   .table.cards thead {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    width: 1px; height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -697,16 +600,11 @@ body:not([data-nav]) .content .chans > * {
     padding: 10px 12px;
     margin-bottom: 10px;
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: 0;
     background: var(--surface-1);
   }
   .table.cards tr:last-child { margin-bottom: 0; }
-  /* 卡片上不再有 hover 变色：整块变色会让人以为「整张卡可点」 */
   .table.cards td {
-    /* 用 block + 绝对定位的标签，而不是 grid：一个格子里常有多个子元素
-       （内容 + 指标名、状态 + 「超时」、金额 + 备注），grid 会把它们挤进
-       标签列，变成「标签下面挂着一堆没有标题的值」。block 让子元素保持
-       正常的流式堆叠，标签只是浮在左侧的注释。 */
     display: block;
     position: relative;
     padding: 5px 0 5px 6.6em;
@@ -720,28 +618,21 @@ body:not([data-nav]) .content .chans > * {
   .table.cards td::before {
     content: attr(data-label);
     position: absolute;
-    left: 0;
-    top: 6px;
-    /* 5.9em × 12px ≈ 71px：刚好放得下 5 个汉字（「未提交问卷」「到货/到期」），
-       再窄会把列名压成两行，看起来像标签错位。 */
+    left: 0; top: 6px;
     width: 5.9em;
     color: var(--muted);
     font-size: var(--fs-1);
-    font-weight: 550;
-    letter-spacing: 0.02em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
     line-height: 1.5;
   }
-  /* 操作列（表头本来就是空的）不需要标签，独占一行并右对齐 */
   .table.cards td:not([data-label]) { padding-left: 0; }
   .table.cards td:not([data-label])::before { content: none; }
   .table.cards td:not([data-label]) > .row { justify-content: flex-end; }
-  /* colspan 的空态行不是字段，占满整张卡 */
   .table.cards td[colspan] { display: block; padding: 4px 0; }
   .table.cards td[colspan]::before { content: none; }
-  /* 行级状态底色（工单超时）挪到卡片本身：td 上染色会在卡片两侧留白 */
   .table.cards tr.over { background: var(--danger-soft); border-color: transparent; }
   .table.cards tr.over td { background: transparent; }
-  /* 卡片里没有「列宽」这回事，行内 220px 截断会把备注吃掉 */
   .table.cards td .ellipsis, .table.cards td.ellipsis { max-width: none !important; }
 }
 
@@ -749,17 +640,10 @@ body:not([data-nav]) .content .chans > * {
   :where(button, summary, select, input:not([type="checkbox"]):not([type="radio"]), .row-item) {
     min-height: 44px;
   }
-  /* .seg-btn 有类选择器 min-height:32px，:where() 零特异性压不过，需显式提升。
-     375px 契约硬约束：触摸目标 ≥44px，间距 ≥8px。 */
-  .seg-btn, .segmented button {
-    min-height: 44px;
-    padding-inline: 14px;
-  }
+  .seg-btn, .segmented button { min-height: 44px; padding-inline: 14px; }
 }
 
-
-/* ---------------------------------------------------------------- 空态
-   三行结构：图标 / 原因 / 下一步。只写一句「暂无数据」等于把问题丢回给用户。 */
+/* ---------------------------------------------------------------- 空态 */
 .empty {
   display: flex;
   flex-direction: column;
@@ -771,61 +655,49 @@ body:not([data-nav]) .content .chans > * {
   font-size: var(--fs-2);
   line-height: 1.65;
 }
-.empty strong { color: var(--muted); font-weight: 550; font-size: var(--fs-2); }
+.empty::before {
+  content: '';
+  width: 96px;
+  height: 1px;
+  margin-bottom: 8px;
+  background: var(--ink-line);
+}
+.empty strong { color: var(--text); font-weight: 600; font-size: var(--fs-2); }
 
 /* ---------------------------------------------------------------- 滚动条 */
 .scroll {
   overflow: auto;
   overscroll-behavior: contain;
-  /* 键盘可达（契约 §9.2 焦点可见 + §9.1 第 10 项粘性元素不互相覆盖）：
-     窄屏下底部有 fixed 的 .tabbar，焦点滚进这个**嵌套**滚动容器时，
-     浏览器不知道底栏存在，会把元素停在容器底缘 = 被 tabbar 盖住。
-     scroll-padding-bottom 告诉浏览器「滚动定位时给底边留出这段距离」，
-     焦点环就落在 tabbar 上方。
-     必须加在**每个**滚动容器上，不能只加 .content——嵌套容器
-     （.panel-body.tight.scroll）里的焦点滚动发生在子容器自己的坐标系里。 */
   scroll-padding-bottom: calc(var(--tabbar-h) + var(--sp-4));
 }
 .scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .scroll::-webkit-scrollbar-thumb {
-  background: var(--line); border-radius: 6px;
-  border: 3px solid transparent; background-clip: padding-box;
+  background: var(--line);
+  border-radius: 0;
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }
-
 .scroll::-webkit-scrollbar-track { background: transparent; }
 
 /* ---------------------------------------------------------------- 骨架 */
 .skeleton {
-  border-radius: var(--radius);
-  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%);
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%);
   background-size: 400% 100%;
   animation: skeleton 1.4s linear infinite;
 }
 @keyframes skeleton { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 
-/* ---------------------------------------------------------------- 动画 */
 .fade-enter-active, .fade-leave-active { transition: opacity var(--dur-1) var(--ease-out); }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
 /* =============================================================== 打印
-   屏幕和纸张是两块独立版面，不能用同一套规则硬套：
-   · 屏幕上 .shell 是 height:100vh 的网格，打印时必须塌成 auto，否则只出第一屏；
-   · 侧栏、顶栏、按钮在纸上全是噪声——合规日报印出来是要签字留档的，
-     纸面上出现「刷新 / 生成日报 / 导出 CSV」只会显得这份材料没做过交付；
-   · 深色主题直接打印会得到一整张黑纸，必须无条件压回白底黑字。
-
-   分页策略：卡片和表格行都不允许被撕成两半（break-inside: avoid），
-   表头用 table-header-group 让它每页自动重复——监管翻到第 2 页也知道列是什么。
-   =============================================================== */
-
-/* 只出现在纸上的元素，屏幕上一律不占位 */
+   与旧版一致：屏幕外壳塌成文档流，侧栏/顶栏/按钮不上纸，白底黑字，
+   A4 三列栅格，表格头每页重复。 */
 .print-only { display: none; }
 
 @media print {
-  @page {
-    size: A4 portrait;
-    margin: 12mm 10mm 14mm;
-  }
+  @page { size: A4 portrait; margin: 12mm 10mm 14mm; }
 
   html, body, #app {
     height: auto !important;
@@ -836,29 +708,12 @@ body:not([data-nav]) .content .chans > * {
     line-height: 1.5;
   }
 
-  /* ---- 屏幕专属结构：一律不出纸 ---- */
-  .sidebar,
-  .topbar,
-  .toast-host,
-  .degrade-banner,
-  .boot-screen,
-  .no-print,
-  .page-head .row,
-  .toolbar,
-  button,
-  .btn,
-  .seg,
-  .seg-btn,
-  input,
-  select,
-  textarea {
+  .sidebar, .topbar, .toast-host, .degrade-banner, .boot-screen, .no-print,
+  .page-head .row, .toolbar, button, .btn, .seg, .seg-btn, input, select, textarea {
     display: none !important;
   }
 
-  /* ---- 外壳塌成普通文档流 ---- */
-  .shell,
-  .main,
-  .view {
+  .shell, .main, .view {
     display: block !important;
     height: auto !important;
     min-height: 0 !important;
@@ -875,84 +730,49 @@ body:not([data-nav]) .content .chans > * {
 
   .print-only { display: block !important; }
 
-  /* ---- 分页控制 ---- */
-  .panel,
-  .card,
-  .kpi,
-  .stat,
-  .mini-stat,
-  .item,
-  .event,
-  tr,
-  .report {
+  .panel, .card, .kpi, .stat, .mini-stat, .item, .event, tr, .report, .bento > * {
     break-inside: avoid;
     page-break-inside: avoid;
   }
   thead { display: table-header-group; }
   tfoot { display: table-footer-group; }
 
-  /* ---- 卡片：纸上是「分区框」，不是浮起来的卡 ---- */
-  .panel,
-  .card,
-  .kpi,
-  .stat,
-  .mini-stat,
-  .item {
+  .panel, .card, .kpi, .stat, .mini-stat, .item {
     box-shadow: none !important;
     border: 1px solid #c9c9c9 !important;
-    border-radius: 2px !important;
+    border-radius: 0 !important;
     background: #fff !important;
     margin-bottom: 6mm;
     padding: 4mm 4.5mm !important;
   }
 
-  /* 状态色条保留实色：黑白打印机上靠它 + 文字标签双重区分 */
-  .item,
-  .chan,
-  .card.overall {
+  .item, .chan, .card.overall {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
-  /* ---- 栅格：A4 可用宽 186mm，三列仍读得清，不必塌成单列浪费纸 ---- */
   .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .grid-3,
-  .grid-4 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  .grid-3, .grid-4 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
   .items {
     display: grid !important;
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     gap: 3mm !important;
-    /* 卡片内容长短不一，但屏幕上靠 stretch 对齐看得整齐。纸上不同：
-       一条 8 行缺口会把整行撑高，同排另外两张卡底部留下大片空白，白费纸。 */
     align-items: start !important;
   }
   .chans { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  .bento { display: block !important; background: #fff !important; border: 0 !important; gap: 0 !important; }
 
-  /* ---- 字色：不再依赖主题变量，纸上是固定的深灰阶 ---- */
-  h1, h2, h3, h4,
-  .h1, .h2, .h3,
-  .panel-title,
-  .section-title { color: #111 !important; }
-
+  h1, h2, h3, h4, .h1, .h2, .h3, .panel-title, .section-title { color: #111 !important; }
   h1, .h1 { font-size: 15pt; }
   h2, .h2 { font-size: 11.5pt; }
   .h3 { font-size: 10pt; }
 
-  .muted,
-  .tiny,
-  .small,
-  .caption,
-  .panel-sub,
-  .lede,
-  .view-sub { color: #555 !important; }
-
-  /* 语义色压深一档：屏幕上的 #248a3d 印到纸上会发灰发浅 */
+  .muted, .tiny, .small, .caption, .panel-sub, .lede, .view-sub { color: #555 !important; }
   .text-ok { color: #0b5d1e !important; }
   .text-warn { color: #7a4500 !important; }
   .text-danger { color: #a11409 !important; }
 
-  .badge,
-  .tag {
+  .badge, .tag {
     border: 1px solid #bbb !important;
     background: transparent !important;
     color: #222 !important;
@@ -960,16 +780,8 @@ body:not([data-nav]) .content .chans > * {
     padding: 0 1.5mm !important;
   }
 
-  /* ---- 表格 ---- */
-  .table {
-    width: 100% !important;
-    font-size: 9pt;
-  }
-  .table th,
-  .table td {
-    border-color: #c9c9c9 !important;
-    padding: 2mm 2.5mm !important;
-  }
+  .table { width: 100% !important; font-size: 9pt; }
+  .table th, .table td { border-color: #c9c9c9 !important; padding: 2mm 2.5mm !important; }
   .table th {
     background: #f0f0f0 !important;
     color: #111 !important;
@@ -978,20 +790,16 @@ body:not([data-nav]) .content .chans > * {
     print-color-adjust: exact;
   }
 
-  /* ---- 链接不印 URL，也不带蓝色 ---- */
   a { color: #1a1a1a !important; text-decoration: none !important; }
 
-  /* 口径说明这类提示条改为浅灰框，不用彩底 */
   .notice {
     background: #f7f7f7 !important;
     border: 1px solid #d5d5d5 !important;
-    border-radius: 2px !important;
+    border-radius: 0 !important;
     color: #333 !important;
   }
 
-  /* 长文本区（合规日报正文）允许拉高，不要内部滚动条把内容藏起来 */
-  .report pre,
-  .report-md {
+  .report pre, .report-md {
     max-height: none !important;
     overflow: visible !important;
     background: #fff !important;
@@ -1000,14 +808,7 @@ body:not([data-nav]) .content .chans > * {
     padding: 0 !important;
   }
 
-  /* 滚动容器在纸上必须全展开，否则打印出来只有可视区那一块 */
-  .scroll,
-  .panel-body,
-  .events,
-  .dishes {
-    max-height: none !important;
-    overflow: visible !important;
-  }
+  .scroll, .panel-body, .events, .dishes { max-height: none !important; overflow: visible !important; }
 }
 
 /* ---- 打印抬头 / 页脚签署（只在纸上出现） ---- */
@@ -1016,56 +817,19 @@ body:not([data-nav]) .content .chans > * {
   margin-bottom: 4mm;
   border-bottom: 1.5pt solid #1a1a1a;
 }
-.print-head__brand {
-  font-size: 8.5pt;
-  letter-spacing: 0.06em;
-  color: #555;
-}
-.print-head__title {
-  font-size: 17pt;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  margin-top: 1.5mm;
-  color: #111;
-}
-.print-head__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8mm;
-  margin-top: 2.5mm;
-  font-size: 8.5pt;
-  color: #444;
-}
-
-.print-sign {
-  margin-top: 8mm;
-  padding-top: 4mm;
-  border-top: 1px solid #c9c9c9;
-  font-size: 9pt;
-  color: #333;
-}
-.print-sign__row {
-  display: flex;
-  gap: 18mm;
-  margin-bottom: 4mm;
-}
+.print-head__brand { font-size: 8.5pt; letter-spacing: 0.06em; color: #555; }
+.print-head__title { font-size: 17pt; font-weight: 600; letter-spacing: -0.01em; margin-top: 1.5mm; color: #111; }
+.print-head__meta { display: flex; flex-wrap: wrap; gap: 0 8mm; margin-top: 2.5mm; font-size: 8.5pt; color: #444; }
+.print-sign { margin-top: 8mm; padding-top: 4mm; border-top: 1px solid #c9c9c9; font-size: 9pt; color: #333; }
+.print-sign__row { display: flex; gap: 18mm; margin-bottom: 4mm; }
 .print-sign__row span { min-width: 46mm; }
-.print-sign__note {
-  font-size: 8pt;
-  color: #777;
-  line-height: 1.6;
-}
+.print-sign__note { font-size: 8pt; color: #777; line-height: 1.6; }
 
-/* ---------------------------------------------------------------- 视觉隐藏
-   只给读屏器的文字：从视觉上彻底移出，但保留可访问性树。
-   用 clip-path 而不是 display:none —— display:none 会把内容从可访问性树里摘掉，
-   读屏器同样读不到，那就白写了。 */
+/* ---------------------------------------------------------------- 视觉隐藏 */
 .sr-only {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   clip-path: inset(50%);
@@ -1074,31 +838,17 @@ body:not([data-nav]) .content .chans > * {
 }
 
 /* ============================================================================
-   指针能力分层（契约 §9.1 第 12 项 / §13-3）
-   ----------------------------------------------------------------------------
-   契约原文：「所有 :hover 样式必须包在 @media (hover:hover) 内，否则不通过」。
-   原因不是洁癖：移动端浏览器在点按后会给元素补一个「粘滞 hover」，
-   用户点完一个按钮，那个按钮会一直保持 hover 样式，看起来像被选中了。
-
-   但只包 hover 是不够的——触摸设备没有 hover，控件就彻底没有反馈了
-   （等于把问题从桌面挪到手机）。所以每条 hover 规则都配一条
-   @media (pointer: coarse) 下的 :active 等价规则：按下时给同样的视觉，
-   松手即消失，正好是触摸端该有的「按压反馈」。
-
-   :active 与原来零散写在各处的 `opacity: .78` 按压提示并存不打架：
-   opacity 是叠加层，颜色/边框是状态层。
+   指针能力分层：hover 只给真实指针设备；触摸端用 :active 等价反馈。
    ========================================================================== */
-
-/* --- 悬停（仅真实指针设备）--- */
 @media (hover: hover) {
   a:hover { text-decoration: underline; }
 
-  .btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
-  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  .btn.danger:hover { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
-  .btn.ghost:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+  .btn:hover { transform: translateY(-1px); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.danger:hover { background: var(--danger-ink); border-color: var(--danger-ink); }
+  .btn.ghost:hover { color: var(--text); }
 
-  .input:hover, .select:hover { border-color: var(--line); background: var(--surface-1); }
+  .input:hover, .select:hover { background: var(--bg); }
 
   .table tbody tr:hover { background: var(--surface-2); }
   .table.cards tbody tr:hover { background: var(--surface-1); }
@@ -1106,19 +856,13 @@ body:not([data-nav]) .content .chans > * {
   .scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
 }
 
-/* --- 按压（仅触摸设备）：与上面同款视觉，替代触摸端不存在的 hover --- */
 @media (pointer: coarse) {
   a:active { text-decoration: underline; }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary:active { background: var(--accent-hover); color: var(--on-accent); }
+  .btn.danger:active { background: var(--danger-ink); border-color: var(--danger-ink); color: var(--on-danger); }
+  .btn.ghost:active { background: var(--surface-2); color: var(--text); }
 
-  .btn:active {
-    background: var(--surface-2); border-color: var(--line); color: var(--text);
-    transform: translateY(0.5px) scale(0.99);
-  }
-  .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
-  .btn.danger:active { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
-  .btn.ghost:active { background: var(--surface-2); border-color: var(--line); color: var(--text); }
-
-  .input:active, .select:active { border-color: var(--line); background: var(--surface-1); }
-
+  .input:active, .select:active { background: var(--bg); }
   .table tbody tr:active { background: var(--surface-2); }
 }

@@ -66,6 +66,7 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("ruff 语法守卫", [], True),
     ("R5 时钟守卫", [sys.executable, "tools/rule_lint.py"], False),
     ("文档数字守卫", [sys.executable, "tools/consistency_check.py"], False),
+    ("智能体文本盘点", [sys.executable, "tools/agent_text_audit.py", "--check"], False),
     ("A10 锚点自检", [sys.executable, "tools/anchor_audit_chain.py", "--self-test"], False),
     # 与其余关卡统一走脚本路径，不用 `-m tools.xxx`：便携 Python 的 _pth 模式
     # 下 -m 找不到 tools 包（本机 CI 假 FAIL），直接跑脚本则 always 可用。

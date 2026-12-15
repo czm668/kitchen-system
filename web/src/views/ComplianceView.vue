@@ -129,10 +129,10 @@ function blankIngredient() {
 }
 
 const TABS = [
-  { key: 'morning', label: '晨检复核' },
-  { key: 'certs', label: '健康证台账' },
-  { key: 'staff', label: '人员资质' },
-  { key: 'batches', label: '批次与溯源' },
+  { key: 'morning', label: '晨检' },
+  { key: 'certs', label: '健康证' },
+  { key: 'staff', label: '资质' },
+  { key: 'batches', label: '批次溯源' },
 ]
 
 /** 页签支持深链：#/compliance?tab=batches 直达（App 路由只取 ? 前的路径部分）。
@@ -415,19 +415,19 @@ onBeforeUnmount(() => scope.invalidate())
     <!-- 顶部提示 -->
     <div class="grid grid-3">
       <div class="mini-stat">
-        <span class="tiny muted">晨检待复核</span>
+        <span class="tiny muted">待复核</span>
         <strong class="num" :class="{ danger: pending.length }">{{ pending.length }}</strong>
         <span class="tiny muted">人</span>
         <CredibilityDot />
       </div>
       <div class="mini-stat">
-        <span class="tiny muted">健康证 30 天内到期</span>
+        <span class="tiny muted">健康证30天到期</span>
         <strong class="num" :class="{ warn: expiring.length }">{{ expiring.length }}</strong>
         <span class="tiny muted">张</span>
         <CredibilityDot />
       </div>
       <div class="mini-stat">
-        <span class="tiny muted">在库批次 / 溯源码</span>
+        <span class="tiny muted">批次 / 溯源码</span>
         <strong class="num">{{ batches.length }}</strong>
         <span class="tiny muted">批</span>
         <CredibilityDot />
@@ -466,9 +466,9 @@ onBeforeUnmount(() => scope.invalidate())
         <template v-if="tab === 'morning'">
           <!-- 刷卡准入自检：与 TFT 走同一个 scan()，可以把现场那句话复现出来 -->
           <div class="scan">
-            <span class="tiny muted">刷卡准入自检</span>
+            <span class="tiny muted">准入自检</span>
             <select v-model="scanCard" class="select mini" @change="cardErrors.scan = ''">
-              <option value="">选择要自检的卡</option>
+              <option value="">选择卡</option>
               <option v-for="person in staff" :key="person.id" :value="person.card_uid || ''"
                       :disabled="!person.card_uid">
                 {{ person.name }}{{ person.card_uid ? '' : '（未绑卡）' }}
@@ -476,7 +476,7 @@ onBeforeUnmount(() => scope.invalidate())
             </select>
             <span v-if="cardErrors.scan" class="field-error card-err">{{ cardErrors.scan }}</span>
             <select v-model="scanStation" class="select mini">
-              <option value="">不指定工位</option>
+              <option value="">不限工位</option>
               <option v-for="st in stationOptions" :key="st.id" :value="String(st.id)">
                 {{ st.code }}{{ st.name ? ' ' + st.name : '' }}
               </option>
@@ -492,14 +492,14 @@ onBeforeUnmount(() => scope.invalidate())
           </div>
 
           <StateBlock v-if="loading" />
-          <div v-else-if="!morning?.staff?.length" class="empty">还没有人员数据</div>
+          <div v-else-if="!morning?.staff?.length" class="empty">暂无人员</div>
           <template v-else>
             <div v-if="!pending.length && !missing.length" class="empty ok-empty">
-              今天的晨检已全部提交并复核。
+              晨检已全部完成
             </div>
             <div v-else-if="!pending.length" class="empty warn-empty">
               <strong>0 人待复核，{{ missing.length }} 人未提交晨检</strong>
-              <span>问卷未提交的人员暂不能上灶，请在下方名单中核对。</span>
+              <span>未提交不可上灶</span>
             </div>
             <table aria-label="表格：姓名、状态、问卷结论" v-else class="table cards">
               <thead>
@@ -526,13 +526,13 @@ onBeforeUnmount(() => scope.invalidate())
             </table>
             <table aria-label="表格：未提交问卷、状态" v-if="missing.length" class="table cards" style="margin-top: 14px">
               <thead>
-                <tr><th scope="col">未提交问卷</th><th scope="col" style="width: 110px">状态</th><th scope="col"></th></tr>
+                <tr><th scope="col">未提交</th><th scope="col" style="width: 110px">状态</th><th scope="col"></th></tr>
               </thead>
               <tbody>
                 <tr v-for="row in missing" :key="row.staff_id">
                   <td data-label="未提交问卷">{{ row.name }}</td>
                   <td data-label="状态"><span class="tag plain">未提交</span></td>
-                  <td class="tiny muted">开档前须在 TFT 刷卡填问卷，否则无法上灶</td>
+                  <td class="tiny muted">开档前刷卡填卷</td>
                 </tr>
               </tbody>
             </table>
@@ -546,7 +546,7 @@ onBeforeUnmount(() => scope.invalidate())
               <tr>
                 <th scope="col">姓名</th>
                 <th scope="col">证号</th>
-                <th scope="col" style="width: 108px">有效期至</th>
+                <th scope="col" style="width: 108px">有效期</th>
                 <th scope="col" class="num" style="width: 86px">剩余</th>
                 <th scope="col" style="width: 88px">状态</th>
               </tr>
@@ -555,7 +555,7 @@ onBeforeUnmount(() => scope.invalidate())
               <tr v-for="row in certs" :key="row.cert_no || `${row.name}-${row.valid_to}`" :class="{ warnrow: row.warn }">
                 <td data-label="姓名" class="bold">{{ row.name }}</td>
                 <td data-label="证号" class="mono small">{{ row.cert_no || '—' }}</td>
-                <td data-label="有效期至" class="mono small">{{ row.valid_to || '—' }}</td>
+                <td data-label="有效期" class="mono small">{{ row.valid_to || '—' }}</td>
                 <td data-label="剩余" class="num mono">
                   {{ row.days_left == null ? '—' : fmtInt(row.days_left) }}
                   <span class="tiny muted">天</span>
@@ -618,37 +618,37 @@ onBeforeUnmount(() => scope.invalidate())
           <!-- 原料批次：溯源主体 -->
           <div class="trace-block">
             <div class="trace-head">
-              <h3>原料批次 <span class="tiny muted">（溯源主体：这批肉/菜从哪来）</span></h3>
+              <h3>原料批次</h3>
               <button v-if="writable && !ingredientDraft" class="btn sm" @click="ingredientDraft = blankIngredient(); ingredientDraftText = ''">+ 新增原料批次</button>
             </div>
             <table aria-label="表格：原料、到货批次、供应商、到货 / 到期、检疫、操作" class="table cards">
               <thead>
                 <tr>
-                  <th scope="col">原料</th><th scope="col">到货批次</th><th scope="col">供应商</th><th scope="col">到货 / 到期</th><th scope="col">检疫</th><th scope="col" v-if="writable" style="width:56px">操作</th>
+                  <th scope="col">原料</th><th scope="col">批次</th><th scope="col">供应商</th><th scope="col">到货/到期</th><th scope="col">检疫</th><th scope="col" v-if="writable" style="width:56px">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in ingredientBatches" :key="row.id">
                   <td data-label="原料" class="small">{{ row.ingredient_name }}</td>
-                  <td data-label="到货批次" class="mono small">{{ row.batch_no }}</td>
+                  <td data-label="批次" class="mono small">{{ row.batch_no }}</td>
                   <td data-label="供应商" class="small">{{ row.supplier_name || row.supplier_id }}</td>
-                  <td data-label="到货 / 到期" class="mono tiny">{{ row.received_at || '—' }} → {{ row.expire_at || '—' }}</td>
+                  <td data-label="到货/到期" class="mono tiny">{{ row.received_at || '—' }} → {{ row.expire_at || '—' }}</td>
                   <td data-label="检疫" class="tiny muted">{{ Object.entries(row.inspection || {}).map(([k, v]) => k + ':' + v).join('、') || '—' }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editIngredient(row)">编辑</button></td>
                 </tr>
-                <tr v-if="!ingredientBatches.length"><td colspan="6" class="empty">还没有原料批次</td></tr>
+                <tr v-if="!ingredientBatches.length"><td colspan="6" class="empty">暂无原料批次</td></tr>
               </tbody>
             </table>
             <div v-if="ingredientDraft" class="form-grid">
-              <label>原料名称 <input v-model="ingredientDraft.ingredient_name" class="input" placeholder="五花肉" /></label>
-              <label>到货批次号 <input v-model="ingredientDraft.batch_no" class="input" placeholder="IB-YYYYMMDD-NNN" /></label>
+              <label>原料 <input v-model="ingredientDraft.ingredient_name" class="input" placeholder="五花肉" /></label>
+              <label>批次号 <input v-model="ingredientDraft.batch_no" class="input" placeholder="IB-YYYYMMDD-NNN" /></label>
               <label>供应商
                 <select v-model.number="ingredientDraft.supplier_id" class="input">
                   <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ s.name }}</option>
                 </select>
               </label>
-              <label>到货时间 <input v-model="ingredientDraft.received_at" type="datetime-local" class="input" /></label>
-              <label>到期时间（无保质期数据，禁止假默认值）
+              <label>到货 <input v-model="ingredientDraft.received_at" type="datetime-local" class="input" /></label>
+              <label>到期（禁止假默认值）
                 <input v-model="ingredientDraft.expire_at" type="datetime-local" class="input" />
                 <span class="quick-dates">
                   <button type="button" @click="ingredientDraft.expire_at = plusDays(ingredientDraft.received_at, 3)">+3天</button>
@@ -656,12 +656,12 @@ onBeforeUnmount(() => scope.invalidate())
                   <button type="button" @click="ingredientDraft.expire_at = plusDays(ingredientDraft.received_at, 30)">+30天</button>
                 </span>
               </label>
-              <label class="full">检疫信息（JSON，扫码后展示）
+              <label class="full">检疫（JSON）
                 <textarea v-model="ingredientDraftText" class="input" rows="3" placeholder='{"项目":"兽药残留","结果":"合格","报告":"JY-001"}'></textarea>
                 <span v-if="fieldErrors.inspect" class="field-error">{{ fieldErrors.inspect }}</span>
               </label>
               <div class="form-actions">
-                <button class="btn sm primary" :disabled="savingTrace" @click="saveIngredient">保存原料批次</button>
+                <button class="btn sm primary" :disabled="savingTrace" @click="saveIngredient">保存批次</button>
                 <button class="btn sm ghost" @click="ingredientDraft = null; ingredientDraftText = ''">取消</button>
               </div>
             </div>
@@ -670,35 +670,35 @@ onBeforeUnmount(() => scope.invalidate())
           <!-- 溯源码 -->
           <div class="trace-block">
             <div class="trace-head">
-              <h3>溯源码 <span class="tiny muted">（顾客扫码查询的码）</span></h3>
+              <h3>溯源码</h3>
               <button v-if="writable && !traceDraft" class="btn sm" @click="traceDraft = blankTrace(); traceDraftText = ''">+ 新增溯源码</button>
             </div>
             <table aria-label="表格：溯源码、菜品批次、检测信息、操作" class="table cards">
               <thead>
                 <tr>
-                  <th scope="col">溯源码</th><th scope="col">菜品批次</th><th scope="col">检测信息</th><th scope="col" v-if="writable" style="width:56px">操作</th>
+                  <th scope="col">溯源码</th><th scope="col">批次</th><th scope="col">检测</th><th scope="col" v-if="writable" style="width:56px">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in traceCodes" :key="row.code">
                   <td data-label="溯源码" class="mono small">{{ row.code }}</td>
-                  <td data-label="菜品批次" class="small">{{ batches.find((b) => b.id === row.batch_id)?.batch_no || row.batch_id || '—' }}</td>
-                  <td data-label="检测信息" class="tiny muted pre-wrap">{{ Object.entries(row.payload || {}).map(([k, v]) => `${k}:${v}`).join('，') || '—' }}</td>
+                  <td data-label="批次" class="small">{{ batches.find((b) => b.id === row.batch_id)?.batch_no || row.batch_id || '—' }}</td>
+                  <td data-label="检测" class="tiny muted pre-wrap">{{ Object.entries(row.payload || {}).map(([k, v]) => `${k}:${v}`).join('，') || '—' }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editTrace(row)">编辑</button></td>
                 </tr>
-                <tr v-if="!traceCodes.length"><td colspan="4" class="empty">还没有溯源码</td></tr>
+                <tr v-if="!traceCodes.length"><td colspan="4" class="empty">暂无溯源码</td></tr>
               </tbody>
             </table>
             <div v-if="traceDraft" class="trace-form">
               <div class="form-grid">
                 <label>溯源码 <input v-model="traceDraft.code" class="input" placeholder="TC-DEMO-0005" /></label>
-                <label>关联批次
+                <label>批次
                   <select v-model="traceDraft.batch_id" class="select">
                     <option :value="null">— 不关联 —</option>
                     <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.batch_no }}</option>
                   </select>
                 </label>
-                <label class="full">检测信息（JSON 对象，扫码后逐条展示）
+                <label class="full">检测（JSON）
                   <textarea v-model="traceDraftText" class="input" rows="3" placeholder='{"dish":"红烧肉","检测":"合格","检验员":"王组长","报告":"JC-2026-1121"}'></textarea>
                   <span v-if="fieldErrors.test" class="field-error">{{ fieldErrors.test }}</span>
                 </label>
@@ -719,18 +719,18 @@ onBeforeUnmount(() => scope.invalidate())
             <table aria-label="表格：批次号、菜品、生产时间、到期时间、操作" class="table cards">
               <thead>
                 <tr>
-                  <th scope="col">批次号</th><th scope="col">菜品</th><th scope="col">生产时间</th><th scope="col">到期时间</th><th scope="col" v-if="writable" style="width:56px">操作</th>
+                  <th scope="col">批次号</th><th scope="col">菜品</th><th scope="col">生产</th><th scope="col">到期</th><th scope="col" v-if="writable" style="width:56px">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in batches" :key="row.id">
                   <td data-label="批次号" class="mono small">{{ row.batch_no }}</td>
                   <td data-label="菜品" class="small">{{ dishOptions.find((d) => d.id === row.dish_id)?.name || row.dish_id }}</td>
-                  <td data-label="生产时间" class="mono small">{{ fmtTime(row.produced_at) }}</td>
-                  <td data-label="到期时间" class="mono small">{{ fmtTime(row.expire_at) }}</td>
+                  <td data-label="生产" class="mono small">{{ fmtTime(row.produced_at) }}</td>
+                  <td data-label="到期" class="mono small">{{ fmtTime(row.expire_at) }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editBatch(row)">编辑</button></td>
                 </tr>
-                <tr v-if="!batches.length"><td colspan="5" class="empty">还没有批次</td></tr>
+                <tr v-if="!batches.length"><td colspan="5" class="empty">暂无批次</td></tr>
               </tbody>
             </table>
             <div v-if="batchDraft" class="trace-form">
@@ -741,8 +741,8 @@ onBeforeUnmount(() => scope.invalidate())
                     <option v-for="d in dishOptions" :key="d.id" :value="d.id">{{ d.name }}</option>
                   </select>
                 </label>
-                <label>生产时间 <input v-model="batchDraft.produced_at" type="datetime-local" class="input" /></label>
-                <label>到期时间
+                <label>生产 <input v-model="batchDraft.produced_at" type="datetime-local" class="input" /></label>
+                <label>到期
                   <input v-model="batchDraft.expire_at" type="datetime-local" class="input" />
                   <span class="quick-dates">
                     <button type="button" @click="batchDraft.expire_at = plusDays(batchDraft.produced_at, 3)">+3天</button>
@@ -767,33 +767,33 @@ onBeforeUnmount(() => scope.invalidate())
             <table aria-label="表格：名称、许可证号、联系人、资质、操作" class="table cards">
               <thead>
                 <tr>
-                  <th scope="col">名称</th><th scope="col">许可证号</th><th scope="col">联系人</th><th scope="col">资质</th><th scope="col" v-if="writable" style="width:56px">操作</th>
+                  <th scope="col">名称</th><th scope="col">许可证</th><th scope="col">联系人</th><th scope="col">资质</th><th scope="col" v-if="writable" style="width:56px">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in suppliers" :key="row.id">
                   <td data-label="名称" class="small">{{ row.name }}</td>
-                  <td data-label="许可证号" class="mono small">{{ row.license_no || '—' }}</td>
+                  <td data-label="许可证" class="mono small">{{ row.license_no || '—' }}</td>
                   <td data-label="联系人" class="small">{{ row.contact || '—' }}</td>
                   <td data-label="资质" class="tiny muted">{{ (row.qualifications || []).join('、') || '—' }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editSupplier(row)">编辑</button></td>
                 </tr>
-                <tr v-if="!suppliers.length"><td colspan="5" class="empty">还没有供应商</td></tr>
+                <tr v-if="!suppliers.length"><td colspan="5" class="empty">暂无供应商</td></tr>
               </tbody>
             </table>
             <div v-if="supplierDraft" class="trace-form">
               <div class="form-grid">
                 <label>名称 <input v-model="supplierDraft.name" class="input" placeholder="XX食品厂" /></label>
-                <label>许可证号 <input v-model="supplierDraft.license_no" class="input" /></label>
+                <label>许可证 <input v-model="supplierDraft.license_no" class="input" /></label>
                 <!-- 契约 §7.2：资质改多选 checkbox 组，联系人折叠进「高级项」 -->
                 <fieldset class="full qual-group">
-                  <legend>资质（可多选）</legend>
+                  <legend>资质</legend>
                   <label v-for="q in QUAL_OPTIONS" :key="q" class="qual-item">
                     <input type="checkbox" :value="q" v-model="supplierDraft.qualifications" /> {{ q }}
                   </label>
                 </fieldset>
                 <details class="full advanced-item">
-                  <summary>高级项：联系人</summary>
+                  <summary>联系人</summary>
                   <label>联系人 <input v-model="supplierDraft.contact" class="input" placeholder="选填" /></label>
                 </details>
               </div>
@@ -808,8 +808,8 @@ onBeforeUnmount(() => scope.invalidate())
     </section>
 
     <p class="tiny muted">
-      留样（#14）与消毒（#15）的判定结果在「工单中心」与「总览」里看：
-      ≥125g 才算有效留样，只有 100~120℃ 的累计时长计入消毒达标。
+      判定标准：≥125g 才算有效留样，只有 100~120℃ 的累计时长计入消毒达标。
+      <InfoHint text="留样（#14）与消毒（#15）的判定结果在「工单中心」与「总览」里看。" label="判定结果位置" />
     </p>
   </div>
 </template>
@@ -838,7 +838,7 @@ onBeforeUnmount(() => scope.invalidate())
   background: none;
   color: var(--muted);
   padding: 4px 11px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   cursor: pointer;
   font-size: 12px;
   white-space: nowrap;
@@ -869,8 +869,9 @@ onBeforeUnmount(() => scope.invalidate())
 .mini-stat strong.warn { color: var(--warn-ink); }
 
 .ok-empty { color: var(--ok); }
-.warn-empty { color: var(--warn-ink); background: var(--warn-soft); border-radius: var(--radius); }
-.warnrow td { background: var(--warn-soft); }
+.warn-empty { color: var(--warn-ink); background: var(--surface-1); box-shadow: inset 4px 0 0 var(--warn); border-radius: 0; }
+.warnrow td { background: transparent; }
+.warnrow td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 
 .select.mini { height: 32px; width: auto; padding: 0 7px; font-size: 11.5px; }
 

@@ -42,12 +42,12 @@ const ROLE_LABEL = {
   manager: '系统管理员',
 }
 
-export async function login(username, password) {
+export async function login(username, password, remember = false) {
   auth.loading = true
   auth.error = ''
   try {
     const data = await api.post('/api/auth/login', { username, password })
-    setToken(data.token)
+    setToken(data.token, remember)
     auth.token = data.token
     auth.session = data.session
     return data

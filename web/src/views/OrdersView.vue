@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="panel-body tight">
           <div v-if="stale" class="notice" role="alert">
-            <strong>订单数据已过期</strong> · {{ error }}。下方为上次成功结果。
+            <strong>订单数据已过期</strong> · {{ error }}。下方为上次结果。
             <button class="btn ghost sm" type="button" @click="load">重新加载</button>
           </div>
           <StateBlock v-if="loading && !loaded" />
@@ -299,7 +299,7 @@ onBeforeUnmount(() => {
                 <th scope="col" style="width: 112px">订单</th>
                 <th scope="col" style="width: 78px">状态</th>
                 <th scope="col">子项</th>
-                <th scope="col" style="width: 108px" class="num">交期</th>
+                <th scope="col" style="width: 152px" class="num">交期</th>
               </tr>
             </thead>
             <tbody>
@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
 .seg {
   display: inline-flex;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   border: 1px solid var(--line);
   gap: 2px;
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   padding: 5px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   font-size: var(--fs-1);
   font-weight: 500;
@@ -478,6 +478,8 @@ onBeforeUnmount(() => {
 .item-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .select.mini { min-height: 44px; width: 84px; padding: 0 6px; font-size: var(--fs-1); }
 .next-btn { min-height: 44px; }
+/* 交期是「日期 + 时刻」两段，列内绝不允许折成三行 */
+.table td.num { white-space: nowrap; }
 .danger-text { color: var(--danger-ink); }
 
 /* 行尾 ⋯：菜单层级高于 tabbar(20)、低于 toast(30)，避免遮通知与底部导航 */

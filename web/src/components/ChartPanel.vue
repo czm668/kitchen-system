@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
 .chart-hint.is-failed { color: var(--warn-ink); }
 .hint-dot {
   width: 6px; height: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   background: currentColor;
   opacity: 0.5;
   animation: hint-pulse 1.1s ease-in-out infinite;

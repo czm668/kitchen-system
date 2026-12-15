@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any, Mapping
 
@@ -34,6 +35,8 @@ from ..process.journal import (
 )
 from ..process.models import ItemState
 from .auth import PermissionDenied, Session, require
+
+log = logging.getLogger("kitchen.api.actions")
 
 __all__ = ["dispatch", "ACTIONS"]
 
@@ -456,6 +459,13 @@ def scan_card(state, session: Session, params, body) -> dict[str, Any]:
     # #3 返岗复位：刷卡即“有人在灶”。长烧/离人保护的计时器从这里复位——
     # 不接这一笔，师傅明明回来了、气阀却被 12 秒前的那次离人关掉。
     state.offline.mark_human(source="card")
+    flame_reset = None
+    guard = getattr(state.runtime, "flame_guard", None)
+    if guard is not None:
+        try:
+            flame_reset = guard.ack_by_card(card_uid)
+        except Exception as exc:  # noqa: BLE001 - 复位失败不能阻断准入结果
+            log.warning("刷卡复位 #3 失败：%s", exc)
     payload = {
         "ok": result.ok,
         "staff_id": getattr(result, "staff_id", None),
@@ -465,6 +475,8 @@ def scan_card(state, session: Session, params, body) -> dict[str, Any]:
         "detail": result.describe(),
         "needs_morning_check": result.needs_morning_check,
         "masked": result.masked,
+        "flame_reset": (flame_reset.describe() if flame_reset is not None else ""),
+        "flame_reset_ok": bool(flame_reset.ok) if flame_reset is not None else False,
     }
     _audit(state, session, "admission.scan", target=card_uid,
            result="ok" if result.ok else "denied", detail=result.describe())
@@ -806,9 +818,15 @@ def channel_review(state, session: Session, params, body) -> dict[str, Any]:
     body_channel = str(body.get("channel") or "").strip()
     if body_channel and body_channel != channel:
         raise ValueError("复核通道必须与请求路径一致")
-    payload = state.review_channel(channel, reviewer=session.subject)
+    # 注意：body["source"] 被 server.py 强制写成客户端 IP（限流键），不能复用；改用 review_source。
+    source = str(body.get("review_source") or "web").strip().lower()
+    if source not in ("web", "tft"):
+        raise ValueError("复核来源只允许 web / tft")
+    if source == "tft" and not getattr(state, "demo_enabled", False):
+        raise ValueError("模拟 TFT 复核仅在演示环境开放")
+    payload = state.review_channel(channel, reviewer=session.subject, source=source)
     _audit(state, session, "channel.review", target=channel,
-           after={"reviewers": payload["reviewers"]})
+           after={"reviewers": payload["reviewers"], "source": source})
     return payload
 
 

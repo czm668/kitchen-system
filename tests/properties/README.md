@@ -15,7 +15,7 @@ python -m pytest -q tests/properties
 python -m pytest -q
 ```
 
-## 六条不变量与用例数
+## 七条不变量与用例数
 
 | 文件 | 属性 | 默认用例数 |
 |---|---|---|
@@ -25,6 +25,7 @@ python -m pytest -q
 | `test_p4_state_machine.py` | P4 状态机：只走合法边，随机序列后状态合法 | 200 |
 | `test_p5_threshold.py` | P5 阈值裁决：抖动下翻转次数受冷却上限约束 | 200 |
 | `test_p6_numeric.py` | P6 数值边界：称重容差与金额半分舍入不累计漂移 | 各 200 |
+| `test_p7_time_scale.py` | P7 演示换算：同 scale 幂等 / 公式精确 / ×1 不加速 | 30 组 |
 
 ## 改种子与复现失败
 

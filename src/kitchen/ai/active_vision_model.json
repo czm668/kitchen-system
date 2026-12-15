@@ -74,5 +74,26 @@
         "interpretable": true
       }
     }
+  },
+  "phone_aux": {
+    "model": "phone-coco-v1",
+    "weights": "runs/vision/phone-coco-v4/weights/best.pt",
+    "weights_sha256": "f589de68e64178f6931ae2d1015a4ee9cb43a35f97fc157b403b95e50e10ece3",
+    "imgsz": 512,
+    "conf": 0.25,
+    "expected_AP50": 0.6494289795475157,
+    "verdict": "runs/vision/phone-coco-v4/verdict.json",
+    "verdict_sha256": "a739237017459808a71f4bcfb218c739410cc9ed40d11495736567b6bca32c1d",
+    "audit": "var/coco_phone/audit.json",
+    "audit_sha256": "a41a1b4afe2f7f063f2922be7a56b213a02bb833af818f9b58008f921a0fb699"
+  },
+  "general_aux": {
+    "model": "coco-yolov8s",
+    "source": "ultralytics YOLOv8s COCO 预训练（person / cell phone）",
+    "weights": "weights/general-coco.pt",
+    "weights_sha256": "1f47a78bf100391c2a140b7ac73a1caae18c32779be7d310658112f7ac9aa78a",
+    "imgsz": 640,
+    "conf": 0.25,
+    "note": "演示检测器：任意场景可用（办公室/家用），不参与 kitchen-v1 活性指标口径；演示环境光线/站位不满足厨房模型时通过 --vision-detector general 启用。"
   }
 }

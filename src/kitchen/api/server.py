@@ -926,6 +926,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     parser.add_argument("--vision-fps", type=float,
                         default=float(os.environ.get("KITCHEN_VISION_FPS", "5.0")),
                         help="视觉实测帧率，用于折算去抖与遮挡阈值")
+    parser.add_argument("--vision-device",
+                        default=os.environ.get("KITCHEN_VISION_DEVICE", "cpu"),
+                        help="推理设备：cpu / 0（CUDA 需 .local/python311 环境）")
+    parser.add_argument("--vision-detector",
+                        default=os.environ.get("KITCHEN_VISION_DETECTOR", "manifest"),
+                        choices=("manifest", "general"),
+                        help="检测器：manifest=活性模型（厨房域）；general=COCO 通用演示模型")
     parser.add_argument("--secret", default="",
                         help="令牌签名密钥（A5；也可用 KITCHEN_API_SECRET 环境变量）")
     parser.add_argument("--trust-proxy", action="store_true",
@@ -998,6 +1005,23 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
             gw_transport = PahoTransport(
                 broker_host, broker_port, client_id="kitchen-api-gateway",
             )
+            # 断链感知：broker 断连/重连时把连接状态回传 AppState，让看板 online
+            # 反映真实链路（此前 broker 挂掉仍显示在线，只有队列在涨、无人感知）。
+            # set_online 幂等且恢复联网才补传，重连不会重复 replay。
+            def _on_broker_connect() -> None:
+                try:
+                    state.set_online(True)
+                except Exception:  # noqa: BLE001 —— 回调栈里绝不能炸 paho loop 线程
+                    log.exception("broker 重连回调失败")
+
+            def _on_broker_disconnect() -> None:
+                try:
+                    state.set_online(False)
+                except Exception:  # noqa: BLE001
+                    log.exception("broker 断链回调失败")
+
+            gw_transport.on_connect = _on_broker_connect
+            gw_transport.on_disconnect = _on_broker_disconnect
             mqtt_gateway = MqttGateway(
                 state, gw_transport,
                 device_id=args.mqtt_device_id or None,
@@ -1009,19 +1033,41 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
             log.info("MQTT 网关已接入：broker=%s:%d，设备=%s，"
                      "订阅上行 telemetry/events，下行动作桥已装配（内置假采样已关闭）",
                      broker_host, broker_port, mqtt_gateway.device_id)
+        # 视觉装配失败（配置不完整/模型资产缺失/权重哈希漂移）不得阻止管理端启动：
+        # 视觉是附加能力，服务照常可用，看板 vision_status.reason 明确报原因。
+        # 2026-12-06 真机断网实测暴露过「帧源连不上 → 整个服务起不来」。
         if bool(args.vision_mjpeg_url) != bool(args.vision_rois_json):
-            raise ValueError("视觉 MJPEG 地址与 ROI 配置必须同时提供")
-        if args.vision_mjpeg_url:
-            if os.environ.get("KITCHEN_VISION_RUNTIME_SUPPORTED") == "0":
-                raise RuntimeError(
-                    "标准生产镜像未包含视觉推理依赖与受控模型资产；"
-                    "视觉模式请使用裸机 Python 3.11 运行时，或移除视觉参数")
-            from ..vision.bootstrap import build_vision_runtime, parse_rois
+            state.set_vision_setup_error("视觉 MJPEG 地址与 ROI 配置必须同时提供")
+            log.error("视觉配置不完整：MJPEG 地址与 ROI 必须同时提供，视觉未启用")
+        elif args.vision_mjpeg_url:
+            try:
+                if os.environ.get("KITCHEN_VISION_RUNTIME_SUPPORTED") == "0":
+                    raise RuntimeError(
+                        "标准生产镜像未包含视觉推理依赖与受控模型资产；"
+                        "视觉模式请使用裸机 Python 3.11 运行时，或移除视觉参数")
+                from ..vision.bootstrap import (
+                    build_vision_disposal, build_vision_runtime, parse_rois,
+                )
 
-            vision_runtime = build_vision_runtime(
-                args.vision_mjpeg_url, parse_rois(args.vision_rois_json),
-                fps=args.vision_fps, on_tick=state.observe_vision_tick)
-            state.attach_vision_runtime(vision_runtime)
+                # #16 处置装配：一把 CH3 插座继电器（capacity=1），切电走
+                # supervisor 同一 controller，动作才能经下行桥到设备。
+                disposal = build_vision_disposal(
+                    getattr(state, "controller", None),
+                    on_duty=getattr(state, "vision_on_duty", None),
+                    notify=getattr(state, "vision_notify", None),
+                    on_action=getattr(state, "vision_action", None),
+                )
+                vision_runtime = build_vision_runtime(
+                    args.vision_mjpeg_url, parse_rois(args.vision_rois_json),
+                    fps=args.vision_fps, on_tick=state.observe_vision_tick,
+                    flame_guard=getattr(getattr(state, "runtime", None), "flame_guard", None),
+                    disposal=disposal, detector_device=args.vision_device,
+                    detector_mode=args.vision_detector)
+                state.attach_vision_runtime(vision_runtime)
+            except Exception as exc:  # noqa: BLE001 - 见上：视觉故障降级不阻断主服务
+                vision_runtime = None
+                state.set_vision_setup_error(f"视觉装配失败：{exc}")
+                log.exception("视觉链装配失败，管理端继续运行（视觉离线）")
         server = ApiServer(
             state, host=args.host, port=args.port,
             static_dir=static if static.is_dir() else None,

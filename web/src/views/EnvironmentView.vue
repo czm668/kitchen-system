@@ -83,11 +83,23 @@ const bandsByMetric = computed(() => {
 
 function groupOption(group) {
   const theme = chartTheme()
-  // 契约 T24：浅/深各 4 色，禁止紫色
   const palette = theme.palette
   const list = group.metrics.filter((id) => series.value[id]?.length)
   const allStamps = list.flatMap((id) => series.value[id].map((p) => p.ts))
   const minTs = allStamps.length ? Math.min(...allStamps) : 0
+
+  // 量纲差检测：组内峰值相差 ≥20 倍时改双 Y 轴，否则「燃气 0~1」与「排烟温度 40~260」
+  // 同轴会一条贴底、一条贴顶，中间大片空白。
+  const peaks = list.map((id) => {
+    const vals = series.value[id].map((p) => Math.abs(p.v)).filter((v) => v > 0)
+    return vals.length ? Math.max(...vals) : 0
+  })
+  const peakMax = Math.max(0, ...peaks)
+  const peakMin = Math.min(Infinity, ...peaks.filter((v) => v > 0))
+  const dual = list.length >= 2 && peakMax > 0 && peakMax / peakMin >= 20
+  const splitIdx = dual ? peaks.indexOf(peakMax) : -1
+  // 小数轴（燃气 0–0.2）按 1 位取整会把 0.15 与 0.2 印成同值，刻度出现重复标签。
+  const label = (v) => fmt(v, { digits: Math.abs(v) < 1 ? 3 : 1 })
 
   const chartSeries = list.map((id, i) => {
     const rows = series.value[id]
@@ -96,21 +108,18 @@ function groupOption(group) {
     const seriesItem = lineSeries(metaById.value[id]?.label || id, data, color, {
       area: list.length === 1,
     })
-    // 基线带：把该指标所有启用的上下限画成横向色带
+    if (dual) seriesItem.yAxisIndex = i === splitIdx ? 1 : 0
     const bands = bandsByMetric.value[id] || []
     const areas = []
     for (const row of bands) {
       const low = row.lower_bound
       const high = row.upper_bound
       if (low != null && high != null) {
-        areas.push([{ yAxis: low, itemStyle: { color: hexA(theme.ok, 0.06) } },
-          { yAxis: high }])
+        areas.push([{ yAxis: low, itemStyle: { color: hexA(theme.ok, 0.05) } }, { yAxis: high }])
       } else if (high != null) {
-        areas.push([{ yAxis: high, itemStyle: { color: hexA(theme.danger, 0.1) } },
-          { yAxis: high * 1.4 }])
+        areas.push([{ yAxis: high, itemStyle: { color: hexA(theme.danger, 0.05) } }, { yAxis: high * 1.4 }])
       } else if (low != null) {
-        areas.push([{ yAxis: low * 0.6, itemStyle: { color: hexA(theme.danger, 0.1) } },
-          { yAxis: low }])
+        areas.push([{ yAxis: low * 0.6, itemStyle: { color: hexA(theme.danger, 0.1) } }, { yAxis: low }])
       }
     }
     if (areas.length) {
@@ -119,8 +128,20 @@ function groupOption(group) {
     return seriesItem
   })
 
+  const yAxis = dual
+    ? [
+        { type: 'value', scale: true, position: 'left', max: (v) => Math.max(v.max * 1.15, 0.1),
+          axisLabel: { formatter: label } },
+        {
+          type: 'value', scale: true, position: 'right', splitLine: { show: false },
+          max: (v) => v.max * 1.15,
+          axisLabel: { formatter: label },
+        },
+      ]
+    : { type: 'value', scale: true, max: (v) => v.max * 1.15, axisLabel: { formatter: label } }
+
   return {
-    grid: { top: 30, right: 14, bottom: 22, left: 44 },
+    grid: { top: 30, right: dual ? 46 : 14, bottom: 22, left: 44 },
     legend: {
       show: list.length > 1,
       top: 0, right: 6,
@@ -132,7 +153,7 @@ function groupOption(group) {
       min: minTs ? minTs * 1000 : undefined,
       axisLabel: { formatter: '{HH}:{mm}:{ss}' },
     },
-    yAxis: { type: 'value', scale: true, axisLabel: { formatter: (v) => fmt(v, { digits: 1 }) } },
+    yAxis,
     tooltip: { trigger: 'axis' },
     series: chartSeries,
   }
@@ -366,9 +387,11 @@ onBeforeUnmount(() => {
     </section>
 
     <p class="tiny muted">
-      12 遥测口径见 <code>scenarios/kitchen.json</code>；第 13 类信号是 RC522 刷卡事件，
-      不是遥测，因此不出现在曲线里。当前档位：
-      <strong>{{ live.overview?.profile || '—' }}</strong>。
+      当前档位：<strong>{{ live.overview?.profile || '—' }}</strong>
+      <InfoHint
+        text="12 遥测口径见 scenarios/kitchen.json；第 13 类信号是 RC522 刷卡事件，不是遥测，故不出现在曲线里。"
+        label="遥测口径说明"
+      />
     </p>
     </template>
   </div>
@@ -379,16 +402,16 @@ onBeforeUnmount(() => {
 @media (max-width: 1000px) { .chans { grid-template-columns: minmax(0, 1fr); } }
 
 .chan {
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: var(--surface-1);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
-.chan.releasing { border-color: var(--warn); background: var(--warn-soft); }
-.chan.latched, .chan.manual_reset_required { border-color: var(--danger); background: var(--danger-soft); }
+.chan.releasing { box-shadow: inset 4px 0 0 var(--warn); }
+.chan.latched, .chan.manual_reset_required { box-shadow: inset 4px 0 0 var(--danger); }
 .chan-top { display: flex; align-items: center; gap: 7px; }
 .chan-top .spacer { flex: 1; }
 
@@ -396,7 +419,7 @@ onBeforeUnmount(() => {
 .src {
   font-size: 10.5px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: var(--radius);
   background: var(--danger-soft);
   color: var(--danger);
 }

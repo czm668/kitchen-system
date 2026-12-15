@@ -273,3 +273,53 @@ class TestCardReset:
         # B 灶自己刷卡才解自己的
         assert guard_b.ack_by_card("04A2B3C2").ok
         assert guard_b.locked_rules() == []
+
+
+# ============================================================ 运行时自带守卫
+class TestRuntimeOwnGuards:
+    """生产运行时自带 flame_guard：视觉经 tick 自动注入 #3（2026-12-06 接入）。
+
+    之前 `runtime.flame_guard` 只在文档里存在（resilience 降级报告读它），
+    实际没人装配，看板永远显示「明火离人判定未接入」。
+    """
+
+    def test_runtime_exposes_flame_guard(self):
+        rt = KitchenRuntime(load_builtin(), device_id="K-TEST", clock=FakeClock(),
+                            wall_clock=FakeClock())
+        assert rt.flame_guard is not None
+        assert rt.flame_guard.metric == "flame_b"
+
+    def test_tick_uses_guard_vision_without_explicit_metric(self):
+        clock = FakeClock()
+        rt = KitchenRuntime(load_builtin(), device_id="K-TEST", clock=clock,
+                            wall_clock=lambda: 1796535600.0)   # 2026-12-06 11:00 营业档
+        results = []
+        for _ in range(5):
+            clock.advance(5)
+            rt.flame_guard.observe_vision(no_person=True, headcount=0)
+            results.append(rt.tick({"flame_b": 1.0}))          # 不显式传 vision_no_person
+        assert rt.flame_guard.locked_rules() == ["22"]
+        assert any(item.fired and "gas_valve_close" in item.actions
+                   for item in verdicts(results))
+
+    def test_untouched_guard_treats_vision_as_person_present(self):
+        """从未喂过视觉 = 按「有人」处理：网络抖动不误关阀，但健康度报离线。"""
+        clock = FakeClock()
+        rt = KitchenRuntime(load_builtin(), device_id="K-TEST", clock=clock,
+                            wall_clock=lambda: 1796535600.0)
+        for _ in range(5):
+            clock.advance(5)
+            rt.tick({"flame_b": 1.0})
+        assert rt.flame_guard.locked_rules() == []
+        assert rt.flame_guard.vision_health().online is False
+
+    def test_explicit_metric_overrides_guard(self):
+        """调用方显式给 vision_no_person 时尊重调用方（回放/单测兼容点）。"""
+        clock = FakeClock()
+        rt = KitchenRuntime(load_builtin(), device_id="K-TEST", clock=clock,
+                            wall_clock=lambda: 1796535600.0)
+        for _ in range(5):
+            clock.advance(5)
+            rt.flame_guard.observe_vision(no_person=True, headcount=0)
+            rt.tick({"flame_b": 1.0, "vision_no_person": 0.0})
+        assert rt.flame_guard.locked_rules() == []

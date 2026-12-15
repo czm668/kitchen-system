@@ -94,8 +94,8 @@ onUnmounted(() => { if (timer) clearTimeout(timer) })
       <div>
         <h1>视觉监控</h1>
         <p>
-          画面取自服务端正在推理的同一路流（约 {{ intervalMs / 1000 }} 秒刷新），
-          不额外占用摄像头的单客户端连接——监控打开时判定不会停。
+          画面取自服务端推理流（约 {{ intervalMs / 1000 }} 秒刷新）。
+          <InfoHint text="不额外占用摄像头的单客户端连接——监控打开时判定不会停。" label="画面来源说明" />
         </p>
       </div>
       <div class="row wrap vision-actions">
@@ -194,10 +194,10 @@ onUnmounted(() => { if (timer) clearTimeout(timer) })
   background: linear-gradient(
     to bottom,
     transparent,
-    rgba(63, 143, 185, 0.08) 68%,
-    rgba(127, 194, 226, 0.28) 100%
+    rgba(244, 244, 240, 0.10) 68%,
+    rgba(244, 244, 240, 0.30) 100%
   );
-  border-bottom: 1px solid rgba(127, 194, 226, 0.45);
+  border-bottom: 1px solid rgba(244, 244, 240, 0.45);
   animation: scan 7s var(--ease-inout) infinite;
   opacity: 0;
 }
@@ -218,14 +218,13 @@ onUnmounted(() => { if (timer) clearTimeout(timer) })
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 0;
   font-size: var(--fs-1);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
-  color: #dff1fa;
-  background: rgba(8, 20, 30, 0.72);
-  border: 1px solid rgba(127, 194, 226, 0.28);
-  backdrop-filter: blur(4px);
+  color: #f4f4f0;
+  background: rgba(8, 8, 7, 0.78);
+  border: 1px solid rgba(244, 244, 240, 0.28);
 }
 .stage-badge.ok .dot { background: var(--ok); }
 .stage-badge.wait .dot { background: var(--warn); }
@@ -241,12 +240,12 @@ onUnmounted(() => { if (timer) clearTimeout(timer) })
   padding: 24px;
   text-align: center;
   font-size: var(--fs-2);
-  color: rgba(203, 213, 225, 0.85);
+  color: rgba(244, 244, 240, 0.85);
 }
 .vision-empty__dot {
   width: 10px;
   height: 10px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--muted);
 }
 .vision-empty__dot.wait { background: var(--warn); animation: dot-pulse 1.8s ease-in-out infinite; }

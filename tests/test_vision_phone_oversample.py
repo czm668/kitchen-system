@@ -12,6 +12,17 @@ from types import SimpleNamespace
 
 import pytest
 
+def _junction_fallback(link: Path, target: Path) -> bool:
+    """Windows 无 symlink 特权时改用目录联接点构造等价链接。"""
+    if os.name != "nt":
+        return False
+    link.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return result.returncode == 0
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
@@ -1383,7 +1394,8 @@ def test_publish_rejects_symlinked_quarantine_directory(monkeypatch, tmp_path):
     try:
         quarantine_dir.symlink_to(real, target_is_directory=True)
     except OSError as exc:
-        pytest.skip(f"当前平台不允许创建目录符号链接：{exc}")
+        if not _junction_fallback(quarantine_dir, real):
+            pytest.skip(f"当前平台不允许创建目录符号链接：{exc}")
     with pytest.raises(RuntimeError, match="路径包含符号链接或目录联接点"):
         vpf.publish()
     assert not list(real.iterdir())
@@ -1398,7 +1410,8 @@ def test_publish_rejects_symlinked_quarantine_ancestor(monkeypatch, tmp_path):
     try:
         remediation.symlink_to(real, target_is_directory=True)
     except OSError as exc:
-        pytest.skip(f"当前平台不允许创建目录符号链接：{exc}")
+        if not _junction_fallback(remediation, real):
+            pytest.skip(f"当前平台不允许创建目录符号链接：{exc}")
     with pytest.raises(RuntimeError, match="发布锁路径包含符号链接或目录联接点"):
         vpf.publish()
     assert not list(real.iterdir())
@@ -1604,7 +1617,8 @@ def test_verify_current_clean_binding_rejects_active_hash_drift(monkeypatch, tmp
         "verdict": vpf._rel(vpf.VERDICT),
         "verdict_sha256": vpf._sha256(vpf.VERDICT),
     }
-    monkeypatch.setattr(vision_manifest, "load_active_manifest", lambda path: active)
+    monkeypatch.setattr(vision_manifest, "load_active_manifest",
+                        lambda *args, **kwargs: active)
     monkeypatch.setattr(vpf, "validate_training_data", lambda: {"ok": True})
     monkeypatch.setattr(vpf, "_class_instance_counts", lambda root: {
         "instances": {name: 1 for name in CLASSES},

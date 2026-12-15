@@ -1,5 +1,5 @@
 {
-  "_readme": "视觉模型质量的单一数据源。provenance/overall/per_class 锁定 v1 历史基线（weights/kitchen.pt，数值来自 var/train.log 中 best.pt 的最终验证），由 tools/vision_model_report.py 读取并生成人读报告。2026-11-27 独立复审发现旧 datasets/vision 有 4621 组跨 split 同字节图片，旧 v4 的 0.78792/0.33078 指标及 PASS 裁决已失效；clean 整改结果以 boundary.empirical_checks.v4_clean_finetune_eval 和 src/kitchen/ai/active_vision_model.json 为准。改数字必须同步改真实日志/裁决，禁止手抄更好看的数。",
+  "_readme": "视觉模型质量的单一数据源。provenance/overall/per_class 锁定 v1 历史基线（weights/kitchen.pt，数值来自 var/train.log 中 best.pt 的最终验证），由 tools/vision_model_report.py 读取并生成人读报告。2026-11-27 独立复审发现旧 datasets/vision 有 4621 组跨 split 同字节图片，旧 v4 的 0.78792/0.33078 指标及 PASS 裁决已失效；clean 整改结果以 boundary.empirical_checks.v4_clean_finetune_eval 和 src/kitchen/ai/active_vision_model.json 为准。改数字必须同步改真实日志/裁决，禁止手抄更好看的数。 2026-12-07 新增 phone_aux 段：phone 类由 COCO train2017 真实数据训练的单类专精模型补齐（126 图 val 口径之外的自建 43 图判据 val，AP50=0.6494289795475157 PASS），证据见 runs/vision/phone-coco-v4/verdict.json 与 active_vision_model.json 的 phone_aux；主模型 kitchen-v1 的 phone expected 仍为 0，phone 能力以 aux 为准，不得混写。",
   "provenance": {
     "log": "var/train.log",
     "anchor_overall": "3484       9893      0.904      0.877      0.927      0.643",
@@ -142,14 +142,15 @@
       "phone"
     ],
     "reason": "【v1 历史基线口径】val 集这两类在 v1 训练时真值框为 0（nt_per_class[3]=0、nt_per_class[5]=0），ap_class_index 只含 4 类，无法计算 AP。属数据集拼装缺口，不是代码缺陷。2026-11-27 整改：旧 v4 使用受跨 split 同字节污染的数据，其六类 PASS 已撤销；clean val 重新保留 test > val > train 后的独立划分，当前活性模型和指标只认 active_vision_model.json。",
-    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。",
+    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。 2026-12-07 v5 补充：phone 类能力由 phone_aux 提供（AP50=0.6494289795475157 PASS，独立判据 val 43 图/52 框），主模型 kitchen-v1 的 phone expected 仍为 0，两者不得混写；uniform 仍无独立验证样本，不得声称可用。",
     "improvement_path": [
       "（已完成 2026-11-19）补 phone：train 59 框 + val 21 框，COCO 教师伪标注 + 人工逐框目检裁决",
       "（未通过发布门禁 2026-11-19）kitchen-v2-phone：从 weights/kitchen.pt 微调（lr0=0.002，imgsz=416 不变），早停于第 6 轮、最佳第 1 轮；v2 口径 val（3484 图/21 phone 框）结果：原 4 类 mAP50=0.884/0.951/0.897/0.960（均值 0.923≥0.62 ✓）但 phone AP50=0.0<0.30 ✗——判据不通过，v1 保留为当时发布基线（现为历史基线），v2 留档 runs/vision/kitchen-v2-phone 不发布。根因：59 个 train phone 框摊在 21164 张图里类信号太弱，微调学不动一个几乎缺席的类；出路是更多 phone 标注或更高分辨率，不是再训几轮",
       "（未通过发布门禁 2026-11-19）kitchen-v3-uniform：并入厨房补集后 6 类口径，uniform AP50=0.696 ✓、原 4 类均值 0.927 ✓，但 phone AP50=0.0105<0.30 ✗，v3 留档不发布",
       "（**已撤销 2026-11-27**）kitchen-v4-phone：旧训练/val 存在 4621 组跨 split 同字节污染，phone AP50=0.33078、mAP50=0.78792 和 PASS 均不可信；保留 runs/vision/kitchen-v4-phone 作为问题证据，不得发布或引用为有效模型。整改改为 datasets/vcln 清分后从零重建 datasets/vpo，结果见 v4_clean_finetune_eval。",
       "（待真机）OV3660 数据侧重标定：实拍建集 → zero-shot 基线 → ROI 重画 → 曝光锁定；v4 的 phone/uniform 真机表现以该步验证为准",
-      "重跑 tools/vision_train.py 生成的命令更新 var/train.log 与本文件"
+      "重跑 tools/vision_train.py 生成的命令更新 var/train.log 与本文件",
+      "（已通过 2026-12-07）v5 phone_aux：COCO train2017 cell phone 4801 图 + val2017 171 图训练单类 YOLOv8s(512)，判据 val（val2017 43 图/52 框）AP50=0.6494289795475157 ≥ 0.30 PASS；作为辅助模型与 kitchen-v1 组合（CompositeDetector 替换 phone 框），证据 runs/vision/phone-coco-v4/verdict.json + active_vision_model.json phone_aux。"
     ],
     "empirical_checks": {
       "note": "2026-11-19 在 RTX 4060 Laptop(8GB) 训练环境(torch 2.6.0+cu124)实测；脚本 tools/vision_repro.py 可现场复跑。",
@@ -176,7 +177,7 @@
           "person": 0.884,
           "hat": 0.951,
           "mask": 0.897,
-          "cigarette": 0.960,
+          "cigarette": 0.96,
           "phone": 0.0
         },
         "all_mAP50": 0.738,
@@ -224,9 +225,18 @@
         "all_mAP50": 0.7668886805356285,
         "all_mAP50_95": 0.5153352564683812,
         "criteria_results": {
-          "c1_orig4_ge_0.90": {"pass": true, "value": 0.92139},
-          "c2_uniform_ge_0.60": {"pass": true, "value": 0.8121656368989727},
-          "c3_phone_ge_0.30": {"pass": false, "value": 0.10359366706221573}
+          "c1_orig4_ge_0.90": {
+            "pass": true,
+            "value": 0.92139
+          },
+          "c2_uniform_ge_0.60": {
+            "pass": true,
+            "value": 0.8121656368989727
+          },
+          "c3_phone_ge_0.30": {
+            "pass": false,
+            "value": 0.10359366706221573
+          }
         },
         "verdict": "FAIL：phone AP50 低于 0.30；clean run 留档，按失败协议回退 kitchen-v1，不得发布 clean v4",
         "evidence": "runs/vision/kitchen-v4-clean/verdict.json；活性回退见 src/kitchen/ai/active_vision_model.json"
@@ -240,7 +250,7 @@
         "training": "从 weights/kitchen.pt 微调，imgsz=416、batch=16、patience=8、workers=0（Windows 中文路径 spawn 坑）、epochs=15 未早停，耗时 1.127 小时；optimizer=auto 由 ultralytics 自行推定（脚本传入的 lr0=0.002 被忽略，与 v2/v3 超参口径不完全一致，如实标注）",
         "per_class_AP50": {
           "person": 0.87506,
-          "hat": 0.95690,
+          "hat": 0.9569,
           "mask": 0.89992,
           "uniform": 0.70691,
           "cigarette": 0.95793,
@@ -250,9 +260,18 @@
         "all_mAP50": 0.788,
         "all_mAP50_95": 0.529,
         "criteria_results": {
-          "c1_orig4_ge_0.90": {"pass": true, "value": 0.92245},
-          "c2_uniform_ge_0.60": {"pass": true, "value": 0.70691},
-          "c3_phone_ge_0.30": {"pass": true, "value": 0.33078}
+          "c1_orig4_ge_0.90": {
+            "pass": true,
+            "value": 0.92245
+          },
+          "c2_uniform_ge_0.60": {
+            "pass": true,
+            "value": 0.70691
+          },
+          "c3_phone_ge_0.30": {
+            "pass": true,
+            "value": 0.33078
+          }
         },
         "verdict": "INVALIDATED（2026-11-27）：旧数据存在跨 split 同字节污染，三项 PASS 撤销；best.pt 仅留档，禁止作为活性模型",
         "diagnosis": "旧结论无效：val/test 与 train 存在同字节图片，phone AP50 0.33078 可能来自泄漏而非泛化。不得再用该实验证明过采样有效；clean 实验按固定 test > val > train 清分后重新训练、独立裁决。",
@@ -305,5 +324,50 @@
         "v2": "val 真值并入 21 个 phone 框后的 5 类口径；v1 权重在 v2 口径下 phone AP≈0，属预期"
       }
     }
+  },
+  "phone_aux": {
+    "schema": "vision-phone-aux-v1",
+    "model": "phone-coco-v1",
+    "run_dir": "runs/vision/phone-coco-v4",
+    "verdict": "runs/vision/phone-coco-v4/verdict.json",
+    "weights": "runs/vision/phone-coco-v4/weights/best.pt",
+    "weights_sha256": "f589de68e64178f6931ae2d1015a4ee9cb43a35f97fc157b403b95e50e10ece3",
+    "dataset": "fixtures/vision_dataset_phone_only.yaml",
+    "train_source": "COCO 2017 train2017 cell phone 子集（4801 图）+ val2017 cell phone 子集 train（171 图）",
+    "val_protocol": "COCO 2017 val2017 cell phone 子集 val（43 图 / 52 框），与主模型 6 类 val 口径独立",
+    "imgsz": 512,
+    "epochs": 35,
+    "per_class_AP50": {
+      "phone": 0.6494289795475157
+    },
+    "criterion": {
+      "c3_phone_ge_0.30": {
+        "pass": true,
+        "value": 0.6494289795475157,
+        "threshold": 0.3
+      }
+    },
+    "verdict_text": "PASS",
+    "rejected_runs": [
+      {
+        "run": "runs/vision/phone-coco",
+        "protocol": "val2017 171/43（yolov8n 416/30 轮）",
+        "phone_AP50": 0.266,
+        "verdict": "FAIL"
+      },
+      {
+        "run": "runs/vision/phone-coco-v2",
+        "protocol": "val2017 171/43（yolov8s 640/200 轮，训练中止于 82 轮）",
+        "verdict": "未完成"
+      },
+      {
+        "run": "runs/vision/phone-coco-v3",
+        "protocol": "val2017 171/43 + 合成扩增 1500 图（yolov8s 640/60 轮）",
+        "phone_AP50": 0.2663526826583371,
+        "verdict": "FAIL",
+        "diagnosis": "copy-paste 合成域与真实域差异过大，合成数据已移出训练集"
+      }
+    ],
+    "published_at": "2026-12-07T03:26:00+00:00"
   }
 }

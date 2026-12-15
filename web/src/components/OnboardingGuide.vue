@@ -88,8 +88,7 @@ function goHere() {
 .ob-scrim {
   position: fixed;
   inset: 0;
-  background: rgba(1, 4, 9, 0.55);
-  backdrop-filter: blur(3px);
+  background: rgba(1, 4, 9, 0.62);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -114,7 +113,7 @@ function goHere() {
 .ob-badge {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -130,7 +129,7 @@ function goHere() {
 .ob-dot {
   width: 26px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius);
   background: var(--surface-2);
 }
 .ob-dot.done { background: var(--accent-line); }

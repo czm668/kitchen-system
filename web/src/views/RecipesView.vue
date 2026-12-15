@@ -19,6 +19,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { api } from '../api/client'
 import StateBlock from '../components/StateBlock.vue'
 import { can } from '../stores/auth'
@@ -383,7 +384,7 @@ onMounted(load)
     <!-- 配方详情：有配方展示当前版，无配方直接进入 v1 录入 -->
     <div class="stack detail">
       <div v-if="!current" class="panel">
-        <div class="empty">左侧选一道菜开始。</div>
+        <div class="empty">从左侧选菜开始。</div>
       </div>
 
       <template v-else>
@@ -394,7 +395,7 @@ onMounted(load)
               <span v-if="current.recipe" class="panel-sub">
                 · 当前 v{{ current.recipe.version }} · {{ current.recipe.ccp_count }} 个 CCP
               </span>
-              <span v-else class="panel-sub"> · 还没有配方，录入后保存为 v1</span>
+              <span v-else class="panel-sub"> · 未建配方，保存即 v1</span>
             </span>
             <div class="row">
               <span v-if="current.recipe" class="tag ok">启用中</span>
@@ -552,7 +553,8 @@ onMounted(load)
 
             <div class="actions">
               <span class="tiny muted">
-                保存会生成 <strong>v{{ nextVersion }}</strong>，旧版本对已在做的订单继续生效。
+                保存生成 <strong>v{{ nextVersion }}</strong>
+                <InfoHint text="旧版本对已在做的订单继续生效。" label="版本说明" />
               </span>
               <span class="spacer"></span>
               <button class="btn sm" type="button" @click="resetDraft" :disabled="saving">
@@ -603,7 +605,7 @@ onMounted(load)
     <ConfirmDialog
       :open="!!discardAction"
       title="放弃未保存的配方修改？"
-      description="切换菜品、刷新或还原会丢弃当前草稿。已保存的历史版本不会受影响。"
+      description="切换菜品、刷新或还原会丢弃草稿；已保存版本不受影响。"
       confirm-text="放弃修改"
       :danger="false"
       @confirm="confirmDiscard"

@@ -186,8 +186,7 @@ function cancel() {
 .mask {
   position: fixed;
   inset: 0;
-  background: rgba(1, 4, 9, 0.55);
-  backdrop-filter: blur(3px);
+  background: rgba(1, 4, 9, 0.62);
   /* 弹层里的滚动不该把背后的页面一起带着滚（触屏上尤其明显：
      在弹层里滑到底，页面会跟着滑走，关掉弹层时位置已经变了） */
   overscroll-behavior: contain;
@@ -215,7 +214,7 @@ function cancel() {
 }
 .head-icon {
   width: 30px; height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   display: flex; align-items: center; justify-content: center;
   flex: none;
   background: var(--surface-2);
@@ -250,7 +249,7 @@ function cancel() {
   font-family: var(--font-body);
   background: var(--surface-2);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   color: var(--accent-ink);
   font-size: var(--fs-1);
 }

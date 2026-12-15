@@ -11,7 +11,8 @@
     "preview": "vite preview --port 4173",
     "test": "node --test \"tests/**/*.test.js\"",
     "ux:audit": "node scripts/ux-audit.mjs",
-    "ux:audit:strict": "node scripts/ux-audit.mjs --strict"
+    "ux:audit:strict": "node scripts/ux-audit.mjs --strict",
+    "content:audit": "node scripts/content-audit.mjs"
   },
   "dependencies": {
     "echarts": "6.1.0",

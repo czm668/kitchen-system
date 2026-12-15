@@ -24,6 +24,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
+import InfoHint from '../components/InfoHint.vue'
 import { api } from '../api/client'
 import { can } from '../stores/auth'
 import { chartTheme, hexA } from '../utils/chart'
@@ -322,7 +323,7 @@ onBeforeUnmount(() => {
       <div class="panel-head">
         <span class="panel-title">
           工位占用时间轴
-          <span class="panel-sub"> · 虚线 = 进行中，实线 = 已出餐</span>
+          <span class="panel-sub"> · 图例 <InfoHint text="虚线 = 进行中，实线 = 已出餐" label="甘特图例" /></span>
         </span>
         <div class="row">
           <span v-if="exhaust" class="tag" :class="exhaust.running ? 'ok' : 'warn'">
@@ -337,7 +338,7 @@ onBeforeUnmount(() => {
         <ChartPanel
           :option="option" :height="Math.max(160, stationRows.length * 54 + 60)"
           :is-empty="!segments.length"
-          empty="还没有上灶记录。派单后刷卡上灶（或点「上灶」）才会出现在这里。"
+          empty="暂无上灶记录；派单后上灶才会出现在这里。"
           label="工位占用时间轴：每个工位一行，色块表示该时段被哪位厨师占用"
         />
       </div>
@@ -348,9 +349,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 契约 §3 全站 0 色条：占用态改 8px 语义圆点 + 工位卡已有文字状态标签 */
 .station { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
-.station::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
-.station.busy::before { background: var(--warn); }
-.station.reserved::before { background: var(--accent); }
+/* 状态由卡内「空闲/占用」标签承担；删掉标题前那颗孤立方点，避免像脏点。 */
 
 .occ { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .occ-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -359,7 +358,7 @@ onBeforeUnmount(() => {
 .idle { margin-bottom: 2px; }
 .reserved-box {
   margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--accent);
-  border-radius: 6px; background: var(--surface-2);
+  border-radius: var(--radius-lg); background: var(--surface-2);
 }
 .reserved-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

@@ -138,7 +138,12 @@ class PahoTransport:
         self.published = 0
         self.publish_failures = 0
 
+        #: 断链/重连回调钩子：由上层（server）注入，用于把连接状态回传给 AppState。
+        self.on_disconnect: Callable[[], None] | None = None
+        self.on_connect: Callable[[], None] | None = None
+
         self._client.on_connect = self._on_connect
+        self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
         self._client.connect(host, port, keepalive)
         self._client.loop_start()
@@ -156,6 +161,15 @@ class PahoTransport:
             with self._lock:
                 for topic, _handler in self._subs:
                     self._client.subscribe(topic, qos=1)
+            if self.on_connect is not None:
+                self.on_connect()
+
+    def _on_disconnect(self, *_args) -> None:
+        # paho 1.x / 2.x 断链回调签名不同（2.x 带 reason_code/properties），用 *args 兜底。
+        # 断链后清事件，让 subscribe/publish 的在线判定与真实链路一致。
+        self._connected.clear()
+        if self.on_disconnect is not None:
+            self.on_disconnect()
 
     def _on_message(self, _client, _userdata, msg) -> None:
         try:

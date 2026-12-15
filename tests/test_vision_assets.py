@@ -218,8 +218,11 @@ def test_pack_and_verify_reject_source_directory_symlink(vision_package, kind, s
     try:
         directory.symlink_to(outside, target_is_directory=True)
     except OSError:
-        pytest.skip("当前平台不允许创建符号链接")
-    with pytest.raises(ValueError, match="符号链接"):
+        if os.name != "nt":
+            pytest.skip("当前平台不允许创建符号链接")
+        # Windows 未开开发者模式时 symlink 需特权；目录联接点同样落到拒绝分支。
+        _make_junction(directory, outside)
+    with pytest.raises(ValueError, match="符号链接|目录联接点"):
         assets._dataset_files(source)
 
 

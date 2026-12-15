@@ -10,7 +10,7 @@
     <!-- 契约 §2.3：字体 preload + font-display optional → 零 CLS。
          相对路径 fonts/ 相对 index.html（dist 根），HTTP 与 file:// 都可用。 -->
     <link rel="preload" as="font" type="font/woff2" href="fonts/noto-sans-sc-subset.woff2" crossorigin />
-    <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-subset.woff2" crossorigin />
+
     <title>后厨智能调度与食安合规管理系统</title>
     <!--
       在样式表之前定下主题。主题存在 localStorage 里，而 Vue 要到挂载时才读，
@@ -51,16 +51,16 @@
         /* 契约 §2.3：启动屏与主题同字体（--font-body），避免首屏字体跳动。
            theme.css 由 main.js 异步 import，此刻变量可能未定义，带 fallback 保证可用。 */
         font-family: var(--font-body, "Noto Sans SC", sans-serif);
-        /* 跟随主题：颜色与 theme.css 的 --bg/--muted 对齐（暖灰底），避免"先深后浅"的闪屏 */
-        background: #f7f6f3; color: #6e6c64; font-size: 12px; letter-spacing: .08em;
+        /* 跟随主题：颜色与 theme.css 的 --bg/--muted 对齐（纸白底），避免"先深后浅"的闪屏 */
+        background: #f1f1ee; color: #5e5e58; font-size: 12px; letter-spacing: .08em;
       }
-      :root[data-theme="dark"] .boot { background: #1b1a18; color: #b1afa8; }
+      :root[data-theme="dark"] .boot { background: #0f0f0e; color: #a8a8a2; }
       .boot-mark {
-        width: 34px; height: 34px; border-radius: 8px;
-        border: 2px solid #d5d2c9; border-top-color: #6e6c64;
+        width: 34px; height: 34px; border-radius: 0;
+        border: 2px solid #d2d2cb; border-top-color: #111111;
       }
       :root[data-theme="dark"] .boot-mark {
-        border-color: #3f3f3c; border-top-color: #b1afa8;
+        border-color: #3a3a36; border-top-color: #f4f4f0;
       }
       @keyframes boot-spin { to { transform: rotate(360deg); } }
       /* 契约 §4：reduced-motion 下无动画残留（启动屏 CSS 早于 theme.css 加载，需自带） */

@@ -189,9 +189,9 @@ def _ensure_controlled_path(path: Path, label: str) -> None:
     try:
         _reject_reparse_ancestors(path)
     except ValueError as exc:
-        raise RuntimeError(f"{label} 路径包含符号链接或目录联接点") from exc
+        raise RuntimeError(f"{label}路径包含符号链接或目录联接点") from exc
     if not path.resolve().is_relative_to(ROOT.resolve()):
-        raise RuntimeError(f"{label} 路径不在工程受控目录")
+        raise RuntimeError(f"{label}路径不在工程受控目录")
 
 
 def _atomic_copy(source: Path, destination: Path) -> None:

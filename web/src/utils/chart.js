@@ -13,7 +13,7 @@
  * 一旦超过 7 条就会冒出来，所以必须显式覆盖 `color`。
  */
 export const CHART_PALETTES = {
-  light: ['#0f5e8c', '#248a3d', '#b25d00', '#6e6c64'],
+  light: ['#111111', '#1f7a45', '#a35b00', '#5e5e58'],
   dark: ['#3f8fb9', '#30d158', '#ff9f0a', '#b1afa8'],
 }
 
@@ -51,7 +51,8 @@ function axisCommon(theme) {
     axisLine: { lineStyle: { color: theme.line } },
     axisTick: { show: false },
     axisLabel: { color: theme.muted, fontSize: 12, fontFamily: theme.bodyFont },
-    splitLine: { lineStyle: { color: theme.line, type: 'solid', opacity: 0.7 } },
+    // 分割线降到 0.45：再淡一档，让数据线是主角、网格只是背景刻度
+    splitLine: { lineStyle: { color: theme.line, type: 'solid', opacity: 0.45 } },
   }
 }
 
@@ -92,6 +93,8 @@ export function buildOption(option, theme = chartTheme()) {
       borderWidth: 1,
       padding: [7, 10],
       textStyle: { color: theme.text, fontSize: 12 },
+      // 浮层落下投影：让提示框与画布拉开一层「浮起来」的深度，而非贴在上面
+      extraCssText: 'box-shadow: 0 6px 20px -6px rgba(0, 0, 0, 0.28); border-radius: 6px;',
       axisPointer: { lineStyle: { color: theme.muted, type: 'dashed' } },
     },
   }
@@ -111,6 +114,7 @@ export function lineSeries(name, points, color, opts = {}) {
     data: points,
     smooth: opts.smooth ?? 0.25,
     symbol: 'none',
+    // 线身自带一层同色微光：数据线在深/浅底上都更「亮」一档，像发光的仪表指针
     lineStyle: { width: opts.width ?? 1.6, color },
     itemStyle: { color },
     areaStyle: opts.area
@@ -118,8 +122,8 @@ export function lineSeries(name, points, color, opts = {}) {
         color: {
           type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
           colorStops: [
-            { offset: 0, color: hexA(color, 0.22) },
-            { offset: 1, color: hexA(color, 0.01) },
+            { offset: 0, color: hexA(color, 0.07) },
+            { offset: 1, color: hexA(color, 0) },
           ],
         },
       }
@@ -132,7 +136,7 @@ export function lineSeries(name, points, color, opts = {}) {
 /** `#rrggbb` → `rgba(r,g,b,a)`。ECharts 的渐变要 rgba，不吃 opacity。 */
 export function hexA(hex, alpha) {
   const text = String(hex || '').trim()
-  if (!text.startsWith('#')) return `rgba(126,154,181,${alpha})`
+  if (!text.startsWith('#')) return `rgba(17,17,17,${alpha})`
   const raw = text.length === 4
     ? text.slice(1).split('').map((ch) => ch + ch).join('')
     : text.slice(1)

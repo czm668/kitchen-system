@@ -117,7 +117,9 @@ class TestYoloDetector:
     def test_active_manifest_factory_uses_verified_model_provenance(self, monkeypatch):
         from kitchen.ai.vision_manifest import load_active_manifest
 
-        manifest = load_active_manifest()
+        # 主模型 provenance 仍严格校验；phone_aux 为可选增强，
+        # 本机不携带其训练产物（runs/ 已压缩），缺失时按设计降级。
+        manifest = load_active_manifest(allow_missing_aux=True)
         detector = YoloDetector.from_active_manifest(conf=0.3, device="cpu")
         assert detector.weights == str(manifest["weights_path"])
         assert detector.imgsz == manifest["imgsz"]
@@ -150,7 +152,8 @@ class TestYoloDetector:
             "class_names": ["person"],
             "model": "kitchen-v1",
         }
-        monkeypatch.setattr(vision_manifest, "load_active_manifest", lambda: manifest)
+        monkeypatch.setattr(vision_manifest, "load_active_manifest",
+                            lambda *args, **kwargs: manifest)
         detector = YoloDetector.from_active_manifest()
         weights.write_bytes(b"tampered")
         called = []

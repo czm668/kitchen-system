@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import base64
 import statistics
 from datetime import datetime
 from typing import Any, Sequence
@@ -620,6 +621,38 @@ def _ts_text(value: float | None) -> str:
 
 
 # --------------------------------------------------------------------- KPI
+def vision_frame_view(state, query: dict[str, Any]) -> dict[str, Any]:
+    """最近一帧 JPEG（base64）+ 摘要。
+
+    监控页轮询这个接口拿画面，**不直连摄像头的 /stream**：固件是单客户端，
+    页面再拉一路会抢占服务端正在推理的连接，表现为「监控一打开、判定就停」。
+    这里转的是推理链里已经消费掉的同一帧，零额外连接。
+    """
+    raw, summary = state.vision_latest_frame()
+    # 增量：前端带上已渲染的 frame_seq，没有新帧时只回小包（几百字节），
+    # 避免每 1.5 秒重复传 11KB base64 把监控页拖卡（2026-12-07 实测反馈）。
+    try:
+        since = int(query.get("since") or 0)
+    except (TypeError, ValueError):
+        since = 0
+    if raw is not None and summary is not None and since > 0             and int(summary.get("frame_seq") or 0) <= since:
+        return {"available": True, "unchanged": True, "reason": "",
+                "jpeg_b64": "", "frame": summary}
+    if raw is None:
+        return {
+            "available": False,
+            "reason": (summary or {}).get("reason") or "暂无可用画面（视觉离线或尚未出帧）",
+            "jpeg_b64": "",
+            "frame": summary,
+        }
+    return {
+        "available": True,
+        "reason": "",
+        "jpeg_b64": base64.b64encode(raw).decode("ascii"),
+        "frame": summary,
+    }
+
+
 def kpi_view(state, query: dict[str, Any]) -> dict[str, Any]:
     """四个 KPI：出餐时长 / 违规数 / 告警处置时长 / 消毒达标率。
 
@@ -647,8 +680,17 @@ def kpi_view(state, query: dict[str, Any]) -> dict[str, Any]:
 
     handled: list[float] = []
     for ticket in state.health.tickets():
-        if ticket.closed_at is not None:
-            handled.append(max(0.0, float(ticket.closed_at) - float(ticket.opened_at)))
+        if ticket.closed_at is None:
+            continue
+        closed = float(ticket.closed_at)
+        opened = float(ticket.opened_at)
+        # 历史关单曾把「墙钟秒」写进 closed_at，而 opened_at 是单调秒——不同轴直接相减
+        # 会得到 ~1.7e9 秒。按落库同口径把 opened_at 换算到墙钟再相减，并丢弃脏样本。
+        if closed >= 1_000_000_000 and opened < 1_000_000_000:
+            opened = float(state.wall_from_monotonic(opened))
+        span = closed - opened
+        if 0 <= span <= 7 * 86400:
+            handled.append(span)
 
     vision = state.vision_status()
     vision_available = bool(
@@ -656,6 +698,10 @@ def kpi_view(state, query: dict[str, Any]) -> dict[str, Any]:
     if vision_available:
         vision_note = ("视觉仅观测，违规处置未接入"
                        if not vision["disposal_linked"] else "")
+    elif not vision["online"]:
+        # 离线/推理失败必须优先于 ROI 覆盖率提示：否则设备断网时会被
+        # 误报成「ROI 与工位不匹配」，把运维引到错误的排查方向。
+        vision_note = f"视觉离线：{vision.get('reason') or '未接入'}"
     elif vision["missing_stations"] or vision["unexpected_stations"]:
         vision_note = "视觉 ROI 与业务工位不匹配，不统计全店违规数"
     else:

@@ -48,6 +48,7 @@ from .rules.engine import RuleEngine, Verdict
 from .rules.loader import load_rows
 from .rules.model import Rule, RuleError
 from .rules.schedule import ProfileSchedule
+from .safety.flame import FlameGuard, VISION_NO_PERSON
 
 log = logging.getLogger("kitchen.runtime")
 
@@ -106,6 +107,8 @@ class KitchenRuntime:
         clock=None,
         wall_clock=None,
         validate_profiles: bool = True,
+        card_lookup=None,
+        vision_timeout_sec: float = 30.0,
     ) -> None:
         self.config = config
         # 不传就用配置自带的动作语义。传了以参数为准（单测要故意写错动作名时用）。
@@ -135,6 +138,16 @@ class KitchenRuntime:
         self._manual_profile: str | None = None
         self._validate_profiles = validate_profiles
         self._load_rules()
+        # #3 明火离人的视觉信号入口。设计上 base 层就该持有一个 guard：
+        # resilience 的降级报告读 `runtime.flame_guard.vision_health()`，
+        # 之前从未装配，导致那条链路永远是「未接入」。
+        # 未喂过视觉时 vision_frame() 返回「有人」——网络抖动不会误关阀。
+        self.flame_guard = FlameGuard(
+            self.engine,
+            card_lookup=card_lookup or (lambda _uid: None),
+            clock=clock,
+            vision_timeout_sec=vision_timeout_sec,
+        )
         # 冷启动先按本地时间定档，之后再跟时间走（不假设自己在营业）
         self.engine.set_profile(config.schedule.profile_at(self._wall_clock()))
 
@@ -285,7 +298,11 @@ class KitchenRuntime:
         changed = wanted != previous
         if changed:
             self.engine.set_profile(wanted)
-        verdicts = self.engine.evaluate(metrics, now=moment, raw_metrics=raw_metrics)
+        # 视觉信号注入：调用方没显式给 `vision_no_person` 时用守卫当前值。
+        # 显式给了（单测/回放）就尊重调用方——这是既有 feed() 玩法的兼容点。
+        merged = dict(metrics)
+        merged.setdefault(VISION_NO_PERSON, self.flame_guard.vision_frame()[VISION_NO_PERSON])
+        verdicts = self.engine.evaluate(merged, now=moment, raw_metrics=raw_metrics)
         if changed:
             self._previous_profile = previous
             log.info("档位切换：%s → %s", previous or "-", wanted)

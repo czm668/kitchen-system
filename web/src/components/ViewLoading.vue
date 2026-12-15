@@ -32,7 +32,7 @@
 .view-skel { display: flex; flex-direction: column; gap: 14px; }
 
 .skel-head { display: flex; align-items: center; gap: 10px; }
-.bar { height: 12px; border-radius: 6px; background: var(--surface-2); }
+.bar { height: 12px; border-radius: var(--radius-lg); background: var(--surface-2); }
 .bar.dim { opacity: 0.6; height: 10px; }
 .w-30 { width: 30%; min-width: 120px; }
 .w-18 { width: 18%; min-width: 80px; }

@@ -163,18 +163,37 @@ class YoloDetector:
 
     @classmethod
     def from_active_manifest(cls, *, conf: float = 0.25,
-                             device: str = "cpu") -> YoloDetector:
+                             device: str = "cpu") -> Detector:
         """从唯一活性 manifest 创建检测器；调用方负责持有至重启替换。"""
         from ..ai.vision_manifest import load_active_manifest
 
-        manifest = load_active_manifest()
+        manifest = load_active_manifest(allow_missing_aux=True)
         detector = cls(
             manifest["weights_path"], conf=conf, imgsz=manifest["imgsz"],
             device=device, names=manifest["class_names"])
         detector.version = f"{manifest['model']}:{manifest['weights_sha256'][:12]}"
         detector._active_version = detector.version
         detector._weights_sha256 = str(manifest["weights_sha256"]).lower()
-        return detector
+        aux = cls.from_phone_aux_manifest(device=device)
+        if aux is None:
+            return detector
+        return CompositeDetector(detector, aux)
+
+    @classmethod
+    def from_phone_aux_manifest(cls, *, device: str = "cpu") -> "YoloDetector | None":
+        """只构造 phone 专精辅助模型（通用演示模式复用）。"""
+        from ..ai.vision_manifest import load_active_manifest
+
+        manifest = load_active_manifest(allow_missing_aux=True)
+        aux_data = manifest.get("phone_aux")
+        if not isinstance(aux_data, dict):
+            return None
+        aux = cls(manifest["phone_aux_path"], conf=float(aux_data["conf"]),
+                  imgsz=int(aux_data["imgsz"]), device=device, names=("phone",))
+        aux.version = f"{aux_data['model']}:{aux_data['weights_sha256'][:12]}"
+        aux._active_version = aux.version
+        aux._weights_sha256 = str(aux_data["weights_sha256"]).lower()
+        return aux
 
     def __init__(self, weights: Path | str, *, conf: float = 0.25,
                  imgsz: int = 416, device: str = "cpu",
@@ -218,8 +237,10 @@ class YoloDetector:
         if self._weights_sha256 is None:
             self._model = YOLO(self.weights)
         else:
+            # 后缀必须以 .pt 结尾：ultralytics 8.4+ 会校验权重文件后缀，
+            # 旧版用 .verified 时新版直接 AssertionError（2026-12-06 真机联调暴露）。
             fd, temporary_name = tempfile.mkstemp(
-                prefix=source.name + ".", suffix=".verified")
+                prefix=source.stem + ".", suffix=".verified.pt")
             os.close(fd)
             temporary = Path(temporary_name)
             try:
@@ -277,3 +298,131 @@ def load_detections(source: Callable[[Frame], bytes],
         return detector.detect(frame, source(frame))
 
     return run
+
+
+class CompositeDetector:
+    """主模型 + phone 专精模型合并检测（A5-02 v5 双模型方案）。
+
+    ## 为什么分两个模型
+
+    主模型（kitchen-v1 / clean v4）的 person/hat/mask/uniform/cigarette 都达标
+    （v4：0.88/0.94/0.90/0.81/0.96），但 phone 类在训练集里只有 48~60 个框、
+    摊在 2 万张图里（0.28%），30 轮过采样微调后 AP50 仍只有 0.10。正路是补真实
+    phone 数据：COCO 2017 val 的 cell phone 子集（~1.4k 图）训练一个单类专精
+    模型，比把 6 类混在一个小模型里硬拉更可控。
+
+    ## 合并规则
+
+    **主模型的 phone 框整体丢弃，用专精模型的 phone 框替换**。低质量 phone 框
+    （AP 0.10 的模型输出）会污染违规判定——宁可只信专精模型，也不做两路投票。
+    这是「替换」不是「合并」，改之前先想清楚谁可信。
+    """
+
+    name = "composite"
+
+    def __init__(self, primary: Detector, aux: Detector,
+                 *, cls_name: str = "phone") -> None:
+        self.primary = primary
+        self.aux = aux
+        self.cls_name = cls_name
+        # 对外保持主模型接口形状：version/weights/imgsz/names 都指向 primary。
+        # 现有诊断、日志与单测按单模型语义读这些属性，复合实现不能把它们改掉；
+        # 辅助模型版本单独用 aux_version 暴露。
+        self.version = str(getattr(primary, "version", "unknown"))
+        self.aux_version = str(getattr(aux, "version", "unknown"))
+
+    @property
+    def weights(self):
+        return getattr(self.primary, "weights", None)
+
+    @property
+    def imgsz(self):
+        return getattr(self.primary, "imgsz", None)
+
+    @property
+    def names(self):
+        return getattr(self.primary, "names", None)
+
+    @property
+    def conf(self):
+        return getattr(self.primary, "conf", None)
+
+    # 旧诊断/单测口径：_model 与 _load() 指主模型的懒加载状态。
+    # 辅助模型在 composite.detect 首次调用时由它自己的 YoloDetector 加载。
+    @property
+    def _model(self):
+        return getattr(self.primary, "_model", None)
+
+    def _load(self):
+        return self.primary._load()
+
+    def warm_up(self) -> None:
+        self.primary.warm_up()
+        self.aux.warm_up()
+
+    def detect(self, frame: Frame, frame_bytes: bytes) -> list[Detection]:
+        base = [item for item in self.primary.detect(frame, frame_bytes)
+                if item.cls != self.cls_name]
+        extra = [item for item in self.aux.detect(frame, frame_bytes)
+                 if item.cls == self.cls_name]
+        return base + extra
+
+
+class CocoDemoDetector(YoloDetector):
+    """COCO 预训练通用检测器（演示模式）：只保留 person / cell phone → phone。
+
+    为什么单独一个类、不动活性模型：kitchen-v1 按厨房场景训练（站立、光照足），
+    办公室坐姿/暗光会零检测；而活性模型受冻结判据约束不能随意替换。演示环境用
+    这个通用模型，明确标识为「演示检测器」，不参与活性模型指标口径。
+
+    COCO 索引：person=0、cell phone=67（ultralytics COCO 80 类顺序）。
+    """
+
+    name = "coco-general"
+    _MAP = {0: "person", 67: "phone"}
+
+    def __init__(self, weights, *, conf: float = 0.25, imgsz: int = 640,
+                 device: str = "cpu") -> None:
+        super().__init__(weights, conf=conf, imgsz=imgsz, device=device, names=CLASSES)
+
+    def detect(self, frame: Frame, frame_bytes: bytes) -> list[Detection]:
+        if not frame_bytes:
+            raise VisionError(f"帧#{frame.seq} 没有像素数据")
+        model = self._load()
+        results = model.predict(
+            self._decode(frame_bytes), conf=self.conf, imgsz=self.imgsz,
+            iou=self.iou, agnostic_nms=self.agnostic_nms, max_det=self.max_det,
+            device=self.device, verbose=False,
+        )
+        out: list[Detection] = []
+        for result in results:
+            for box in getattr(result, "boxes", ()):
+                cls_name = self._MAP.get(int(box.cls[0]))
+                if cls_name is None:
+                    continue
+                x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist()[:4])
+                if x2 <= x1 or y2 <= y1:
+                    continue
+                out.append(Detection(cls_name, float(box.conf[0]), BBox(
+                    max(0.0, min(1.0, x1 / frame.width)),
+                    max(0.0, min(1.0, y1 / frame.height)),
+                    max(0.0, min(1.0, x2 / frame.width)),
+                    max(0.0, min(1.0, y2 / frame.height)),
+                )))
+        return out
+
+    @classmethod
+    def from_general_manifest(cls, *, device: str = "cpu") -> "CocoDemoDetector":
+        from ..ai.vision_manifest import load_active_manifest
+
+        manifest = load_active_manifest()
+        aux = manifest.get("general_aux")
+        if not isinstance(aux, dict):
+            raise VisionError("活性 manifest 未配置 general_aux，通用演示检测器不可用")
+        detector = cls(manifest["general_aux_path"],
+                       conf=float(aux.get("conf", 0.25)),
+                       imgsz=int(aux.get("imgsz", 640)), device=device)
+        detector.version = f"coco-general:{str(aux['weights_sha256'])[:12]}"
+        detector._active_version = detector.version
+        detector._weights_sha256 = str(aux["weights_sha256"]).lower()
+        return detector

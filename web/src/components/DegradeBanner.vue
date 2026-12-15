@@ -58,8 +58,8 @@ const broken = computed(() => brokenCapabilities.value)
   border-bottom: 1px solid var(--line);
   background: var(--surface-1);
 }
-.banner.warn { background: var(--warn-soft); border-bottom-color: var(--warn); }
-.banner.danger { background: var(--danger-soft); border-bottom-color: var(--danger); }
+.banner.warn { background: var(--surface-1); border-bottom: 2px solid var(--warn); }
+.banner.danger { background: var(--surface-1); border-bottom: 2px solid var(--danger); }
 
 .head {
   display: flex;

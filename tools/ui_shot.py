@@ -181,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
                 "body:JSON.stringify({username:'admin',password:'kitchen2026'})})"
                 ".then(r=>r.json()).then(d=>{"
                 "sessionStorage.setItem('kitchen.token', d.data.token);"
+                # 关掉首登引导：引导层会把整页压暗，截出来看不到真实版面。
+                "localStorage.setItem('kitchen.onboarded','1');"
                 "return d.data.token ? 'ok' : 'fail'})"
             )
             result = cdp.call("Runtime.evaluate", {
@@ -188,10 +190,14 @@ def main(argv: list[str] | None = None) -> int:
             if (result.get("result") or {}).get("value") != "ok":
                 raise RuntimeError(f"登录失败：{result}")
             for route in [x.strip() for x in args.routes.split(",") if x.strip()]:
-                # 整页导航 + `?autologin`（App.vue 原生支持）：比「登录后改 hash」
-                # 更稳——后者会被启动期的 bootstrap 覆盖回默认路由，三页截成一张。
+                # 清掉上次 URL，并在 query 里加唯一参数：两者缺一不可。
+                # 只改 hash 不会整页重载，App 的 onHashChange 可能沿用旧视图；
+                # 带唯一 query 强制重载后，若 lastRoute 仍在，bootstrap 又会把
+                # 视图覆盖回旧页（实测 kpi 被截成 finance）。所以先移除 lastRoute。
+                cdp.call("Runtime.evaluate", {
+                    "expression": "localStorage.removeItem('kitchen.lastRoute')"})
                 cdp.call("Page.navigate", {
-                    "url": f"{args.base}/?autologin&theme={args.theme}#/{route}"})
+                    "url": f"{args.base}/?autologin&theme={args.theme}&shot={route}#/{route}"})
                 time.sleep(args.wait)
                 focused = ""
                 if args.focus_tabs:

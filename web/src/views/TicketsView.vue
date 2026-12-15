@@ -47,6 +47,7 @@ const keyword = ref('')
 const collapseRepeated = ref(true)
 const expandedGroups = ref([])
 const busy = ref('')
+const bulkBusy = ref(false)
 const closeTarget = ref(null)
 const closeNote = ref('')
 
@@ -143,6 +144,38 @@ function closable(row) {
   // 传感器工单是数字 id；规则告警是 `rule-N` 字符串，同样由管理端处置。
   // 消毒类 `dis-N` / `rw-N` 仍不可在这里关（闭环是重新消毒）。
   return typeof row.id === 'number' || String(row.id).startsWith('rule-')
+}
+
+/* 批量关单：只关「可关闭」的未闭环工单（数字 id / rule-N）。
+   复消类 dis-/rw- 的闭环是重新消毒达标，绝不在批量里跳过复消——那是合规红线。
+   逐张复用单关接口；成功/失败如实计数，不假装全成功。 */
+const BULK_CLOSE_NOTE = '批量关单 · 调试演示'
+const closeableCount = computed(
+  () => tickets.value.filter((row) => row.state !== 'closed' && closable(row)).length)
+
+async function closeAll() {
+  const targets = tickets.value.filter((row) => row.state !== 'closed' && closable(row))
+  if (!targets.length) return
+  const tip = `将关闭 ${targets.length} 张未闭环工单（复消类不在内），处置说明统一记为「${BULK_CLOSE_NOTE}」。确定？`
+  if (!window.confirm(tip)) return
+  bulkBusy.value = true
+  let done = 0
+  const failed = []
+  for (const row of targets) {
+    try {
+      await api.post(`/api/tickets/${row.id}/close`, { note: BULK_CLOSE_NOTE })
+      done += 1
+    } catch (err) {
+      failed.push(`#${row.id} ${err?.message || '失败'}`)
+    }
+  }
+  bulkBusy.value = false
+  await load()
+  if (failed.length) {
+    toastWarn(`批量关单：成功 ${done} 张，失败 ${failed.length} 张（${failed.slice(0, 3).join('；')}）`)
+  } else {
+    toastOk(`已批量关闭 ${done} 张工单`)
+  }
 }
 
 /**
@@ -279,7 +312,7 @@ onMounted(load)
       </div>
       <CredibilityDot :stale="stale" />
       <span v-if="overdueCount" class="tag danger">
-        <Icon name="alert" :size="11" />{{ overdueCount }} 张已超时，需升级
+        <Icon name="alert" :size="11" />{{ overdueCount }} 张超时待升级
       </span>
       <input v-model="keyword" class="input sm" type="search" placeholder="搜索指标或内容"
              aria-label="搜索工单" />
@@ -304,6 +337,10 @@ onMounted(load)
         </div>
       </details>
       <span class="spacer"></span>
+      <button v-if="writable && closeableCount" class="btn sm" type="button"
+              :disabled="bulkBusy || loading" @click="closeAll">
+        {{ bulkBusy ? '关单中…' : `全部关单（${closeableCount}）` }}
+      </button>
       <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
         <Icon name="refresh" :size="12" />刷新
       </button>
@@ -321,7 +358,7 @@ onMounted(load)
         </StateBlock>
         <div v-else-if="!stale && !displayRows.length" class="empty">
           <strong>没有符合筛选条件的工单</strong>
-          <span>可清除筛选条件，或等待新的告警与客诉。</span>
+          <span>暂无可处理工单 <InfoHint text="可清除筛选条件，或等待新的告警与客诉。" label="空态提示" /></span>
           <button class="btn ghost sm" type="button" @click="resetFilters">清除筛选</button>
         </div>
         <table aria-label="表格：来源、级别、内容、状态、已开" v-else class="table cards">
@@ -341,14 +378,14 @@ onMounted(load)
                 <td colspan="6">
                   <div class="group-line">
                     <div class="grow">
-                      <strong>{{ row.metric_label || row.metric }} · {{ row.children.length }} 条同类传感器故障</strong>
-                      <div class="tiny muted">已合并展示，原始工单与逐条操作仍保留</div>
+                      <strong>{{ row.metric_label || row.metric }} · {{ row.children.length }} 条同类故障</strong>
+                      <div class="tiny muted">已合并 <InfoHint text="原始工单与逐条操作仍保留。" label="合并说明" /></div>
                     </div>
                     <span class="tag" :class="row.overdue ? 'danger' : ((row.level || 1) >= 2 ? 'danger' : 'warn')">
                       {{ row.overdue ? '含超时' : (LEVEL_LABEL[row.level] || `L${row.level || 1}`) }}
                     </span>
                     <button class="btn ghost sm" type="button" @click="toggleGroup(row.group_key)">
-                      展开逐条处置
+                      逐条处置
                     </button>
                   </div>
                 </td>
@@ -414,7 +451,7 @@ onMounted(load)
       :open="!!closeTarget"
       title="关闭工单"
       :target="closeTarget ? `#${closeTarget.id} ${closeTarget.message || ''}` : ''"
-      description="关单表示现场已处置完毕。故障不会自动关单，因为「自动关了」会让记录里看不出这次故障发生过。已由他人接单处置的工单，须由另一人复核关单（处置与复核不得为同一人）。"
+      description="关单表示现场已处置。故障不会自动关单，以免记录看不出这次故障发生过。他人接单处置的，须由另一人复核关单（处置与复核不得为同一人）。"
       confirm-text="确认关单"
       :busy="busy === String(closeTarget?.id)"
       @confirm="confirmClose"
@@ -461,7 +498,7 @@ onMounted(load)
   display: inline-flex;
   flex-wrap: wrap;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   border: 1px solid var(--line);
   gap: 2px;
@@ -471,7 +508,7 @@ onMounted(load)
   background: none;
   color: var(--muted);
   padding: 5px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   font-size: var(--fs-1);
   font-weight: 500;
@@ -489,7 +526,8 @@ onMounted(load)
 .repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }
 .group-line { display: flex; align-items: center; gap: 10px; }
 .ticket-group td { background: var(--surface-2); }
-.ticket-group.over td { background: var(--danger-soft); }
+.ticket-group.over td { background: transparent; }
+.ticket-group.over td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
 @media (max-width: 720px) {
   .toolbar .input.sm { width: 100%; }
   .group-line { flex-wrap: wrap; }
@@ -502,9 +540,11 @@ onMounted(load)
 /* 级别与时长必须完整显示：这两列决定「先处理谁」，截断等于丢信息。 */
 .table td[data-label="级别"],
 .table td[data-label="已开"] { text-overflow: clip; white-space: nowrap; }
-tr.over td { background: var(--danger-soft); }
+tr.over td { background: transparent; }
+tr.over td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
 /* 契约 §3 全站 0 色条：删 inset 3px 色条；级别 ≥2 靠已有 tag 文字 + 浅红底表达 */
-tr.critical td { background: var(--danger-soft); }
+tr.critical td { background: transparent; }
+tr.critical td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
 
 /* 高级筛选抽屉（details）：契约 §10 T10，2 select + 1 checkbox 收进 ≤2 层 */
 .advanced-filter { position: relative; }

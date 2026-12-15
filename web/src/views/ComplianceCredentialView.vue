@@ -15,6 +15,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
+import InfoHint from '../components/InfoHint.vue'
 import StateBlock from '../components/StateBlock.vue'
 import { api } from '../api/client'
 import { can, whoami } from '../stores/auth'
@@ -192,7 +193,7 @@ onMounted(load)
 
     <!-- 操作条：页面标题由顶栏统一承担，这里只放范围说明与动作 -->
     <div class="page-head">
-      <p class="lede">按日汇总当日实际发生的检查事实，只读留档，不能在这里改结论。</p>
+      <p class="lede">只读留档 <InfoHint text="按日汇总当日实际发生的检查事实，只读留档，不能在这里改结论。" label="日报口径" /></p>
       <div class="row wrap gap-8">
         <input v-model="date" class="input date-input" type="date" :max="'2099-12-31'" aria-label="选择检查日期" @change="changeDate" />
         <button class="btn ghost sm" :disabled="loading || busy" @click="load">刷新</button>
@@ -211,7 +212,7 @@ onMounted(load)
       <div class="notice" v-if="check">
         <strong>口径说明</strong> · {{ check.discipline_note }}
         <div class="tiny muted" style="margin-top: 2px">
-          生成时间 {{ check.generated_at }} · 空数据项标记「无数据」，不计入达标率
+          生成时间 {{ check.generated_at }} · 无数据项不计入达标率
         </div>
       </div>
 
@@ -274,7 +275,7 @@ onMounted(load)
         <!-- 合规日报 -->
         <div class="card">
           <div class="row gap-8" style="justify-content: space-between">
-            <div class="section-title">合规日报与生成留痕</div>
+            <div class="section-title">日报与留痕</div>
             <span class="tiny muted">
               provider {{ (audit.provider && audit.provider.mode) || 'rule' }} ·
               累计 {{ (audit.runs && audit.runs.length) || 0 }} 次
@@ -289,8 +290,8 @@ onMounted(load)
             <pre>{{ report.content_md }}</pre>
           </div>
           <div v-else class="tiny muted" style="margin-top: 10px">
-            尚未生成本页日报。点击「生成日报」会归档一份按日快照，并留下 LLM 调用审计；
-            离线规则层会如实标注「非大模型生成」。
+            尚未生成日报
+            <InfoHint text="点击「生成日报」会归档一份按日快照，并留下 LLM 调用审计；离线规则层会如实标注「非大模型生成」。" label="合规日报生成" />
           </div>
           <div v-if="audit.snapshots && audit.snapshots.length" class="tiny muted" style="margin-top: 10px">
             已归档快照：{{ audit.snapshots.map(s => s.date + '（' + s.overall + '）').join('、') }}
@@ -313,7 +314,7 @@ onMounted(load)
 
           <div v-if="dossier" class="dossier">
             <div class="kv"><span class="kv__k">批次</span><span class="kv__v">{{ dossier.batch.batch_no }}</span></div>
-            <div class="kv"><span class="kv__k">生产时间</span><span class="kv__v">{{ dossier.batch.produced_at || '—' }}</span></div>
+            <div class="kv"><span class="kv__k">生产</span><span class="kv__v">{{ dossier.batch.produced_at || '—' }}</span></div>
             <div class="kv"><span class="kv__k">供应商</span><span class="kv__v">{{ (dossier.supplier && dossier.supplier.name) || '未登记' }}</span></div>
             <div class="kv"><span class="kv__k">溯源码</span><span class="kv__v">{{ dossier.trace_codes.join('、') || '无' }}</span></div>
             <div class="kv"><span class="kv__k">留样记录</span><span class="kv__v">{{ dossier.retention.length }} 条</span></div>
@@ -322,7 +323,7 @@ onMounted(load)
             <div class="kv"><span class="kv__k">审计留痕</span><span class="kv__v">{{ dossier.audit.length }} 条</span></div>
 
             <div v-if="dossier.missing.length" class="notice" style="margin-top: 12px">
-              <strong>缺失环节（如实列出）</strong> · {{ dossier.missing.join('、') }}
+              <strong>缺失环节</strong> · {{ dossier.missing.join('、') }}
             </div>
             <div v-for="r in dossier.retention" :key="'r' + r.id" class="tiny muted" style="margin-top: 8px">
               留样 #{{ r.id }} · {{ r.weight_g }}g · {{ r.qualified ? '达标' : '未达标' }} · {{ r.sampled_at }}
@@ -336,7 +337,8 @@ onMounted(load)
             <div class="tiny muted" style="margin-top: 12px">{{ dossier.evidence_note }}</div>
           </div>
           <div v-else class="tiny muted" style="margin-top: 10px">
-            选择批次后查看「原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计」的合并证据链。
+            选择批次查看证据链
+            <InfoHint text="选择批次后查看「原料 → 留样 → 消毒 → 出库门禁 → 工单 → 审计」的合并证据链。" label="证据链范围" />
           </div>
         </div>
 
@@ -348,8 +350,7 @@ onMounted(load)
             <span>复核日期：</span>
           </div>
           <div class="print-sign__note">
-            本表由系统按当日实际发生的检查事实自动生成，未采集到的检查项标记「无数据」，
-            不计入达标率，亦不视为通过。本表只读留档，不能在系统内改写结论。
+            本表按当日实际检查事实生成；未采集项标记「无数据」，不计入达标率、不视为通过。本表只读留档，不能改写结论。
           </div>
         </div>
       </template>
@@ -366,7 +367,7 @@ onMounted(load)
 .overall { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; }
 /* 契约 §3 全站 0 色条：结论卡的语义由文字结论 + 8px 圆点承载 */
 .overall { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
-.overall::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
+.overall::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 0; background: var(--muted); margin-right: var(--sp-2); }
 .overall.ok::before { background: var(--ok); }
 .overall.warn::before { background: var(--warn); }
 .overall.bad::before { background: var(--danger); }
@@ -381,11 +382,15 @@ onMounted(load)
   overflow-wrap: anywhere;
   padding: 14px 16px;
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: var(--surface-1);
   border: 1px solid var(--line);
 }
+/* 未达标不是把整卡染灰：白底 + 顶部 3px 语义条。 */
+.item.pass { box-shadow: inset 0 3px 0 var(--ok); }
+.item.warn { box-shadow: inset 0 3px 0 var(--warn); }
+.item.fail { box-shadow: inset 0 3px 0 var(--danger); }
 /* 8px 语义圆点 + item__head 已有文字标签 */
-.item::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: var(--sp-2); }
+.item::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 0; background: var(--muted); margin-right: var(--sp-2); }
 .item.pass::before { background: var(--ok); }
 .item.warn::before { background: var(--warn); }
 .item.fail::before { background: var(--danger); }

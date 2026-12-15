@@ -5,19 +5,19 @@
    字体例外是平台限制：微信主包 2MB，中文子集字体会吃掉 15-30% 包体积。
    所有 var() 都带 fallback，低版本 WebView 不支持 CSS 变量也不至于白屏。 */
 page {
-  --bg: #f7f6f3;          /* 页面底：与 Web 同值（§8.1） */
-  --panel: #fbfaf7;       /* 卡片：与 Web --surface-1 同值 */
-  --panel-2: #f0eee8;
-  --text: #211f1b;        /* 文字：暖黑，纯黑太硬 */
-  --text-2: #6e6c64;
-  --text-3: #6e6c64;
-  --line: #e4e1d8;
+  --bg: #f1f1ee;          /* 页面底：与 Web 同值（§8.1） */
+  --panel: #ffffff;       /* 卡片：与 Web --surface-1 同值 */
+  --panel-2: #e8e8e3;
+  --text: #111111;        /* 文字：暖黑，纯黑太硬 */
+  --text-2: #5e5e58;
+  --text-3: #5e5e58;
+  --line: #d2d2cb;
   --accent: #1f4d3a;      /* 主色：墨绿（海报同款），按钮/选中/进度 */
   --price: #b4471f;       /* 价格：赤陶，与主色分开，避免「满屏绿」 */
   --info: #3f6577;        /* 信息类徽标专用冷色：全站唯一冷色，用来和成功绿区分 */
-  --green: #248a3d;
-  --orange: #b25d00;
-  --red: #d70015;
+  --green: #1f7a45;
+  --orange: #a35b00;
+  --red: #e10600;
   --radius: 8rpx;          /* §8.1：18rpx -> 8rpx（Web 4px 的 2 倍屏） */
   --radius-sm: 4rpx;       /* §8.1：8rpx -> 4rpx */
   /* 阴影带一点暖褐，纯黑阴影在暖底上会显脏 */

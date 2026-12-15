@@ -292,11 +292,11 @@ function channelOfAction(action) {
   return found?.channel || 'CH1'
 }
 
-async function reviewChannel(name) {
+async function reviewChannel(name, source = 'web') {
   busy.value = `review:${name}`
   const token = actionScope.begin()
   try {
-    const data = await api.post(`/api/channels/${name}/review`, { channel: name })
+    const data = await api.post(`/api/channels/${name}/review`, { channel: name, review_source: source })
     if (!actionScope.isCurrent(token)) return
     toastOk(`已登记本端复核（${data.reviewers.length}/2）：${data.reviewers.join(' + ')}`)
     await Promise.all([refresh({ silent: true }), loadAudit()])
@@ -721,7 +721,11 @@ function readingTone(rule, v) {
     return 'ok'
   }
   if (rule.upper_bound != null && v >= rule.upper_bound) return 'danger'
-  if (rule.upper_bound != null && rule.upper_bound > 0 && v >= rule.upper_bound * 0.85) return 'warn'
+  // 「接近上限」只对即时阈值(tier)有意义；duration/window 是「持续越界」规则，
+  // 不能拿瞬时读数去比 0.85——否则消毒柜 112℃（100~120 达标区间内）会被
+  // upper=120 的「持续 600s」规则误标成「接近上限」。
+  if (rule.kind === 'tier' && rule.upper_bound != null && rule.upper_bound > 0
+      && v >= rule.upper_bound * 0.85) return 'warn'
   return 'ok'
 }
 
@@ -1265,7 +1269,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
           </div>
 
           <div v-if="row.sources.includes('restart_state_unknown')" class="restart-unknown">
-            <p class="tiny muted">重启后无法证明通道状态，已保守锁存。仅经理可在现场核查后填写处置详情并确认。</p>
+            <p class="tiny muted">重启后通道状态未知，已保守锁存。<InfoHint text="重启后无法证明通道状态，已保守锁存。仅经理可在现场核查后填写处置详情并确认。" label="重启锁存说明" /></p>
             <button
               type="button"
               class="btn ghost sm"
@@ -1305,12 +1309,21 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             >
               登记本端复核
             </button>
+            <button
+              v-if="demoEnabled && row.reviews < 2"
+              type="button"
+              class="btn ghost sm"
+              :disabled="!!busy || !canReview"
+              @click="reviewChannel('CH3', 'tft')"
+            >
+              模拟 TFT 复核（演示）
+            </button>
           </div>
         </div>
       </div>
 
       <div class="panel-body signal-row">
-        <span class="tiny muted">独立 GPIO（不占三通道、不受互锁抑制）</span>
+        <span class="tiny muted">独立 GPIO（不受互锁）</span>
         <button
           v-for="act in actionsOf('GPIO_SIGNAL', 'signal')"
           :key="act.action"
@@ -1336,7 +1349,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
         <div class="panel-head">
           <div>
             <div class="panel-title">演示加速因子</div>
-            <div class="panel-sub">只压缩时间轴，判定逻辑与阈值常数一律不变</div>
+            <div class="panel-sub">只压缩时间轴<InfoHint text="只压缩时间轴，判定逻辑与阈值常数一律不变。" label="加速因子说明" /></div>
           </div>
           <span class="tag mono" :class="scaleDraft > 1 ? 'warn' : 'plain'">×{{ scaleDraft }}</span>
         </div>
@@ -1396,8 +1409,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             </button>
           </div>
           <p class="tiny dim">
-            断网时 #1 燃气、#3 明火离人、#17 三条保守保护仍在端侧判定并动作；
-            只有上报与跨端同步暂停。恢复联网会自动补传并按
+            断网时 #1 燃气、#3 明火离人、#17 三条保守保护仍在端侧判定并动作；仅上报与跨端同步暂停。恢复联网自动补传并按
             <code class="mono">(device_id, seq)</code> 去重。
           </p>
           <!-- 逐条能力清单只在顶部 DegradeBanner 里说一次：
@@ -1457,7 +1469,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             <span v-if="params?.degraded" class="tag danger">配置降级</span>
           </div>
           <div v-else class="panel-sub">
-            按班次档位查看生效阈值与探头读数；数值修改在专家模式
+            按班次查看生效阈值与读数<InfoHint text="按班次档位查看生效阈值与探头读数；数值修改在专家模式。" label="阈值查看说明" />
           </div>
         </div>
         <div class="row">
@@ -1501,7 +1513,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
           <div class="tier-meta">
             <p class="tiny dim">
               系统现在是「{{ tierLabel(effectiveTier) }}」<template v-if="manualProfile">（人工接管中；排班本档为「{{ tierLabel(params?.schedule_profile || effectiveTier) }}」）</template>，下方展示「{{ tierLabel(viewedTier) }}」的阈值与探头实时读数。
-              <template v-if="canParam">读数确认无异常后可一键切换档位（服务端预检 + 二次确认 + 审计留痕）。</template>
+              <template v-if="canParam">读数无异常即可切换档位<InfoHint text="读数确认无异常后可一键切换档位（服务端预检 + 二次确认 + 审计留痕）。" label="切档说明" />。</template>
               <template v-else>档位切换由值班长 / 管理员执行。</template>
             </p>
             <span class="spacer"></span>
@@ -1536,13 +1548,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
               </span>
               <span class="op-act tiny"><Icon name="shield" :size="12" /> {{ operatorLines[crit.key]?.act }}</span>
               <span class="op-now mono" :class="operatorLines[crit.key]?.tone">{{ operatorLines[crit.key]?.now }}</span>
-              <span v-if="canParam" class="op-edit">
-                <button type="button" class="btn ghost sm"
-                        :aria-label="`编辑判据：${critDisplayName(crit)}`"
-                        @click="enterExpertFor(crit.key, viewedTier)">
-                  编辑此判据
-                </button>
-              </span>
               <div v-if="recentUpdates[crit.key]" class="op-updated tiny">
                 <span class="tag ok">已更新</span> {{ recentUpdates[crit.key].text }}
               </div>
@@ -1575,7 +1580,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             </div>
             <p class="tiny dim">
               正在编辑「{{ tierLabel(editingTier) }}」<template v-if="editingTier !== effectiveTier">（非当前生效档；保存后须切到该档才参与判定）</template>。
-              分组、判据名、动作文案与值班视角逐字一致，只多编辑能力与原始字段。
+              <InfoHint text="分组、判据名、动作文案与值班视角逐字一致，只多编辑能力与原始字段。" label="编辑视角说明" />
             </p>
 
             <section v-for="group in ruleGroups" :key="group.key" class="op-group">
@@ -1665,7 +1670,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 
             <!-- 保存前 diff：值班视角语言，不写「#7 第2列」 -->
             <div v-if="pendingDiffs.length" class="diff-box">
-              <p class="tiny"><strong>本次改动 {{ pendingDiffs.length }} 项（保存后值班视角对应判据行会带「已更新」标记）</strong></p>
+              <p class="tiny"><strong>本次改动 {{ pendingDiffs.length }} 项<InfoHint text="保存后值班视角对应判据行会带「已更新」标记。" label="改动标记说明" /></strong></p>
               <ul>
                 <li v-for="d in pendingDiffs" :key="d.id" class="tiny">{{ d.text }}</li>
               </ul>
@@ -1683,7 +1688,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
         <div class="panel-head">
           <div>
             <div class="panel-title">模拟报警演示</div>
-            <div class="panel-sub">只影响下一帧采样，不改阈值、不改保护逻辑</div>
+            <div class="panel-sub">仅影响下一帧采样<InfoHint text="只影响下一帧采样，不改阈值、不改保护逻辑。" label="模拟注入说明" /></div>
           </div>
         </div>
         <div class="panel-body stack">
@@ -1700,8 +1705,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             </button>
           </div>
           <p class="tiny dim">
-            模拟产生的帧会带 <code class="mono">demo</code> 标记进事件流并写审计，事后能看出「这次报警是演出来的」；
-            仅限显式启用的非生产演示环境；生产接口默认拒绝写入。
+            模拟产生的帧带 <code class="mono">demo</code> 标记进事件流并写审计；仅限非生产演示环境，生产接口默认拒绝写入。
           </p>
         </div>
       </section>
@@ -1710,7 +1714,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
         <div class="panel-head">
           <div>
             <div class="panel-title">最近操作留痕</div>
-            <div class="panel-sub">被拒绝的动作也会记一条——它比成功的那次更值得追溯</div>
+            <div class="panel-sub">失败动作同样留痕<InfoHint text="被拒绝的动作也会记一条——它比成功的那次更值得追溯。" label="留痕说明" /></div>
           </div>
           <button type="button" class="btn ghost sm" @click="loadAudit">刷新</button>
         </div>
@@ -1790,13 +1794,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
             </li>
           </ul>
           <p v-if="tierCheck.no_data?.length" class="tiny dim">
-            探头无数据（切档后按新阈值正常判定）：{{ tierCheck.no_data.map(metricLabel).join('、') }}
+            探头无数据<InfoHint text="探头无数据（切档后按新阈值正常判定）。" label="无数据说明" />：{{ tierCheck.no_data.map(metricLabel).join('、') }}
           </p>
           <p v-else-if="!tierCheck.would_fire?.length" class="tiny ok-text">
             当前读数都在该档阈值内，切换不会立即触发报警。
           </p>
           <p class="tiny dim">
-            持续类判据（如燃气持续偏高）需越界保持才确认，切档不会重置去抖计时。
+            持续类判据需越界保持才确认<InfoHint text="持续类判据（如燃气持续偏高）需越界保持才确认，切档不会重置去抖计时。" label="切档判定说明" />。
           </p>
         </div>
       </template>
@@ -1821,7 +1825,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 }
 /* 8px 语义圆点承载色彩，chan-head 已有 strong 组名 + tag 文字标签承载语义 */
 .chan-head::before {
-  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  content: ''; width: 8px; height: 8px; border-radius: 0;
   flex: none; background: var(--muted);
 }
 .chan.danger .chan-head::before { background: var(--danger); }
@@ -1833,7 +1837,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .chan-src { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .chip {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-1);
   border: 1px solid var(--line);
   font-size: var(--fs-1);
@@ -2010,7 +2014,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
   flex: none;
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--muted);
   font-size: var(--fs-1);
@@ -2149,7 +2153,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
 .g-profiles { display: inline-flex; gap: 4px; flex: none; }
 .badge {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--surface-1);
   color: var(--muted);

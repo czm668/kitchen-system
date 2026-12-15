@@ -21,6 +21,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChartPanel from '../components/ChartPanel.vue'
+import InfoHint from '../components/InfoHint.vue'
 import StatCard from '../components/StatCard.vue'
 import CredibilityDot from '../components/CredibilityDot.vue'
 import Icon from '../components/Icon.vue'
@@ -31,7 +32,7 @@ import { live, channels, telemetry, trippedGuards, connectionText, refresh } fro
 import { can } from '../stores/auth'
 import { chartTheme, hexA } from '../utils/chart'
 import { deriveSafetyState } from '../utils/safety'
-import { DASH, fmt, fmtDuration, fmtInt, fmtTime, fmtAgo, CHANNEL_STATE, describe } from '../utils/format'
+import { DASH, fmt, fmtDuration, fmtClock, fmtInt, fmtTime, fmtAgo, CHANNEL_STATE, describe } from '../utils/format'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
 
@@ -61,6 +62,9 @@ const safety = computed(() => deriveSafetyState({
  */
 const causeReading = computed(() => {
   if (safety.value.tone !== 'warn' && safety.value.tone !== 'danger') return null
+  // 纯「锁存待复位」：有通道待复位、但已无活动触发保护——此刻没有「当前读数要复位」。
+  // 不要把其它独立超温读数（如消毒柜温度）硬塞进复位因果链，否则会出现「这个读数要复位？但没有对应操作」。
+  if (pendingChannels.value.length && !trippedGuards.value.length) return null
   const map = Object.fromEntries(telemetry.value.map((item) => [item.id, item]))
   const order = ['gas_level', 'hood_temp', 'sterilize_temp', 't']
   for (const id of order) {
@@ -68,15 +72,15 @@ const causeReading = computed(() => {
     if (!item || item.stale || item.v == null) continue
     const scale = readingScale(item)
     if (!scale.tick) continue
-    const ratio = scale.fill / scale.tick
-    if (ratio >= 0.8) {
+    const tone = readingTone(item)
+    if (tone === 'danger' || tone === 'warn') {
       return {
         label: item.label || id,
         value: Number(item.v).toFixed(id === 'gas_level' ? 3 : 1),
         unit: item.unit || '',
         fill: scale.fill,
         tick: scale.tick,
-        overText: ratio >= 1 ? '超阈值' : '逼近阈值',
+        overText: readingAlert(item) || (tone === 'danger' ? '超阈值' : '逼近阈值'),
       }
     }
   }
@@ -95,12 +99,15 @@ const chainAction = computed(() => {
   if (pendingChannels.value.length) return '信号已回落，须现场核验后人工复位'
   return safety.value.text || ''
 })
-/** ④ 处置主按钮文案：有工单→去处置；无→空（无事态不渲染按钮） */
+/** ④ 处置主按钮：按「先复位通道、再关单」的闭环顺序——
+   有通道待复位时先导去复位（#/control 三通道复位），复位后才引导去工单关单；
+   文案与跳转目标同源，避免「说去复位、却跳工单页」导致闭环断链。 */
 const chainActionLabel = computed(() => {
-  if (pendingTickets.value.length) return '去处置工单'
   if (pendingChannels.value.length) return '去复位通道'
+  if (pendingTickets.value.length) return '去处置工单'
   return ''
 })
+const chainActionTarget = computed(() => (pendingChannels.value.length ? '#/control' : '#/tickets'))
 const shownEvents = computed(() => live.events.filter((ev) => {
   if (ev.kind === 'hello' || ev.kind === 'bye') return false
   // sched-* 是后台定时任务（留样/凭证扫描）的内部心跳，只负责驱动各页刷新，
@@ -203,9 +210,22 @@ function readingScale(item) {
  *   ≥1 越限 danger；≥0.8 逼近 warn；其余 plain（中性墨色，彩色让给异常）。
  * 有量程才有判据——没有上限的指标（如 SCT 电流）保持 plain。
  */
+/* 消毒柜温度是「区间型」工艺判据：100~120℃ 才是消毒达标区间，
+   而不是越高越危险。把区间内读数判「逼近阈值」是错的（112℃ 本就该在区间里）。
+   >120 超上限、<100 未达标、>130 保护超温。 */
+function sterilizeBand() {
+  const lim = live.overview?.metric_limits?.sterilize_temp || {}
+  return { low: lim.min ?? 100, high: lim.max ?? 120, over: lim.protection_max ?? 130 }
+}
 function readingTone(item) {
   if (item.stale) return 'stale'
   if (item.id === 'gas_level') return item.v >= 0.55 ? 'danger' : item.v >= 0.44 ? 'warn' : 'ok'
+  if (item.id === 'sterilize_temp' && item.v != null) {
+    const { low, high, over } = sterilizeBand()
+    if (item.v > over) return 'danger'
+    if (item.v > high || item.v < low) return 'warn'
+    return 'ok'
+  }
   const { fill, tick } = readingScale(item)
   if (!tick) return 'plain'
   const ratio = fill / tick
@@ -223,6 +243,13 @@ const showRules = ref(false)
    才挂载 ChartPanel。首屏只给读数，不给图表库付字节成本；收起即卸载并 dispose。 */
 const showChart = ref(false)
 function readingAlert(item) {
+  if (item.id === 'sterilize_temp' && item.v != null) {
+    const { low, high, over } = sterilizeBand()
+    if (item.v > over) return '保护超温'
+    if (item.v > high) return '超上限'
+    if (item.v < low) return '未达标'
+    return ''
+  }
   const tone = readingTone(item)
   if (tone === 'danger') return '超阈值'
   if (tone === 'warn') return '逼近阈值'
@@ -251,6 +278,12 @@ watch(telemetry, (items) => {
 
 const kpi = ref(null)
 const loading = ref(true)
+
+/* 处置按钮等页面内跳转：走自制 hash 路由（与 App.go 同口径） */
+function go(path) {
+  if (window.location.hash === path) return
+  window.location.hash = path
+}
 const seeding = ref(false)
 const scope = createRequestScope()
 let inFlight = null
@@ -271,6 +304,16 @@ const keyTelemetry = computed(() => {
   const prioritized = GUARD_PRIORITY.map((id) => map[id]).filter(Boolean)
   const rest = all.filter((item) => !GUARD_PRIORITY.includes(item.id))
   return [...prioritized, ...rest]
+})
+
+/* B 范式：只有「异常/逼近阈值」的探头升为主卡（Hero），其余保持等大小卡；
+   无异常时 heroId 为 null，7 个探头全部等大——主次是异常触发的，不是固定的。 */
+const heroId = computed(() => {
+  const list = keyTelemetry.value
+  const danger = list.find((item) => readingTone(item) === 'danger')
+  if (danger) return danger.id
+  const warn = list.find((item) => readingTone(item) === 'warn')
+  return warn ? warn.id : null
 })
 
 /** 全部读数（非首屏，供下方折叠区/环境页用） */
@@ -433,9 +476,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="stack overview">
+  <div class="bento overview">
     <!-- 契约 §4.2：SafetyBand 首屏结论带。无事态无主按钮；有事态 4 节点因果链。 -->
     <SafetyBand
+      class="span-12"
       :tone="safety.tone"
       :title="safety.title"
       :text="safety.text"
@@ -447,74 +491,69 @@ onBeforeUnmount(() => {
       :action="chainAction"
       :ticket="chainTicket"
       :action-label="chainActionLabel"
-      @act="go('#/tickets')"
+      @act="go(chainActionTarget)"
     />
 
     <!-- 状态概览行：三通道当前态一屏横排；给「处理 / 查看」按钮，直接跳环境与设备页看完整信息 -->
-    <div v-if="relayChannels && relayChannels.length" class="status-strip">
-      <div v-for="ch in relayChannels" :key="ch.name" class="strip-chip" :class="ch.state">
+    <div v-if="relayChannels && relayChannels.length" class="status-strip span-12">
+      <!-- 整张卡都是链接：点卡片任意位置都能进「环境与设备」看详情/处理，
+           不再只有末尾一个小链接可点。 -->
+      <a v-for="ch in relayChannels" :key="ch.name" class="strip-chip" :class="ch.state"
+         :href="ch.state === 'normal' ? '#/environment' : '#/control'">
         <span class="chip-dot" aria-hidden="true"></span>
         <span class="chip-name mono">{{ ch.name }}</span>
         <span class="chip-label">{{ ch.label }}</span>
         <span class="tag" :class="describe(CHANNEL_STATE, ch.state).tone">{{ describe(CHANNEL_STATE, ch.state).label }}</span>
-        <a class="chip-action" href="#/environment">{{ ch.state === 'normal' ? '查看 →' : '处理 →' }}</a>
-      </div>
+        <span class="chip-action">{{ ch.state === 'normal' ? '查看 →' : '处理 →' }}</span>
+      </a>
     </div>
 
     <!-- 关键读数：左栏「联锁与设备状态」的详情已并入顶部概览行的二级，这里独占整宽；
          4 列读数摊开，一屏扫到全部数值，不用再点「展开判据」也能看全。 -->
-    <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">关键读数</span>
-          <span class="panel-sub mono">
-            {{ live.overview?.profile ? `档位 ${live.overview.profile}` : '' }}
-          </span>
-          <button class="btn ghost sm rule-toggle" type="button"
-                  :aria-expanded="showRules" @click="showRules = !showRules">
-            {{ showRules ? '收起判据' : '展开判据' }}
-          </button>
-        </div>
-        <div class="panel-body tight">
-          <!-- 读数网格：4 行 × 2 列。默认每层只到「标签 / 时间 / 可信度 / 数值」，
-               量程条与判据收进同一格的可展开层——8 个数值一个不少，异常靠颜色+角标
-               留在首屏；展开一次后状态保持，不随刷新玩渐隐消失。 -->
-          <div class="readings">
-            <div v-for="item in keyTelemetry" :key="item.id" class="reading"
-                 :class="[TONE_CLASS[readingTone(item)], { flash: flashing.has(item.id) }]">
-              <div class="reading-top">
-                <span class="r-label">{{ item.label }}</span>
-                <span class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">
-                  {{ item.ts ? fmtTime(item.ts) : '未采样' }}{{ item.stale ? ' · 已过期' : '' }}
-                </span>
-                <!-- T16：每个读数带可信度标记（实时/延迟/离线/模拟 + 文字） -->
-                <CredibilityDot :stale="item.stale" />
-              </div>
-              <div class="r-value num">
-                {{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em>
-                <span v-if="readingAlert(item)" class="reading-alert">{{ readingAlert(item) }}</span>
-              </div>
-              <Transition name="disclose">
-                <div v-if="showRules" class="reading-extra">
-                  <!-- D2 量程条：契约 §5 规范化为 ThresholdBar（4px/surface-2/scaleX/2px刻线/无动效） -->
-                  <ThresholdBar v-if="readingScale(item).tick"
-                                :fill="readingScale(item).fill" :tick="readingScale(item).tick"
-                                :tone="readingTone(item) === 'danger' ? 'danger' : readingTone(item) === 'warn' ? 'warn' : 'ok'"
-                                :over-text="readingTone(item) === 'danger' ? '超阈值' : readingTone(item) === 'warn' ? '逼近阈值' : ''" />
-                  <!-- 契约 §4.2：读数区 375px 首屏不可点；趋势链接在窄屏隐藏，读数判据作纯文本 -->
-                  <div class="reading-rule">
-                    <span class="rule-text">{{ limitText(item) }}</span>
-                    <a href="#/environment" class="rule-link" title="查看趋势与采样明细">趋势 →</a>
-                  </div>
-                </div>
-              </Transition>
+            <section class="panel readings-panel span-8">
+      <div class="panel-head">
+        <span class="panel-title">关键读数</span>
+        <span class="panel-sub mono">
+          {{ live.overview?.profile ? `档位 ${live.overview.profile}` : '' }}
+        </span>
+        <button class="btn ghost sm rule-toggle" type="button"
+                :aria-expanded="showRules" @click="showRules = !showRules">
+          {{ showRules ? '收起判据' : '展开判据' }}
+        </button>
+      </div>
+      <div class="panel-body tight">
+        <div class="readings" :class="{ 'has-hero': !!heroId }">
+          <div v-for="item in keyTelemetry" :key="item.id" class="reading"
+               :class="[TONE_CLASS[readingTone(item)], { flash: flashing.has(item.id), hero: item.id === heroId }]">
+            <div class="reading-top">
+              <span class="r-label">{{ item.label }}</span>
+              <CredibilityDot :stale="item.stale" />
             </div>
+            <div class="r-value num">
+              {{ fmt(item.v, { digits: item.id === 'gas_level' ? 3 : 1, fallback: '—' }) }}<em v-if="item.unit">{{ item.unit }}</em>
+              <span v-if="readingAlert(item)" class="reading-alert">{{ readingAlert(item) }}</span>
+            </div>
+            <div class="r-time tiny" :class="item.stale ? 'stale-text' : 'muted'">
+              {{ item.ts ? fmtTime(item.ts) : '未采样' }}{{ item.stale ? ' · 已过期' : '' }}
+            </div>
+            <Transition name="disclose">
+              <div v-if="showRules" class="reading-extra">
+                <ThresholdBar v-if="readingScale(item).tick"
+                              :fill="readingScale(item).fill" :tick="readingScale(item).tick"
+                              :tone="readingTone(item) === 'danger' ? 'danger' : readingTone(item) === 'warn' ? 'warn' : 'ok'"
+                              :over-text="readingTone(item) === 'danger' ? '超阈值' : readingTone(item) === 'warn' ? '逼近阈值' : ''" />
+                <div class="reading-rule">
+                  <span class="rule-text">{{ limitText(item) }}</span>
+                  <a href="#/environment" class="rule-link" title="查看趋势与采样明细">趋势 →</a>
+                </div>
+              </div>
+            </Transition>
           </div>
         </div>
-      </section>
+      </div>
+    </section>
 
-
-    <div class="grid grid-2 lower-pair">
-    <section class="panel pending-panel">
+    <section class="panel pending-panel span-4">
       <div class="panel-head">
         <span class="panel-title">待复核工单<span v-if="pendingTickets.length" class="panel-sub"> · {{ pendingTickets.length }} 单未闭环</span></span>
         <a href="#/tickets" class="panel-sub">查看全部 →</a>
@@ -529,21 +568,20 @@ onBeforeUnmount(() => {
           </li>
         </ul>
         <div v-else class="empty">无待复核工单。</div>
-        <p v-if="pendingTickets.length > visibleTickets.length" class="todo-more">仅显示优先 {{ visibleTickets.length }} 单，其余 {{ pendingTickets.length - visibleTickets.length }} 单请在工单中心处理。</p>
+        <p v-if="pendingTickets.length > visibleTickets.length" class="todo-more">仅显示优先 {{ visibleTickets.length }} 单，其余 {{ pendingTickets.length - visibleTickets.length }} 单去工单中心处理。</p>
       </div>
     </section>
 
-    <details class="secondary" @toggle="showChart = $event.target.open">
-      <summary>运营指标（无样本不展示 0，不挤占安全首屏）</summary>
+    <details class="secondary span-4" @toggle="showChart = $event.target.open">
+      <summary>运营指标（无样本显示 —，不报 0）</summary>
       <!-- 台账行：经营指标刻意低安全一等——无卡片外衣，数字坐在画布上，
            指标之间用发丝线分隔（票据的排法）。层级靠材质差异表达。 -->
       <div class="ledger">
         <StatCard
           ledger
-          label="出餐时长（派单→出餐）"
-          :value="kpi?.cook_duration?.value == null ? null : fmt(kpi.cook_duration.value, { digits: 0 })"
-          unit="秒"
-          :hint="kpi?.cook_duration?.p90 != null ? `P90 ${fmt(kpi.cook_duration.p90, { digits: 0 })} 秒` : ''"
+          label="出餐时长"
+          :value="kpi?.cook_duration?.value == null ? null : fmtClock(kpi.cook_duration.value)"
+          :hint="kpi?.cook_duration?.p90 != null ? `P90 ${fmtClock(kpi.cook_duration.p90)}` : ''"
           :note="kpi?.cook_duration?.note || ''"
           :samples="kpi?.cook_duration?.samples ?? null"
           :loading="loading"
@@ -563,9 +601,8 @@ onBeforeUnmount(() => {
         />
         <StatCard
           ledger
-          label="告警处置时长（开单→关单）"
-          :value="kpi?.alarm_handle?.value == null ? null : fmt(kpi.alarm_handle.value, { digits: 0 })"
-          unit="秒"
+          label="处置时长"
+          :value="kpi?.alarm_handle?.value == null ? null : fmtClock(kpi.alarm_handle.value)"
           :note="kpi?.alarm_handle?.note || ''"
           :samples="kpi?.alarm_handle?.samples ?? null"
           :loading="loading"
@@ -587,20 +624,20 @@ onBeforeUnmount(() => {
       </div>
       <div class="grid grid-2">
         <section class="panel">
-          <div class="panel-head"><span class="panel-title">出餐时长<span class="panel-sub"> · 派单到出餐，单位秒</span></span><a class="panel-sub" href="#/orders">去造单 →</a></div>
-          <div class="panel-body"><ChartPanel v-if="showChart" :option="cookOption" :height="180" :is-empty="kpi?.cook_duration?.samples === 0" empty="暂无完成出餐样本；完成业务流程后自动统计" label="出餐时长：派单到出餐的耗时" /></div>
+          <div class="panel-head"><span class="panel-title">出餐时长<span class="panel-sub"> · 派单→出餐 · 秒</span></span><a class="panel-sub" href="#/orders">去造单 →</a></div>
+          <div class="panel-body"><ChartPanel v-if="showChart" :option="cookOption" :height="180" :is-empty="kpi?.cook_duration?.samples === 0" empty="暂无出餐样本" label="出餐时长：派单到出餐的耗时" /></div>
         </section>
         <section class="panel">
-          <div class="panel-head"><span class="panel-title">历史消毒达标率<span class="panel-sub"> · 不含进行中会话</span></span><a class="panel-sub" href="#/environment">查看 →</a></div>
-          <div class="panel-body"><ChartPanel v-if="showChart" :option="disinfectOption" :height="180" :is-empty="kpi?.disinfection?.samples === 0" empty="暂无已结束会话，不能计算历史达标率" label="已结束消毒会话达标率" /></div>
+          <div class="panel-head"><span class="panel-title">历史消毒达标率<span class="panel-sub"> · 仅已结束会话</span></span><a class="panel-sub" href="#/environment">查看 →</a></div>
+          <div class="panel-body"><ChartPanel v-if="showChart" :option="disinfectOption" :height="180" :is-empty="kpi?.disinfection?.samples === 0" empty="暂无已结束会话" label="已结束消毒会话达标率" /></div>
         </section>
       </div>
     </details>
 
     <!-- 事件流 -->
-    <section class="panel events-panel">
+    <section class="panel events-panel span-8">
       <div class="panel-head">
-        <span class="panel-title">事件与处置留痕<span class="panel-sub"> · {{ connectionText }} · 最多保留 200 条</span></span>
+        <span class="panel-title">事件与处置留痕<span class="panel-sub"> · {{ connectionText }} · 最多 200 条</span></span>
         <div class="row">
           <select v-model="eventFilter" aria-label="筛选事件"><option value="pending">安全相关</option><option value="safety">保护动作 / 通道 / 工单</option><option value="all">全部事件</option></select>
           <button v-if="demoEnabled" class="btn sm" type="button" @click="seedDemo" :disabled="seeding"><Icon name="play" :size="12" />{{ seeding ? '生成中…' : '生成演示订单（仅演示）' }}</button>
@@ -610,7 +647,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="panel-body tight">
         <div v-if="!shownEvents.length" class="empty">
-          当前筛选下暂无事件；不代表历史无事故，请查工单与审计。
+          当前筛选下暂无事件 <InfoHint text="不代表历史无事故，请查工单与审计。" label="空态提示" />
         </div>
         <ul v-else class="events">
           <li v-for="(ev, index) in shownEvents" :key="ev.seq || index" class="event">
@@ -621,176 +658,123 @@ onBeforeUnmount(() => {
         </ul>
       </div>
     </section>
-    </div>
+
   </div>
 </template>
 
 <style scoped>
-.overview { gap: var(--sp-3); }
-/* 状态概览行：三通道当前态一屏横排；dot 复用通道语义色（normal 灰 / releasing 橙 / 锁定 红） */
-.status-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.strip-chip {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 16px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  min-width: 0;
+/* ============================================================================
+   总览 · Bento 版面
+   6 个单元：结论带(12) / 三通道(12) / 读数(8)+工单(4) / 运营(4)+事件(8)。
+   格与格之间只有 1px 网格线，靠跨列与留白建立主次。
+   ========================================================================== */
+.overview { align-items: stretch; }
+
+/* ------------------------------------------------------------ 三通道条 */
+.status-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
 }
-:global([data-theme="dark"]) .strip-chip {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.strip-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  min-width: 0;
+  background: var(--surface-1);
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.strip-chip:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -3px; }
+.chip-dot { width: 8px; height: 8px; border-radius: 0; flex: none; background: var(--muted); }
+.strip-chip.releasing { background: var(--surface-1); box-shadow: inset 0 3px 0 var(--warn); }
+.strip-chip.releasing .chip-dot { background: var(--warn); }
+.strip-chip.latched, .strip-chip.manual_reset_required { background: var(--surface-1); box-shadow: inset 0 3px 0 var(--danger); }
+.strip-chip.latched .chip-dot,
+.strip-chip.manual_reset_required .chip-dot { background: var(--danger); }
+.chip-name {
+  font-size: var(--fs-1);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chip-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  color: var(--text);
 }
 .chip-action {
   flex: none;
-  display: inline-flex; align-items: center;
-  min-height: 24px;
-  font-size: var(--fs-1);
-  font-weight: 600;
-  color: var(--accent-ink);
-}
-@media (hover: hover) { .chip-action:hover { text-decoration: underline; } }
-.chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
-.strip-chip.releasing .chip-dot { background: var(--warn); }
-.strip-chip.latched .chip-dot,
-.strip-chip.manual_reset_required .chip-dot { background: var(--danger); }
-.chip-name { font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.02em; color: var(--muted); }
-.chip-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
-@media (max-width: 780px) { .status-strip { grid-template-columns: minmax(0, 1fr); } }
-/* 下部并排：待复核工单（左）与事件留痕（右）同一排；运营折叠区横跨整行落到其下。
-   DOM 顺序不动，用显式 grid 行列排位，避免大块搬移出错。 */
-.lower-pair { align-items: stretch; }
-.lower-pair > .pending-panel { grid-column: 1; grid-row: 1; }
-.lower-pair > .events-panel { grid-column: 2; grid-row: 1; }
-.lower-pair > .secondary { grid-column: 1 / -1; grid-row: 2; }
-/* 两栏底边对齐（不固定 500 拉伸）：高度取两栏较高者，短栏自然补齐、长栏超限内滚；
-   面板头改成「标题一行 / 操作一行」，窄栏下标题不再被压成竖排。 */
-.lower-pair > .panel { height: clamp(360px, 46vh, 500px); display: flex; flex-direction: column; }
-.lower-pair > .panel > .panel-head { flex-direction: column; align-items: stretch; gap: 8px; flex: none; }
-.lower-pair > .panel > .panel-body { flex: 1; min-height: 0; }
-.lower-pair > .events-panel > .panel-head .row { flex-wrap: wrap; }
-.lower-pair .pending-panel .panel-body,
-.lower-pair .events-panel .panel-body.tight { display: flex; flex-direction: column; }
-.lower-pair .todo-list { flex: 1; min-height: 0; overflow: auto; }
-.lower-pair .events { flex: 1; max-height: none; min-height: 0; overflow: auto; }
-@media (max-width: 1024px) {
-  .lower-pair { grid-template-columns: minmax(0, 1fr); }
-  .lower-pair > .pending-panel,
-  .lower-pair > .events-panel,
-  .lower-pair > .secondary { grid-column: 1; grid-row: auto; }
-  /* 堆成单列后高度回到自适应，避免两块各占一屏高的空框 */
-  .lower-pair > .panel { height: auto; }
-}
-/* SafetyBand 已抽取为独立组件（T8），此处旧 .safety-summary 样式全部移除（含 4px 左侧色条）。 */
-.todo-list { list-style: none; padding: 0; margin: 0; display: grid; }
-.todo-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px 64px; align-items: center; gap: 12px; padding: 10px 0; line-height: 1.45; border-bottom: 1px solid var(--line); }
-.todo-list li:first-child { padding-top: 0; }
-.todo-list li:last-child { padding-bottom: 0; border-bottom: none; }
-.todo-list .tag { justify-self: start; }
-.ticket-message { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.ticket-time { color: var(--muted); font-size: var(--fs-1); text-align: right; white-space: nowrap; }
-.todo-list a { display: inline-flex; align-items: center; min-height: 32px; white-space: nowrap; text-align: right; }
-.todo-more { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-1); }
-.pending-panel .panel-body { padding-top: 12px; padding-bottom: 12px; }
-.secondary { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); padding: 12px; }
-.secondary > summary { cursor: pointer; font-size: var(--fs-2); color: var(--muted); font-weight: 600; }
-.secondary[open] > summary { margin-bottom: 12px; }
-.secondary > .ledger { margin-top: 12px; }
-/* 台账行：数字坐画布，发丝线分隔。窄屏折成两列，行间用上下间距表达分组。 */
-.ledger { display: flex; align-items: stretch; }
-.ledger > * { flex: 1 1 0; min-width: 0; padding-left: var(--sp-4); border-left: 1px solid var(--line); }
-.ledger > *:first-child { padding-left: 0; border-left: none; }
-@media (max-width: 780px) {
-  .ledger { flex-wrap: wrap; row-gap: 14px; }
-  .ledger > * { flex: 1 1 42%; }
-  .ledger > *:nth-child(odd) { padding-left: 0; border-left: none; }
-}
-.channel-facts { margin: 4px 0; display: grid; gap: 7px; font-size: var(--fs-1); }
-.channel-facts > div { display: grid; gap: 3px; }
-.channel-facts dt { color: var(--muted); font-size: var(--fs-1); }
-.channel-facts dd { margin: 0; line-height: 1.45; }
-/* 文本链接的有效命中高度统一到 WCAG 2.5.8 的 24px 下限；保持轻量链接外观，
-   不把每行读数改成按钮组。行内“处置/复核”同样获得明确热区与 hover 反馈。 */
-.reading-rule a,
-.pending-panel .panel-head > a,
-.event .text small a {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  vertical-align: middle;
-}@media (hover: hover) {
-  .reading-rule a:hover,
-.pending-panel .panel-head > a:hover,
-.event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
+  font-size: var(--fs-1);
+  font-weight: 700;
+  color: var(--accent-ink);
 }
-@media (pointer: coarse) {
-  .reading-rule a:active,
-.pending-panel .panel-head > a:active,
-.event .text small a:active { color: var(--accent-ink); text-decoration: underline; }
+@media (hover: hover) { .chip-action:hover { text-decoration: underline; } }
+/* 1024 档三列会挤压：改为两行网格（dot+名称+状态 / 说明+动作） */
+@media (max-width: 1180px) {
+  .strip-chip {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: "dot name tag" "label label action";
+    gap: 6px 10px;
+  }
+  .chip-dot { grid-area: dot; }
+  .chip-name { grid-area: name; }
+  .chip-label { grid-area: label; }
+  .strip-chip > .tag { grid-area: tag; justify-self: end; }
+  .chip-action { grid-area: action; justify-self: end; }
 }
+@media (max-width: 780px) { .status-strip { grid-template-columns: minmax(0, 1fr); } }
 
-/* 量程刻度条（检定仪表台的结构签名）：填充 scaleX（合成层，刷新不触发布局），
-   刻线立在保护上限位置。条高 8px——3px 的细线在整页里根本看不见，
-   8px 才配得上 24px 的读数本体。首次挂载从 0 播到当前值（600ms），
-   之后数据刷新交给 transition。刻线读数越限时转红——「限位针」。
-   overflow 可见是为了让刻线上下各探出 3px——像量具上的限位针。 */
-@keyframes track-in {
-  from { transform: scaleX(0); }
+/* ------------------------------------------------------------ 关键读数 */
+.readings-panel { display: flex; flex-direction: column; min-height: 0; }
+.readings-panel > .panel-body.tight { flex: 1; display: flex; min-height: 0; }
+/* 读数格之间同样露 1px 网格线，与 bento 同一套网格语言 */
+.readings {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
+  min-height: 0;
 }
-/* 量程条已改用 ThresholdBar 组件（D2 规格：4px/scaleX/无动效），旧自绘样式移除。 */
-.stale-text { color: var(--danger-ink); font-weight: 600; }
-.event .text { min-width: 0; flex: 1; }
-.event .text small { display: block; color: var(--muted); margin-top: 3px; font-size: var(--fs-1); }
-.row select { min-height: 30px; background: var(--surface-1); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
-.chans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-/* 这一行两栏强行等高：左侧只有三张短卡片，右侧是 4 行读数表。
-   等高的收益是「面板底边对齐」，代价是左栏卡片内部要拉开分布——
-   卡片内用 space-between 把状态、名称、触发源分到上中下，看起来是排版，
-   而不是「一块面板下面空了一截」。 */
-.mid { align-items: stretch; }
-.mid > .panel { display: flex; flex-direction: column; }
-.mid > .panel > .chan-body { flex: 1; display: flex; }
-.mid .chans { flex: 1; align-items: stretch; }
-/* 读数网格：整宽后 4 列，摊开更好扫；边线由每格右下细线组成完整网格 */
-.readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-/* 读数项数为 4n+3（移除电流后为 7 项）时，末项跨两列填满，末行不再空一格 */
-.readings > :last-child:nth-child(4n + 3) { grid-column: span 2; }
 .rule-toggle { margin-left: auto; flex: none; }
+
 .reading {
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 6px;
-  padding: 14px var(--sp-4) 13px;
-  border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  padding: 14px 16px;
+  border-radius: 0;
+  border: 0;
+  background: var(--surface-1);
+  box-shadow: none;
   min-width: 0;
-  transition: background var(--dur-1) var(--ease-out);
+  flex: 1 1 calc(25% - 1px);
 }
-/* 读数格 hover 极轻高亮：确认「哪一格是活的」，不改成按钮、不加边框 */
-@media (hover: hover) {
-  .reading:hover { background: var(--surface-2); }
+/* 异常不是换整块底色，而是在格子顶部压一道语义色条 + 数字变色 */
+.reading.is-warn { box-shadow: inset 0 3px 0 var(--warn); }
+.reading.is-danger {
+  box-shadow: inset 0 3px 0 var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface-1));
 }
-.reading-extra { margin-top: auto; display: grid; gap: 5px; }
-/* 折叠时不丢异常：数值仍着色，旁边保留文字角标（不能只靠颜色）。 */
-.reading-alert {
-  display: inline-block;
-  margin-left: 7px;
-  font-size: var(--fs-1);
-  font-weight: 600;
-  letter-spacing: 0;
-  vertical-align: middle;
-}
-.reading.is-warn .reading-alert { color: var(--warn-ink); }
-.reading.is-danger .reading-alert { color: var(--danger-ink); }
-.disclose-enter-active,
-.disclose-leave-active { transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out); }
-.disclose-enter-from,
-.disclose-leave-to { opacity: 0; transform: translateY(-4px); }
-@media (prefers-reduced-motion: reduce) {
-  .disclose-enter-active,
-  .disclose-leave-active { transition: none; }
-}
-/* 整宽 4 列后保留每格的右下细线，组成一块完整网格；不再用 nth-child 去边（列数变了会错位） */
+.reading.is-stale { opacity: 0.7; }
+
 .reading-top {
   display: flex;
   justify-content: space-between;
@@ -798,147 +782,215 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .r-label {
-  font-size: var(--fs-1);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   color: var(--muted);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.reading-rule { font-size: var(--fs-1); line-height: 1.4; color: var(--muted); }
-/* 文本链接的有效命中高度统一到 WCAG 2.5.8 的 24px 下限；保持轻量链接外观，
-   不把每行读数改成按钮组。行内“处置/复核”同样获得明确热区与 hover 反馈。 */
-.reading-rule a,
-.pending-panel .panel-head > a,
-.event .text small a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  vertical-align: middle;
-}@media (hover: hover) {
-  .reading-rule a:hover,
-.pending-panel .panel-head > a:hover,
-.event .text small a:hover { color: var(--accent-ink); text-decoration: underline; }
-}
-@media (pointer: coarse) {
-  .reading-rule a:active,
-.pending-panel .panel-head > a:active,
-.event .text small a:active { color: var(--accent-ink); text-decoration: underline; }
-}
-
-/* 读数本体：24px mono 加粗，全页最大的字。正常 = 墨色（彩色只留给异常），
-   逼近上限 warn 橙、越限 danger 红——颜色本身就是判据的一部分。 */
+/* 读数本体：全页最大的数字，等宽不下坠 */
 .r-value {
-  font-size: clamp(28px, 2.4vw, 34px);
-  font-weight: 650;
-  line-height: 1.02;
-  letter-spacing: -0.03em;
+  font-size: clamp(30px, 2.6vw, 38px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.r-value em { font-style: normal; font-size: var(--fs-1); font-weight: 450; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
+.r-value em {
+  font-style: normal;
+  font-size: var(--fs-1);
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 4px;
+  letter-spacing: 0;
+}
 .reading.is-warn .r-value { color: var(--warn-ink); }
 .reading.is-danger .r-value { color: var(--danger-ink); }
 .reading.is-stale .r-value { color: var(--muted); }
-.r-time { font-size: var(--fs-1); font-variant-numeric: tabular-nums; }
-/* 刷新闪现：这一格的读数做一次 600ms 呼吸（keyframes 全站共用） */
-.reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
-/* 契约 §3/§4.5：去卡片化 + 删左侧色条。
-   组与组之间**不画线**（§4.5「组间：不画线，用 --sp-5 留白 + 组标题」），
-   原来这里给每个通道画了一条 border-top，三列并排就成了三条横线，
-   是典型的"用线代替分组"。改为留白分组：通道之间靠 .chans 的 gap 分开，
-   每条通道内部靠自身留白分层。 */
-.chan {
-  border-radius: 0;
-  padding: var(--sp-3) 0;
-  background: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: var(--sp-2);
-}
-/* 8px 语义圆点（色）+ 右上 tag 文字（文），二者缺一不可 */
-.chan-top .chan-name::before {
-  content: ''; display: inline-block;
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--muted); margin-right: var(--sp-2); vertical-align: middle;
-}
-.chan.releasing .chan-name::before { background: var(--warn); }
-.chan.latched .chan-name::before,
-.chan.manual_reset_required .chan-name::before { background: var(--danger); }
-.chan-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.chan-name { font-size: var(--fs-1); color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
-.chan-label { font-size: var(--fs-2); font-weight: 600; line-height: 1.4; }
-.channel-reason { margin: 0; color: var(--muted); font-size: var(--fs-1); line-height: 1.45; }
-.channel-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--fs-1); color: var(--muted); }
-.source-state.danger { color: var(--danger-ink); font-weight: 600; }
-.related-ticket { color: var(--accent-ink); }
-.channel-actions { margin-top: auto; padding-top: 4px; }
-.channel-action, .channel-audit { display: inline-block; font-size: var(--fs-1); font-weight: 600; line-height: 1.4; }
-.channel-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  text-align: center;
-}@media (hover: hover) {
-  .channel-action:hover { color: var(--accent-ink); text-decoration: underline; }
-}
-@media (pointer: coarse) {
-  .channel-action:active { color: var(--accent-ink); text-decoration: underline; }
-}
-
-.channel-audit { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); font-weight: 400; }
-.channel-detail { margin-top: 2px; color: var(--muted); font-size: var(--fs-1); }
-.channel-detail > summary { cursor: pointer; width: fit-content; }
-.channel-detail[open] > summary { margin-bottom: 4px; }
-.sources { display: flex; flex-wrap: wrap; gap: 4px; color: var(--danger-ink); }
-.src {
+.r-time { font-size: var(--fs-1); color: var(--muted); font-variant-numeric: tabular-nums; }
+.reading-alert {
+  display: inline-block;
+  margin-left: 7px;
   font-size: var(--fs-1);
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--danger-soft);
-  font-weight: 500;
+  font-weight: 700;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+.reading.is-warn .reading-alert { color: var(--warn-ink); }
+.reading.is-danger .reading-alert { color: var(--danger-ink); }
+.reading-extra { margin-top: auto; display: grid; gap: 6px; }
+.reading-rule { font-size: var(--fs-1); line-height: 1.45; color: var(--muted); }
+.reading-rule a { display: inline-flex; align-items: center; min-height: 24px; color: var(--accent-ink); }
+.reading.flash .r-value { animation: value-flash 600ms var(--ease-out); }
+
+.disclose-enter-active,
+.disclose-leave-active { transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out); }
+.disclose-enter-from,
+.disclose-leave-to { opacity: 0; transform: translateY(-4px); }
+@media (prefers-reduced-motion: reduce) {
+  .disclose-enter-active, .disclose-leave-active { transition: none; }
 }
 
-.events { list-style: none; margin: 0; padding: 4px 0; max-height: 320px; overflow: auto; }.event {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px var(--sp-4);
-  font-size: var(--fs-2);
-  border-bottom: 1px solid var(--line);
-  transition: background var(--dur-1) var(--ease-out);
-}@media (hover: hover) {
-  .event:hover { background: var(--surface-2); }
-}
-@media (pointer: coarse) {
-  .event:active { background: var(--surface-2); }
-}
+/* 异常读数升主卡：占两份宽、数字放大 */
+.reading.hero { flex-grow: 2; }
+.reading.hero .r-value { font-size: clamp(44px, 4vw, 60px); }
+.reading.hero .r-label { font-size: 12px; color: var(--text); }
+.reading.hero.is-danger { box-shadow: inset 0 4px 0 var(--danger); }
+.reading.hero.is-warn { box-shadow: inset 0 4px 0 var(--warn); }
 
-.event:last-child { border-bottom: none; }
-.event .time { width: 66px; flex: none; font-variant-numeric: tabular-nums; }
-.event .text { color: var(--muted); }
-
+@media (max-width: 1180px) {
+  .readings-panel { min-height: 0; }
+  .reading.hero { flex-grow: 2; }
+  /* 中等宽度下读数已整行，待复核必须跟着整行，否则右侧空半行 */
+  .overview > .pending-panel { grid-column: span 12; }
+}
 @media (max-width: 780px) {
-  .chans { grid-template-columns: minmax(0, 1fr); }
-  /* 契约 §4.1：<768 ReadingGrid 保持 3 列（每列 >=100px），仅去列分隔线 */
-  .readings { grid-template-columns: repeat(3, minmax(100px, 1fr)); }
-  .reading { border-right: none; }
-  /* 契约 §4.2：读数区 375px 首屏不可点，趋势链接隐藏 */
+  /* <768 回到 3 列栅格，每列 ≥100px（flex 铺满在 3 列会剩单卡） */
+  .readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reading { flex: initial; padding: 12px 14px; }
+  .reading.hero { grid-column: span 3; }
   .reading-rule .rule-link { display: none; }
 }
+
+/* ------------------------------------------------------------ 待复核工单 */
+.pending-panel { display: flex; flex-direction: column; min-height: 0; }
+.pending-panel .panel-head { flex-wrap: wrap; }
+.pending-panel > .panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 6px 18px 10px; }
+.pending-panel .panel-head > a {
+  display: inline-flex; align-items: center; min-height: 24px;
+}
+@media (hover: hover) { .pending-panel .panel-head > a:hover { color: var(--accent-ink); text-decoration: underline; } }
+
+.todo-list { list-style: none; padding: 0; margin: 0; display: grid; flex: 1; min-height: 0; overflow: auto; }
+.todo-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 14px 0;
+  line-height: 1.45;
+  border-bottom: 1px solid var(--line);
+}
+.todo-list li:first-child { padding-top: 6px; }
+.todo-list li:last-child { border-bottom: none; }
+.todo-list .tag { grid-column: 1; grid-row: 1; justify-self: start; }
+.ticket-message {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.ticket-time { grid-column: 1; grid-row: 3; color: var(--muted); font-size: var(--fs-1); text-align: left; white-space: nowrap; }
+.todo-list a {
+  grid-column: 2; grid-row: 1 / 4;
+  align-self: center;
+  display: inline-flex; align-items: center;
+  min-height: 32px;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.todo-more { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-1); }
+
+/* ------------------------------------------------------------ 运营折叠区 */
+.overview > .secondary {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  background: var(--surface-1);
+  min-height: 0;
+  /* 独占整行：收起只占标题一条，不与右侧列表互相拉高留白 */
+  grid-column: span 12;
+}
+.secondary > summary {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ink-line);
+  font-size: var(--fs-2);
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+.secondary[open] > summary { border-bottom-color: var(--line); }
+.secondary > .ledger {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  margin: 0;
+}
+.secondary > .ledger > * { background: var(--surface-1); padding: 14px 16px; min-width: 0; }
+.secondary > .grid { padding: 0 16px 16px; }
+@media (max-width: 780px) {
+  .secondary > .ledger { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ------------------------------------------------------------ 事件流 */
+.events-panel { display: flex; flex-direction: column; min-height: 0; }
+/* 事件流独占整行，按自身内容高度，不与折叠条互相拉高 */
+.overview > .events-panel { grid-column: span 12; }
+.events-panel > .panel-head { flex-wrap: wrap; }
+.events-panel > .panel-body.tight { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.events-panel .panel-head .row { flex-wrap: wrap; }
+.row select {
+  min-height: 30px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--ink-line);
+  border-radius: 0;
+  padding: 0 8px;
+}
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* 3 条事件：实测行高 70px × 3 = 210px，超出内部滚动 */
+  max-height: 210px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+}
+.events::-webkit-scrollbar { width: 10px; }
+.events::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.events::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+.event {
+  display: grid;
+  grid-template-columns: 66px 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  font-size: var(--fs-2);
+  border-bottom: 1px solid var(--line);
+}
+.event:last-child { border-bottom: none; }
+.event .time { font-size: var(--fs-1); color: var(--muted); font-variant-numeric: tabular-nums; }
+.event .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-self: start; }
+.event .text { min-width: 0; color: var(--text); }
+.event .text small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font-size: var(--fs-1);
+}
+.event .text small a { display: inline-flex; align-items: center; min-height: 24px; }
+@media (hover: hover) { .event .text small a:hover { text-decoration: underline; } }
+
+.stale-text { color: var(--danger-ink); font-weight: 600; }
+
 @media (max-width: 720px) {
-  .todo-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
-  .todo-list .tag { grid-column: 1; }
-  .ticket-message { grid-column: 1 / -1; grid-row: 2; }
-  .ticket-time { grid-column: 1; grid-row: 3; text-align: left; }
-  .todo-list a { grid-column: 2; grid-row: 1 / 4; align-self: center; }
-  .event { flex-wrap: wrap; }
-  .event .text { flex-basis: calc(100% - 90px); }
+  .event { grid-template-columns: 60px 92px minmax(0, 1fr); gap: 8px; padding: 10px 14px; }
 }
 </style>

@@ -127,16 +127,27 @@ class StationPowerBank:
     """
 
     def __init__(self, *, capacity: int = 2,
-                 device_id: str = RELAY_DEVICE_ID) -> None:
+                 device_id: str = RELAY_DEVICE_ID,
+                 shared_controller: InterlockController | None = None,
+                 on_action=None) -> None:
         if capacity < 1:
             raise DisposalError(f"继电器路数必须 ≥1，收到 {capacity}")
         self.capacity = int(capacity)
         self.device_id = device_id
+        # 生产装配传入 supervisor 的同一个 controller：视觉切电必须走已有的
+        # 互锁状态机与下行发布桥，否则 bank 只在视觉域里自说自话——
+        # 看板显示「已切电」、继电器纹丝不动（2026-12-06 装配时确认的缺口）。
+        self._shared = shared_controller
+        #: 动作下发钩子（action, channel）。视觉切电必须经它转发到设备，
+        #: 否则栅栏只在自己域里显示「已断电」，继电器纹丝不动（2026-12-07 发现）。
+        self._on_action = on_action
         self._ctl: dict[int, InterlockController] = {}
         self._cut_at: dict[int, datetime] = {}
 
     # -------------------------------------------------------------- 访问
     def controller(self, station_id: int) -> InterlockController:
+        if self._shared is not None:
+            return self._shared
         sid = int(station_id)
         ctl = self._ctl.get(sid)
         if ctl is not None:
@@ -175,6 +186,7 @@ class StationPowerBank:
                     priority=PRIORITY_VISION_VIOLATION)
         self._cut_at[sid] = now
         log.warning("ST%s 工位插座已断电（来源 %s）", sid, source or TICKET_TYPE)
+        self._fire("power_cut")
         return "cut"
 
     def confirm(self, station_id: int, channel: str,
@@ -209,7 +221,16 @@ class StationPowerBank:
         ctl.request("power_restore", channel=Channel.CH3, manual_confirmed=True)
         self._cut_at.pop(sid, None)
         log.info("ST%s 工位插座已恢复供电", sid)
+        self._fire("power_restore")
         return "restored"
+
+    def _fire(self, action: str) -> None:
+        if self._on_action is None:
+            return
+        try:
+            self._on_action(action, "CH3")
+        except Exception as exc:  # noqa: BLE001 - 下发失败不能回滚已提交的切电状态
+            log.warning("工位插座动作下发失败（%s）：%s", action, exc)
 
     def set_degraded(self, degraded: bool) -> None:
         """断网降级：期间禁止自动恢复（`request` 会拒），这里只是同步状态。"""

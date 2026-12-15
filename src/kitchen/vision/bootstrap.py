@@ -12,6 +12,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from .detector import Detector, YoloDetector
+from .link import FlameVisionLink
 from .models import BBox, StationRoi, VisionError
 from .pipeline import VisionPipeline
 from .stream import FrameReader, MjpegFrameSource
@@ -116,6 +117,8 @@ class VisionRuntime:
         self._last_error = ""
         self._stop_timed_out = False
         self._frames = 0
+        #: 最近一帧 JPEG 字节（监控页/复核页轮询用，不额外占用固件单客户端流）
+        self._last_frame: bytes | None = None
         self._violations = 0
         self._disposals = 0
         self._absences = 0
@@ -158,7 +161,17 @@ class VisionRuntime:
             self.pipeline = self._pipeline_factory(
                 self.reader, self.detector, self.fps, rois=self.rois,
                 **({"on_tick": self._on_tick} if self._on_tick is not None else {}))
-            self._open_reader()
+            # 帧源首连失败（设备断电/热点重启/网线没插）不能阻塞管理端启动：
+            # 视觉是附加能力，管理端照常可用、看板报「视觉离线」即可，
+            # 后台线程会按 _run 的重连分支持续重试。2026-12-06 真机断网实测：
+            # 旧行为直接抛 VisionError 让整个服务起不来。
+            try:
+                self._open_reader()
+            except Exception as exc:  # noqa: BLE001 - 见上：附加能力不得拖垮主服务
+                with self._state_lock:
+                    self._processing_failed = True
+                    self._last_error = type(exc).__name__
+                log.warning("视觉帧源初始连接失败，后台线程将持续重连：%s", exc)
             if self._stop.is_set():
                 self._close_reader()
                 raise VisionError("视觉运行时启动已取消")
@@ -228,6 +241,17 @@ class VisionRuntime:
             self._processing_failed = False
             self._last_error = ""
             self._last_tick = summary
+        # 帧像素单独抓取：失败只丢这一次画面，不影响本次 tick 的统计
+        try:
+            self._last_frame = self.reader.read_bytes(result.frame)
+        except Exception:  # noqa: BLE001 - 画面缓存失败不能打断推理循环
+            pass
+
+    def latest_frame(self) -> tuple[bytes | None, dict | None]:
+        """最近一帧 JPEG 与对应摘要（前端监控页用）。"""
+        with self._state_lock:
+            summary = dict(self._last_tick) if self._last_tick is not None else None
+            return self._last_frame, summary
 
     def snapshot(self) -> dict:
         health = self.reader.check()
@@ -286,7 +310,9 @@ class VisionRuntime:
             "frames": frames,
             "station_samples": station_samples,
             "model": str(getattr(self.detector, "version", "unknown")),
-            "flame_linked": bool(link is not None and station_id is not None),
+            # link 存在即已接线；station_id=None 是单灶全画面（合法配置）——
+            # 旧判断把单灶接线误报成「未接入」，看板一直显示不会联锁。
+            "flame_linked": bool(link is not None),
             "flame_stations": flame_stations,
             "disposal_linked": bool(getattr(pipeline, "disposal", None) is not None),
             "totals": totals,
@@ -313,6 +339,30 @@ class VisionRuntime:
             self._close_reader()
 
 
+def build_vision_disposal(
+    shared_controller=None,
+    *,
+    capacity: int = 1,
+    on_duty=None,
+    notify=None,
+    approvers=None,
+    voice=None,
+    on_action=None,
+):
+    """装配 #16 视觉处置：切电走 supervisor 同一 controller（动作能下发）。
+
+    capacity=1 是当前硬件事实：只有一路 CH3 插座继电器。两工位同时违规时
+    第二路会 PowerBusyError（显式失败，不假装切了）。
+    """
+    from .disposal import StationPowerBank, ViolationDisposal
+
+    bank = StationPowerBank(capacity=capacity,
+                            shared_controller=shared_controller,
+                            on_action=on_action)
+    return ViolationDisposal(bank, on_duty=on_duty, notify=notify,
+                             approvers=approvers, voice=voice)
+
+
 def build_vision_runtime(
     mjpeg_url: str,
     rois: Sequence[StationRoi],
@@ -321,13 +371,52 @@ def build_vision_runtime(
     device_id: str = "esp32cam-01",
     detector_factory: Callable[[], Detector] | None = None,
     on_tick: Callable[[object], None] | None = None,
+    flame_guard=None,
+    flame_station_id: int | None = None,
+    disposal=None,
+    detector_device: str = "cpu",
+    detector_mode: str = "manifest",
 ) -> VisionRuntime:
     parsed = urlparse(mjpeg_url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise VisionError("KITCHEN_VISION_MJPEG_URL 必须是完整 HTTP(S) 地址")
     reader = FrameReader(MjpegFrameSource(mjpeg_url, device_id=device_id))
-    detector = (detector_factory() if detector_factory is not None
-                else YoloDetector.from_active_manifest())
-    runtime = VisionRuntime(reader, detector, fps=fps, rois=rois, on_tick=on_tick)
+    # 通用演示模型（COCO）的置信度分布与厨房模型不同：办公室/家用画面 person
+    # 常见 0.3~0.4，用生产阈值会全部滤掉。演示模式单独放宽判定门槛，
+    # 生产（manifest 模式）不受影响。
+    demo_policy = None
+    if str(detector_mode).strip().lower() == "general" and detector_factory is None:
+        from .postprocess import AnalysisPolicy
+
+        demo_policy = AnalysisPolicy(min_conf=0.25, person_conf=0.30,
+                                     behavior_conf=0.40)
+    if detector_factory is not None:
+        detector = detector_factory()
+    elif str(detector_mode).strip().lower() == "general":
+        # 通用模式 = COCO person（任意场景）+ phone 专精（车内/桌面小手机也能检）。
+        # COCO 自带的 cell phone 检出弱，直接丢弃、用专精模型的框替换。
+        from .detector import CocoDemoDetector, CompositeDetector
+
+        coco = CocoDemoDetector.from_general_manifest(device=detector_device)
+        phone_aux = YoloDetector.from_phone_aux_manifest(device=detector_device)
+        detector = (CompositeDetector(coco, phone_aux)
+                    if phone_aux is not None else coco)
+    else:
+        detector = YoloDetector.from_active_manifest(device=detector_device)
+    # #3 明火离人接线（A5-06）：给了守卫就把视觉帧按工位/全画面投递给它。
+    # 单灶部署用 flame_station_id=None（全画面）；多灶给每个灶一个 guard+station。
+    link = (FlameVisionLink(flame_guard, station_id=flame_station_id)
+            if flame_guard is not None else None)
+    if link is not None or disposal is not None or demo_policy is not None:
+        def _factory(reader, detector, fps, **kwargs):
+            return VisionPipeline.from_fps(
+                reader, detector, fps, link=link, disposal=disposal,
+                policy=demo_policy, **kwargs)
+    else:
+        _factory = VisionPipeline.from_fps
+    kwargs = {"on_tick": on_tick}
+    if link is not None or disposal is not None or demo_policy is not None:
+        kwargs["pipeline_factory"] = _factory
+    runtime = VisionRuntime(reader, detector, fps=fps, rois=rois, **kwargs)
     runtime.start()
     return runtime

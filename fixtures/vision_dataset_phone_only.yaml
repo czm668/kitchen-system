@@ -1,0 +1,8 @@
+# phone 单类训练集（COCO 2017 val 的 cell phone 子集，由 vision_coco_phone.py 生成）
+# 自动生成，勿手改；重建走 `python tools/vision_coco_phone.py extract`
+path: datasets/vpho
+train: images/train
+val: images/val
+nc: 1
+names:
+  0: phone

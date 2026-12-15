@@ -297,6 +297,9 @@ class AppState:
         self._online = bool(online)
         self._vision_runtime = None
         self._vision_last: dict[str, Any] | None = None
+        #: 视觉已配置但装配失败的原因（模型加载/配置错误）；看板据此报错，
+        #: 而不是笼统显示「视觉运行时未装配」。装配成功时清空。
+        self._vision_setup_error = ""
 
         var = self.config.var_dir
         if var is not None:
@@ -426,6 +429,8 @@ class AppState:
             load_builtin() if rules is None else rules,
             device_id=self.config.device_id,
             wall_clock=self.wall_epoch,
+            # #3 返岗刷卡复位要用名册查卡；没有这个回调，复位永远「未知卡号」
+            card_lookup=self._flame_card,
         )
         self.supervisor = InterlockSupervisor(
             controller=InterlockController(
@@ -680,18 +685,40 @@ class AppState:
         # demo 剧情帧进真机帧流（2026-12-05 实测：剧情帧 gas_level=0.78 →
         # 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦）。演示模式
         # 只晚一个间隔（默认 1s）出第一帧，无感知差异。
-        self._stop.wait(max(0.05, float(self.config.tick_interval)))
+        self._stop.wait(max(0.05, min(float(self.config.tick_interval), 5.0)))
         while not self._stop.is_set():
             started = time.monotonic()
             # 每轮重读间隔：数据源开关（/api/demo/sampling）允许运行时在
             # 真机帧模式（3600s ≈ 不触发）与仿真演示模式（1s）之间切换
             interval = max(0.05, float(self.config.tick_interval))
             try:
-                self.tick()
+                if interval >= 3600.0:
+                    # 真机模式：tick_interval 是「关闭假采样」的哨兵值。此时
+                    # 仍要按真实秒推健康监测，否则链路整体断开时心跳窗口永不
+                    # 触发、看板长期 online=true；同时**不再造 demo 帧**（旧实现
+                    # 满 3600s 会注入一帧剧情帧污染真机帧流）。
+                    self._heartbeat()
+                    interval = 5.0
+                else:
+                    self.tick()
             except Exception:  # noqa: BLE001 - 线程里抛异常会静默死掉，必须兜住
                 log.exception("采样线程异常（继续下一帧）")
             spent = time.monotonic() - started
             self._stop.wait(max(0.0, interval - spent))
+
+    def _heartbeat(self) -> None:
+        """真机模式心跳：不造帧、不推遥测，只让传感器掉线判定按真实秒推进。
+
+        只调 `health.observe({})`——它内部 `_check_lost` 会对「曾上报过、
+        现在超过心跳阈值无读数」的指标自动开工单（工单不自动关，待人工确认）。
+        新出现的故障发一条 `fault-escalate` 事件供前端实时展示。
+        """
+        health = self.offline.health
+        if health is None:
+            return
+        moment = self.monotonic()
+        for fault in health.observe({}, now=moment):
+            self._emit("fault-escalate", fault.to_payload())
 
     @property
     def demo_sampling_enabled(self) -> bool:
@@ -1674,9 +1701,44 @@ class AppState:
                      "区间累计达标时长；当前温度不等于已达标"),
         }
 
+    def vision_on_duty(self, station_id: int):
+        """工位当前在岗人（违规处置用：本人不能复核自己的违规）。"""
+        for occupancy in self.board.occupancies():
+            if int(occupancy.station_id) == int(station_id) and occupancy.state == "open":
+                return self.staff_repo.staff(int(occupancy.staff_id))
+        return None
+
+    def vision_notify(self, kind: str, payload: dict) -> None:
+        """处置事件上屏（SSE）。失败只告警，不阻断处置链路。"""
+        try:
+            self.emit(str(kind), dict(payload))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("视觉处置事件写入失败：%s", exc)
+
+    def _flame_card(self, uid: str):
+        """把 staff 域的 StaffCard 适配成 flame 守卫要的形状。
+
+        两域卡对象的字段名不同（staff: card_uid/staff_id:int，
+        flame: uid/staff_id:str/expired）。直接传会让 `_card_warnings`
+        访问 `card.expired` 时 AttributeError（2026-12-06 全量测试暴露）。
+        """
+        card = self.staff_repo.card(uid)
+        if card is None:
+            return None
+        from ..safety.flame import StaffCard as FlameCard
+
+        return FlameCard(uid=str(card.card_uid), staff_id=str(card.staff_id))
+
     def attach_vision_runtime(self, runtime) -> None:
         with self._lock:
             self._vision_runtime = runtime
+            self._vision_setup_error = ""
+            self.config.vision_online = True
+
+    def set_vision_setup_error(self, message: str) -> None:
+        """视觉配置了但装配失败：管理端继续可用，看板明确报原因。"""
+        with self._lock:
+            self._vision_setup_error = str(message or "视觉装配失败")
             self.config.vision_online = True
 
     def observe_vision_tick(self, result) -> None:
@@ -1691,6 +1753,16 @@ class AppState:
             "reassigns": len(result.reassigns),
             "blind": list(result.blind),
         }
+        # 视觉 → #3 明火离人：每次 tick 刷新守卫。视觉线程停摆时不再调用，
+        # 守卫 30s 超时后自动降级为「有人 + 视觉离线告警」——不误关阀。
+        # 单灶部署用全画面人数；多灶应给每个灶一个 guard 并用 rule_ids 圈定。
+        try:
+            guard = getattr(self.runtime, "flame_guard", None)
+            if guard is not None:
+                headcount = int(result.vision.headcount)
+                guard.observe_vision(no_person=headcount == 0, headcount=headcount)
+        except Exception as exc:  # noqa: BLE001 - 视觉注入失败不能中断视觉线程
+            log.warning("视觉信号注入 #3 失败：%s", exc)
         with self._lock:
             self._vision_last = payload
         if payload["violations"] or payload["absences"] or payload["blind"]:
@@ -1706,6 +1778,8 @@ class AppState:
             last = dict(self._vision_last) if self._vision_last is not None else None
         if runtime is None:
             business_stations = {int(station.id) for station in self.repo.stations()}
+            with self._lock:
+                setup_error = self._vision_setup_error
             return {
                 "configured": configured,
                 "running": False,
@@ -1724,7 +1798,7 @@ class AppState:
                 "disposal_linked": False,
                 "totals": {"violations": 0, "disposals": 0, "absences": 0},
                 "last_tick": last,
-                "reason": "视觉运行时未装配",
+                "reason": setup_error or "视觉运行时未装配",
             }
         status = runtime.snapshot()
         business_stations = {int(station.id) for station in self.repo.stations()}
@@ -1747,8 +1821,14 @@ class AppState:
             and all(station_samples.get(station_id, 0) > 0
                     for station_id in business_stations))
         linked_stations = set(status.get("flame_stations") or ())
+        # flame_stations 为空 = 单灶全画面接线（link.station_id=None），视为已接入；
+        # 非空时仍要求覆盖全部业务工位——部分覆盖不得声称「已接入」（多灶部署
+        # 漏接一个灶会让人以为整店都在保护范围内）。
+        status["flame_coverage_complete"] = bool(
+            business_stations and business_stations <= linked_stations)
         status["flame_linked"] = bool(
-            status.get("flame_linked") and business_stations <= linked_stations)
+            status.get("flame_linked")
+            and (not linked_stations or business_stations <= linked_stations))
         status["disposal_linked"] = bool(
             status.get("disposal_linked") and status["coverage_complete"])
         status["configured"] = configured
@@ -1771,6 +1851,42 @@ class AppState:
             queue_pending=len(self.queue),
             wall_epoch=self.wall_epoch(),
         ).to_payload()
+
+    def vision_latest_frame(self) -> tuple[bytes | None, dict | None]:
+        """最近一帧画面与摘要（监控页/复核页）。未装配时返回 (None, None)。"""
+        with self._lock:
+            runtime = self._vision_runtime
+        if runtime is None or not hasattr(runtime, "latest_frame"):
+            return None, None
+        return runtime.latest_frame()
+
+    def vision_action(self, action: str, channel: str) -> None:
+        """视觉处置的通道动作下发（切电/恢复都走这里）。
+
+        `channel_action` 是 Web/API 触发入口（带复核人与权限校验）；视觉处置
+        没有这些上下文，但它同样必须把动作转发到设备——只改互锁状态机而不
+        下发，真机表现就是「看板已断电、继电器不动」。
+        """
+        try:
+            event = self._emit("channel", {
+                "action": action, "channel": channel,
+                "label": "视觉处置", "by": "vision",
+            })
+            seq = int(event["seq"])
+            publisher = self._action_publisher
+            if publisher is None:
+                return
+            from ..channels import Channel
+
+            publisher({
+                "action": action,
+                "channel": channel,
+                "label": "视觉处置",
+                "state": self.controller.channel_state(Channel(channel)),
+                "seq": seq,
+            })
+        except Exception as exc:  # noqa: BLE001 - 下发失败只告警，不阻断处置
+            log.warning("视觉通道动作下发失败（%s/%s）：%s", action, channel, exc)
 
     def set_action_publisher(self, publisher) -> None:
         """装配下行发布桥（MqttGateway.send_action）；传 None 可拆除。"""
@@ -1953,13 +2069,13 @@ class AppState:
             "warnings": warnings,
         }
 
-    def review_channel(self, channel: str, *, reviewer: str) -> dict[str, Any]:
+    def review_channel(self, channel: str, *, reviewer: str, source: str = "web") -> dict[str, Any]:
         """双通道复核：只登记「有人复核过」，不产生动作。
 
         `confirm_manual_reset()` 的参数要跟 `{"web","tft"}` 比对，
         所以这里传的是**通道名**，人名记审计。
         """
-        reviewers = self.controller.confirm_manual_reset(channel, reviewer="web")
+        reviewers = self.controller.confirm_manual_reset(channel, reviewer=source)
         self._persist_runtime(sync=True)
         return {
             "channel": Channel(channel).value,
