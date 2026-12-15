@@ -17,6 +17,7 @@ Python 版本与依赖安装）。
    不算通过也不算失败；GitHub Actions 会 `pip install ruff` 让它真跑）
 2. `tools/rule_lint.py`（R5 时钟守卫：api/ 无 state.now/wall 旧名、epoch 不传 now= 参数）
 3. `tools/consistency_check.py`（README 规模数字守卫，慢关卡之前先跑）
+   3b. `tools/claim_guard.py`（全量宣称守卫：文档路径/路由/表结构/CSS/import/用例基线/历史修复/skip 共 ≥10,000 条逐条互证）
 4. `tools/anchor_audit_chain.py --self-test`（A10 外部锚点自检：临时合成链删末行后，
    必须同时检出「链头不一致」与「记录数回退」。CI 只验机制；生产写锚点由运行时服务负责）
 5. `tools/intent_sampler.py --check`（真实对话语料回归：正常请求不得误建客诉单）
@@ -66,6 +67,7 @@ STAGES: list[tuple[str, list[str], bool]] = [
     ("ruff 语法守卫", [], True),
     ("R5 时钟守卫", [sys.executable, "tools/rule_lint.py"], False),
     ("文档数字守卫", [sys.executable, "tools/consistency_check.py"], False),
+    ("全量宣称守卫", [sys.executable, "tools/claim_guard.py"], False),
     ("智能体文本盘点", [sys.executable, "tools/agent_text_audit.py", "--check"], False),
     ("A10 锚点自检", [sys.executable, "tools/anchor_audit_chain.py", "--self-test"], False),
     # 与其余关卡统一走脚本路径，不用 `-m tools.xxx`：便携 Python 的 _pth 模式

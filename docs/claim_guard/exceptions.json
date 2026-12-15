@@ -1,0 +1,121 @@
+{
+ "schema": "claim-guard-exceptions-v1",
+ "doc_ref": [
+  {
+   "ref": "^var/",
+   "reason": "运行期产物路径（.gitignore 的 var/，按需生成，不入库）"
+  },
+  {
+   "ref": "^\\.local/",
+   "reason": "本机临时工作目录（.local/tmp，非交付物）"
+  },
+  {
+   "ref": "^00_(从这里开始|总索引)\\.md$",
+   "reason": "旧入口已归档至 99_归档/旧入口_20261201/，正文仅作追溯提及"
+  },
+  {
+   "ref": "^(05_系统记录|04_系统记录)/",
+   "reason": "历史过程记录旧路径（现行归档或改名，正文为历史引用）"
+  },
+  {
+   "ref": "^2026\\d{4}_",
+   "reason": "历史过程记录文件名（已归档/改名，正文为历史引用）"
+  },
+  {
+   "ref": "^(resourcedetail/|resource/|api_backups/|runs/)",
+   "reason": "外部素材站/训练与运行期目录，非仓库文件"
+  },
+  {
+   "ref": "^(设计\\d+_|论文_第|报告_|试点报告\\.md|对比实验报告\\.md|开题报告\\.md|02_开题报告\\.md|项目整改与复审报告|资料库|项目README_代码怎么跑|10_简历与面试用项目摘要|14_UI设计评审与优化方案)",
+   "reason": "旧版设计/论文/报告文件名（已归档或改名），正文为历史列举"
+  },
+  {
+   "ref": "^docs/(阶段[A-D]_|ui-probe/|A10_审计链外部锚点_交付说明)",
+   "reason": "历史交付说明/过程材料已归档或位于 docs/ui-probe/"
+  },
+  {
+   "ref": "^(web/src/styles/)?theme\\.legacy\\.css$",
+   "reason": "已删除的旧主题文件（历史设计记录提及）"
+  },
+  {
+   "ref": "^(AGENTS|CLAUDE|MEMORY|CONTRIBUTING|ARCHITECTURE|CHANGELOG|SECURITY)\\.md$|^INSTALL-GUIDE\\.md$|^YYYYMMDD_主题\\.md$",
+   "reason": "通用规范/模板占位文件名（约定示例，未作为本仓文档落地）"
+  },
+  {
+   "ref": "^(tools/xxx\\.py|04_生成脚本/xxx\\.py|migrations/0XX_xxx\\.sql|05_系统记录/xxx\\.md|_api\\.py)$",
+   "reason": "文档中的命名占位示例（xxx/0XX 形式），非真实文件"
+  },
+  {
+   "ref": "^(tools/)?(burden_observation_helper|record_burden_baseline)\\.py$",
+   "reason": "已删除的旧减负观察脚本（历史工作线残留提及）"
+  },
+  {
+   "ref": "^(serial_capture|photo_mjpeg|board|audit_sch_actual|com8_check|build_kaiti|build_shenbao_v3|build_huashu)\\.py$",
+   "reason": "已删除的一次性脚本/外部生成脚本（历史记录提及）"
+  },
+  {
+   "ref": "^fill_template\\.ps1$|^skills\\.sh$|^tableRect\\.h$|^skills\\.sh$",
+   "reason": "外部工具/第三方示意文件名，非本仓文件"
+  },
+  {
+   "ref": "^tests/test_(ui|deploy)_contracts\\.py$",
+   "reason": "已删除的旧契约测试（交付报告历史提及，现行由 test_ui_* / test_deploy_regressions 覆盖）"
+  },
+  {
+   "ref": "^(ai_burden_baseline\\.json|ai_api_config\\.previous\\.json|runtime_rules_latch\\.json|audit\\.jsonl|queue\\.jsonl|latest\\.jsonl|customer_journal\\.jsonl|finance_journal\\.jsonl|guest_journal\\.jsonl|compliance_journal\\.jsonl|day\\.sql|meta\\.json|shift\\.json|blank\\.json|filled\\.json|空白卷\\.json|baseline\\.json|-baseline-before-fix\\.json)$",
+   "reason": "运行期数据/配置备份/评审模板文件名（运行时生成或位于 var/、.local/）"
+  },
+  {
+   "ref": "^(index\\.js|index\\.css|echarts\\.js)$",
+   "reason": "构建产物/第三方依赖文件示意名（非源码文件）"
+  },
+  {
+   "ref": "^(train\\.log|uplink_crash_serial\\.log)$",
+   "reason": "训练日志/串口抓取日志（外置资产或运行期产物）"
+  },
+  {
+   "ref": "^ESP32-S3开发板_排针核对与适配说明\\.md$",
+   "reason": "硬件参考库文件（按治理口径不入索引）"
+  },
+  {
+   "ref": "^scenarios/mingchu\\.json$",
+   "reason": "已删除的旧场景配置（历史演示脚本提及）"
+  },
+  {
+   "ref": "^proj/docs/kitchen-contract\\.md$|^毕设项目/",
+   "reason": "旧工程/旧目录结构路径（旧工程已废弃）"
+  },
+  {
+   "ref": "^全为外置资产/",
+   "reason": "文字说明被误识别为路径（非文件引用）"
+  },
+  {
+   "ref": "^02_项目代码/kitchen/var/",
+   "reason": "运行期产物路径（.gitignore 的 var/，按需生成，不入库）"
+  },
+  {
+   "ref": "^02_项目代码/kitchen/docs/(阶段[A-D]_|全阶段独立复审报告|自决补证_交付说明|阶段偶发修复_交付说明|A10_审计链外部锚点_交付说明|ui-probe/)",
+   "reason": "历史交付说明/过程材料已归档（现行以 05_系统记录 台账为准）"
+  },
+  {
+   "ref": "^02_项目代码/kitchen/tools/(burden_observation_helper|record_burden_baseline)\\.py$",
+   "reason": "已删除的旧减负观察脚本（历史工作线残留提及）"
+  },
+  {
+   "ref": "^07_AI提效计划/文档治理诊断_2026-12-01\\.md$",
+   "reason": "已归档的过程文档（现位于 08_治理产物/或改名）"
+  },
+  {
+   "ref": "^硬件文档/",
+   "reason": "硬件参考库目录（按治理口径不入索引、不参与数字/规模口径）"
+  },
+  {
+   "ref": "^99_归档/",
+   "reason": "L3 归档目录（仅追溯，不作为现状依据）"
+  },
+  {
+   "ref": "^\\.codeartsdoer/",
+   "reason": "IDE 工具私有临时目录（非交付物）"
+  }
+ ]
+}

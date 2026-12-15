@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
 .more-menu {
   position: absolute; right: 0; top: calc(100% + 4px);
   z-index: calc(var(--z-tabbar) + 5);
-  min-width: 116px; max-width: calc(100vw - var(--sp-8));
+  min-width: 116px; max-width: calc(100vw - var(--sp-6));
   display: flex; flex-direction: column;
   padding: var(--sp-1);
   background: var(--surface-1); border: 1px solid var(--line);

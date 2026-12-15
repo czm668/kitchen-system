@@ -1,0 +1,436 @@
+{
+ "schema": "claim-history-locks-v1",
+ "generated_at": "2026-12-15",
+ "source": "git log 中 subject 含 fix/修/bug/revert/回滚 的全部提交",
+ "counts": {
+  "fix_commits": 60,
+  "active": 55,
+  "retired": 5
+ },
+ "locks": [
+  {
+   "sha": "1fee28ddc072bdfdff638e437d55b833c00806b7",
+   "subject": "chore: 收口工作树（前端改版/视觉/审计/字体）+ 守卫修复；口径 2992/72/123，ruff 全绿，pytest 2929 passed/0 failed",
+   "file": "web/src/utils/format.js",
+   "must_contain": "return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "36e81e609f2d93632bf608d5630c238d43b44ce4",
+   "subject": "fix(web): 移除电流互感器读数项 + 安全带事故态再压缩减留白 + 两栏底边对齐",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": "'sterilize_temp', 'sample_temp', 't']",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "7cb4becd8c5edb7f186fb38a9c69ff3f9ce249fc",
+   "subject": "fix(web): 总览安全带事故态收紧提密度 + 待复核/事件两栏不再强行等高拉伸",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": "<span class=\"tag\" :class=\"describe(CHANNEL_STATE, ch.state).tone\">{{ describe(CHANNEL_STATE, ch.state).label }}</span>",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "b2ab95ccaba3a520d3e7bb94bd5b47b48d143a17",
+   "subject": "fix(test): 测试基线归零(allow_missing_aux根因修复)+订单链路flaky顺序无关化",
+   "file": "tests/test_vision_repro.py",
+   "must_contain": "manifest = load_active_manifest(allow_missing_aux=True)",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "e2a9155b99e39b89ef788a54d6456652b0168af3",
+   "file": "web/src/views/KpiView.vue",
+   "must_not_contain": "<div class=\"chan-top\">",
+   "note": "revert(kpi) 撤销通道竖排双栏改动后，旧 chan-top 结构不再回归",
+   "subject": "Revert \"fix(kpi): 调整总览双栏比例，通道竖排对齐八格读数\""
+  },
+  {
+   "sha": "4a5f55e3c2d2373bc2b3b030e09bf76103dd4301",
+   "subject": "fix(kpi): 调整总览双栏比例，通道竖排对齐八格读数",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": "<span class=\"tag\" :class=\"describe(CHANNEL_STATE, ch.state).tone\">{{ describe(CHANNEL_STATE, ch.state).label }}</span>",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "5e8eaa13d4536e84ef5bdeb12b032a3b943bc9f1",
+   "subject": "fix(api,ui): honest demo-panel semantics backed by live verification",
+   "file": "web/src/views/ControlView.vue",
+   "must_contain": "toastOk(`补传完成：补 ${fmtInt(data.replay?.accepted ?? 0)} 条（重复 ${data.replay?.duplicates ?? 0} 条已去重），队列剩 ${fmtInt(data.queued)} 条`)",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "2fd6d628a27e117f2a594c442cea4cfe116e2c0a",
+   "subject": "fix(ui): guard null overview/ai_suggestion in GuestView - blank page on mount",
+   "file": "web/src/views/GuestView.vue",
+   "must_contain": "<div v-if=\"selected.ai_suggestion?.injection_suspected\" class=\"tiny danger-text\">",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "49836b672a81296afba2f407cc2282190dafb9d8",
+   "file": "web/src/utils/theme.js",
+   "must_not_contain": "startViewTransition(",
+   "note": "移除 View Transitions 调用，嵌入式面板挂起缺陷不回归（注释可保留）",
+   "subject": "fix(ui): drop View Transitions from nav/theme - embedded panel hangs"
+  },
+  {
+   "sha": "77e96c2482e6dd4cde94ff2f727cda88aad17201",
+   "subject": "Fix fan downlink chain: publish bridge, first-tick demo frame leak, rule latch persistence, manual source release",
+   "file": "docs/16_硬件待办交接指南.md",
+   "must_contain": "4. **起服务**：`PYTHONPATH=src python -m kitchen.api.server --broker 127.0.0.1:1883 --demo --no-seed --db var/runtime.db`",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "ffcab73772dac99d79debe12a9b3a014c3d7700d",
+   "subject": "fix: 三处 Windows os.replace 竞争 flaky + 清理污染锚点（自我决策收尾）",
+   "file": "tools/vision_deduplicate.py",
+   "must_contain": "os.replace(_lp(staging), _lp(destination))",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "806ad79bff60217a3e930d2d455badd70b0e3ec9",
+   "subject": "docs(eval): 纠正对抗评估基线读取表述为只读对照不写回（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/对抗题集_拒答评估_2026-12-05.md",
+   "must_contain": "> 与 36 题有答案基线分开：不写入基线题集与 `docs/rag_eval_report.json`；基线报告仅只读读取既有指标用于对照，跑后哈希不变。",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "50f466bf9e2becd669d2993acebb45f80a8ae853",
+   "subject": "docs(paper): 论文实证清单旧口径 2911 改为 2919（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/论文实证清单_2026-12-04.md",
+   "must_contain": "> 数字口径：主路由 68 / 扩展 51 / 总接口 119 / 迁移 020 / 表 52 / AI 场景 8；pytest 代码实际 2919，文档口径 2919（阶段 E 已收口，本文件不修改任何数字文件）。",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "7cde03087168d1a8acff274de61dafa51312ba0d",
+   "subject": "feat(tools): measure_audit_chain 增加线性度扫描并复跑写回证据（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "tools/measure_audit_chain.py",
+   "must_contain": "def _build_linearity_chain(template: dict[str, Any], size: int) -> list[dict[str, Any]]:",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "8133f4069ba0c905e50e4cb74b13532cde2efd9a",
+   "subject": "偶发修复工作线，不改变代码审查台账既有结论，不触碰固件工作线",
+   "file": "src/kitchen/api/state.py",
+   "must_contain": "os.replace(temporary, self._event_seq_path)",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "347d139c1fa20cb342df791c8007cf51ebfdb1a0",
+   "subject": "fix(api): C1 stations 转派事件键名统一为 reassigned_from（阶段C工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "src/kitchen/api/views.py",
+   "must_contain": "reason = (ev.detail or {}).get(\"reassigned_from\")",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "d57bf664f1102b97bb886698efad9e6a80e36b93",
+   "subject": "test(web): 注销守卫用例 window 桩补 matchMedia（阶段B工作线（门禁修复），不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "tests/test_web_contracts.py",
+   "must_contain": "globalThis.window = { location: { hash: '#/kpi', search: '', hostname: 'localhost' },",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "178a3eb7ae097d8b36bb04d66571d8da97a4e6fc",
+   "subject": "fix(ai): B1 degraded 语义拆分（B 阶段 AI L1 工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "src/kitchen/ai/events.py",
+   "must_contain": "path_mode = str(advice.get(\"mode\") or \"\")",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "8821474902f8633a476729c3edfe621c8b7917b3",
+   "subject": "fix(ui): P2-1 ThresholdBar 阈值刻度线补 color-mix fallback",
+   "file": "tools/check_color_mix_fallback.py",
+   "must_contain": "return {x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height)}; })(),",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "768d5497e233271df78b9e68ee1ac4dc5a52b4a6",
+   "subject": "docs(ui): P1-9 清理返修前旧证据（重跑为现行值 + 旧值归档到 baseline-before-fix/）",
+   "file": "docs/ui-probe/375-compliance-light.json",
+   "must_contain": "\"occludedFocusRings\": {",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "690494bb0e30d0ab6e26c3732b7242ab876e2d74",
+   "subject": "test(ui): P1-4 tnum 判定式按修正口径重跑 + fontTools 数字宽度特性证据",
+   "file": "tools/check_tnum.py",
+   "must_contain": "print(f\"  tnum 特性证据: {feature.get('method')} -> {feature.get('tnum') or feature.get('error')}\")",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "18dc96ded1993a30071900ecf3a68815c205c8f8",
+   "subject": "fix(ui): P1-3 ToastHost 普通提示层 z-index 魔法数字 95 改用 --z-toast-top token",
+   "file": "web/src/styles/theme.css",
+   "must_contain": "--z-toast-top: 35;",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "c5169e24e90d8e64f6d08f224f445d09f6a1e144",
+   "subject": "fix(ui): P0-4 底部元素焦点环被 fixed 底栏遮挡（scroll-padding-bottom 修根因）",
+   "file": "tools/focus_tab_scan.py",
+   "must_contain": "scrollTop: Math.round((document.querySelector('.content') || document.scrollingElement).scrollTop || 0),",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "25c5fa0308e6981756886437c8d3aeab0835f236",
+   "subject": "fix(ui): P0-2 35 处裸 :hover 全部包进 @media (hover:hover) + 触摸端 :active 按压反馈",
+   "file": "web/src/views/ControlView.vue",
+   "must_contain": ".threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "b056ae164f37f03c1baa9ca63a71236b18966ffd",
+   "subject": "fix(ui): P0-1 左侧色条清除 + P0-3 分隔线按修正口径压到 ≤12 + 探针扩口径",
+   "file": "tools/ui_probe.py",
+   "must_contain": "const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex=\"-1\"])';",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "d133b1f8a28cae37dd39bf383e268180e152c0a5",
+   "subject": "fix(ui): summary 纳入焦点环选择器（退化 auto 1px→solid 2px offset 2px）+ 截图支持键盘焦点 + 模糊20px素材生成器",
+   "file": "web/src/styles/theme.css",
+   "must_contain": ":where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "6ea8fad3d33748cfe9be6cd6fae79fcc505b1745",
+   "subject": "fix(ui): 实测修复焦点环2px+offset2px/seg-btn触摸44px/全局断词兜底 + 探针补触摸模拟",
+   "file": "tools/ui_probe.py",
+   "must_contain": "pointer: { coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(pointer: fine)').matches },",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "4e1e596978eb430f67309a0edf0a81d56532debc",
+   "subject": "feat(ui): T1 theme token 体系重写 + theme.legacy.css 回滚快照",
+   "file": "web/src/views/TicketsView.vue",
+   "must_contain": ".repeat-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "8e658358b08fab9976bc76fc009f9ccd9672d48c",
+   "subject": "fix(firmware): uplink 链路三处修复 + Qos1Publisher 调试埋点 + MQ2 启用 + smoke retain 拆雷",
+   "file": "firmware/esp32node/wifi_mqtt_smoke/wifi_mqtt_smoke.ino",
+   "must_contain": "// 2026-12-03 拆雷：第三参原传 1 = retained=true，broker 上会残留 retained",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "0a77664170065bedab0dffdbf841653bc46556aa",
+   "subject": "fix(deploy): preserve frozen migration bytes on checkout",
+   "file": ".gitattributes",
+   "must_contain": "migrations/*.sql text eol=lf",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "893dbca8b29b57402dbaffee4713cca72b758100",
+   "subject": "fix(deploy): harden delivery and verification tooling",
+   "file": "tools/pr_size.py",
+   "must_contain": "print(f\"  [OK] 在阈值内（≤{max_lines} 行 / ≤{max_files} 文件 / ≤{max_domains} 域）\")",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "2a26bb7326bb29b24991041382ef69c9b0397cfb",
+   "subject": "fix(vision): bind clean evaluation assets and replay tools",
+   "file": "tools/vision_model_report.py",
+   "must_contain": "f\"- **v1 历史基线：{', '.join(b['unvalidated_classes'])} 两类无独立验证样本**：{b['reason']}\",",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "dce2c8275c1213b15ed8e45339065686249b3778",
+   "subject": "fix(backend): preserve order and runtime state across failures",
+   "file": "src/kitchen/hal/pins.py",
+   "must_contain": "PinUsage(18, \"MAX6675_CH2\", \"CS\", DIGITAL_OUT, note=\"消毒柜温度；GPIO39 片选链路异常，已改 GPIO18\"),",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "e3e0b8cd1d604796ef1672d192d15d94438b4446",
+   "subject": "fix(tools): ui_shot 跳过 Edge 同步弹窗并禁用同步",
+   "file": "tools/ui_shot.py",
+   "must_contain": "and target.get(\"url\", \"\").startswith((\"http://\", \"https://\", \"about:\"))",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "09b56c7b3d7dcbd69017136613eec4408d4a7e41",
+   "subject": "fix(tools): phone 过采样目录改短名 vpo 规避 MAX_PATH",
+   "file": "tools/vision_phone_oversample.py",
+   "must_contain": "#: 目录名再长就会顶破 Windows MAX_PATH(260)。长路径前缀在 _lp() 统一处理。",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "1b5bfb9f10324e38206a3264a30125a305888cf7",
+   "subject": "docs: 规模口径对齐 1756 用例与硬件 GPIO 修订",
+   "file": "docs/06_模拟前端实施方案.md",
+   "must_contain": "| 1 | ADC2 在 WiFi 下不可用 | 读数是随机值，**且不报错**，现场只会看到浓度乱跳 | 模拟输入全部落 ADC1(1–10)，分配表进 CI 校验 | `pins.validate_plan()` |",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "3d575ce1f08918ba6128065e46863ff265762302",
+   "subject": "feat(hal): GPIO 修订与执行映射 ticket 补全",
+   "file": "fixtures/kitchen_constants.json",
+   "must_contain": "\"note\": \"五项均为 detector.YoloDetector 默认并显式传入 predict；iou=0.7 与训练日志一致；agnostic_nms=false 保留跨类别重叠（人框与帽框必须共存）。\"",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "315d0bd420bad59cdfbd3ad10805b40c9eadcc64",
+   "subject": "fix(guest): 回访审查三条建议修复（S-1/S-2/S-3）",
+   "file": "web/src/views/GuestView.vue",
+   "must_contain": "const quality = ref({ csat: 0, first_response_min: 0, feedback_count: 0, reject_rate: 0,",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "5fd5c124bbe8863a727b1d91a3fc39e38e72d0c8",
+   "subject": "fix(core): 修复加速档时间轴换算与静默吞异常",
+   "file": "src/kitchen/api/views.py",
+   "must_contain": "\"opened_at_text\": _ts_text(state.wall_from_monotonic(ticket.opened_at)),",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "4285de008dfce0cad9fc050c39c549477b0dc390",
+   "subject": "fix(ci): 视觉溯源测试在无 train.log 的 CI 环境跳过而非失败",
+   "file": "tests/test_vision_model_report.py",
+   "must_contain": "return path.read_text(encoding=\"utf-8\", errors=\"replace\")",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "699691c59105e9eff95ee518786d8c1d159478dc",
+   "subject": "fix(review): 按审查报告规则逐项修复未决问题",
+   "file": "deploy/aliyun-setup.sh",
+   "must_contain": "sed \"s/kitchen\\.example\\.com/${DOMAIN}/g\" \"$SRC/deploy/legacy/nginx.conf\" >/etc/nginx/conf.d/kitchen.conf",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "9f1dcd957c3afb445880a12a91210eb7fdbe3e5d",
+   "subject": "chore(ci,readme): 加徽章与并发取消，修正 README 里的脚本路径",
+   "file": "README.md",
+   "must_contain": "[![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "9703f74103f04ba96e0613a14602db26ed5a95eb",
+   "subject": "fix(test): 修两处落库用例的口径错误（CI 首次运行才暴露）",
+   "file": "tests/test_business_persistence.py",
+   "must_contain": "session = svc.start(batch_id=None, session_uid=\"DI-TEST\", now=TS)",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "21133447dc22d706bb7e2c58b934db78cc4b098e",
+   "subject": "fix(api): 上线期三个静默故障（工单刷屏 / 订单覆盖 / 重复播种）",
+   "file": "tests/test_fault_escalation.py",
+   "must_contain": "rows = [row for row in state.events(0, limit=0) if row.get(\"escalated_at\") is not None]",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "79f237ed4017f287b8727b5ae8e39904d90ba1e0",
+   "subject": "fix: 复查收尾——测试收集守卫 + 刷卡复位工位隔离 + 准入判定去重",
+   "file": "src/kitchen/safety/gas.py",
+   "must_contain": "# 说明 ratio 配得离谱，直接拒配。例：floor=0.02、ratio=5 → 0.12 < 0.88 放行；",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "88f51fa86b2933cb92cf246eda2d501b242a1d2b",
+   "subject": "fix(storage): 收尾存储层审查问题（stats 非 N+1 + 消除 initdb 双通道）",
+   "file": "src/kitchen/storage/recorders.py",
+   "must_contain": "\"\"\"DDL 为 message/snapshot VARCHAR(255)、atype VARCHAR(32)，超长截断——落库绝不能因长文本而炸。\"\"\"",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "0b6643be1145e20189dca7e2e99bcc534c38faa9",
+   "subject": "fix(deploy,A17): 容器实测通过并修复 backup 侧车崩溃",
+   "file": "deploy/docker-compose.yml",
+   "must_contain": "# 2026-11-15 修正：原先内联 `sh -c \"if [ $$((...%%...)) ...]\"` 传给容器后",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "cee6633381d5b5500d7409c289c8e80aa1ba8e44",
+   "subject": "fix(deploy): 补 .dockerignore 与容器入口可运行性（A16）",
+   "file": "deploy/Dockerfile",
+   "must_contain": "# WORKDIR(/app)，不加这一行容器启动会 No module named kitchen。",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "40057a7e6c5e4dacba0e31bd5467daa2a3d4601f",
+   "subject": "fix(deploy): HEALTHCHECK 改用免鉴权 /api/health",
+   "file": "deploy/Dockerfile",
+   "must_contain": "CMD python -c \"import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\\\"KITCHEN_PORT\\\",\\\"8848\\\")}/api/health', timeout=4)\" || exit 1",
+   "note": "修复提交新增的核心行仍在现行代码/文档中"
+  },
+  {
+   "sha": "60d5957241686b4f336782925688cb5ebc4a1bf0",
+   "subject": "revert(web): 两栏高度回滚到最初等高固定值，撤销多轮反复横跳",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": "readings-panel span-8",
+   "must_not_contain": ".lower-pair",
+   "note": "前端改版 1fee28d 已重写两栏布局；锁旧实现类名不回归 + 现行读数面板锚点（语义：不靠固定高度硬拉两栏）"
+  },
+  {
+   "sha": "e12b7d726bb245d27efe5ff15e83f74bcbb4087e",
+   "subject": "fix(web): 两栏按B定稿—grid stretch 自然等高、底边对齐、不固定硬拉",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": ".overview",
+   "must_not_contain": ".lower-pair",
+   "note": "前端改版后旧两栏实现被取代；锁旧类名不回归 + 现行总览栅格锚点"
+  },
+  {
+   "sha": "2b63fdb411b20194310ad455885a3c7dbf50d436",
+   "subject": "fix(web): 关键读数7项末项跨两列填满不留空格 + 两栏按内容对齐不固定拉满",
+   "file": "web/src/views/KpiView.vue",
+   "must_contain": ".readings-panel",
+   "must_not_contain": ":last-child:nth-child(4n + 3)",
+   "note": "前端改版后旧 4n+3 末项跨列规则被取代；锁旧规则不回归 + 现行读数面板锚点"
+  },
+  {
+   "sha": "087c3e0e2b49aa9526cb7e1b33ff42518eef7c23",
+   "subject": "fix(web): 安全带数字恢复大字号 + 精简保护动作/关联工单节点冗余后缀",
+   "file": "web/src/components/SafetyBand.vue",
+   "must_contain": "<div class=\"flow-k\">保护动作</div>",
+   "must_not_contain": "保护动作 · 已执行",
+   "note": "前端改版保留「精简冗余后缀」结论：节点标题只留动作名"
+  },
+  {
+   "sha": "c45c6d3f8d78a4fc91512d410ac7db925682ca80",
+   "subject": "fix(ci): PR 模板关卡清单补 T22 字体缺字检测（阶段B工作线（门禁修复），不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": ".github/pull_request_template.md",
+   "must_contain": "字体缺字检测",
+   "note": "T22 字体缺字检测已列入 PR 模板关卡清单（后续新增关卡后仍保留）"
+  },
+  {
+   "sha": "0c5ea936c3881c1951df248941a1e132bb0070a4",
+   "subject": "docs(paper): E1 补记 560 行首轮参考耗时（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/论文实证清单_2026-12-04.md",
+   "must_contain": "560 行，其中 204 行含哈希链字段",
+   "note": "E1 实证行：明确 560 行记录中 204 行含哈希链字段"
+  },
+  {
+   "sha": "3e396fac25fd552227fb3058e1ba9a401e9c7e7c",
+   "subject": "docs: 复审不符项修正交付说明（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/复审不符项修正_交付说明_2026-12-05.md",
+   "status": "retired",
+   "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show 3e396fac 可追溯原文）"
+  },
+  {
+   "sha": "fc0767d3e5b1485bead1afb32f4df0bd7f944de4",
+   "subject": "docs: 阶段E 交付说明 README 改动行数 5 改为实际 6 行（复审不符项修正工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/阶段E_数字收口_交付说明_2026-12-04.md",
+   "status": "retired",
+   "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show fc0767d3 可追溯原文）"
+  },
+  {
+   "sha": "8a532c5ef84fc508eaf8b3160baa65f7dfd4a17c",
+   "subject": "docs: 修正自决补证交付说明文件计数（自决补证工作线，不改变代码审查台账既有结论，不触碰固件工作线）",
+   "file": "docs/自决补证_交付说明_2026-12-05.md",
+   "status": "retired",
+   "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show 8a532c5e 可追溯原文）"
+  },
+  {
+   "sha": "a4fbdca9f44c49a96f1a8d4aee2e8322ecf49a9d",
+   "subject": "docs(ui): 交付报告补第 6 步复审返修章节（4 P0 + 7 P1 逐项）+ 已知边界章节",
+   "file": "docs/ui-probe/UI改版交付报告_2026-12-04.md",
+   "status": "retired",
+   "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show a4fbdca9 可追溯原文）"
+  },
+  {
+   "sha": "83a812903f36a20be68fcdd5f0a82ad57223168b",
+   "subject": "evidence(ui): 模糊20px用户判定回填（位置可定位/内容不可辨）+ 抹环对照实验修正结论",
+   "file": "docs/ui-probe/UI改版交付报告_2026-12-04.md",
+   "status": "retired",
+   "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show 83a81290 可追溯原文）"
+  }
+ ]
+}

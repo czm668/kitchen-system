@@ -1,0 +1,146 @@
+{
+ "schema": "claim-skip-whitelist-v1",
+ "generated_at": "2026-12-15",
+ "runtime_baseline_skipped": 63,
+ "runtime_baseline_note": "2026-12-15 全量 pytest：2929 passed / 63 skipped / 0 failed；skip 全部为受控资产缺失(33)、素材不在本机(16)、设计口径(11)、平台权限(3) — 均属资产或平台约束，软件侧不可消除。静态站点清单由本文件逐条核验，运行时数仅作对照口径。",
+ "sites": [
+  {
+   "file": "tests/test_agent_text_contract.py",
+   "reason_contains": "非编号文档，不属于双镜像口径",
+   "category": "design-scope",
+   "rationale": "编号文档才要求 03 设计侧双镜像；非编号文档按设计不镜像"
+  },
+  {
+   "file": "tests/test_agent_text_contract.py",
+   "reason_contains": "03 侧无同名镜像",
+   "category": "design-scope",
+   "rationale": "03 设计侧只镜像编号文档，此类文档按设计无镜像"
+  },
+  {
+   "file": "tests/test_backup_sidecar.py",
+   "reason_contains": "需要 POSIX shell 运行真实备份脚本",
+   "category": "platform",
+   "rationale": "Windows 本机无 POSIX shell；CI(Linux) 会真跑"
+  },
+  {
+   "file": "tests/test_deploy_regressions.py",
+   "reason_contains": "需要 Bash 运行部署脚本",
+   "category": "platform",
+   "rationale": "Windows 本机无 Bash；CI(Linux) 会真跑"
+  },
+  {
+   "file": "tests/test_miniapp_contracts.py",
+   "reason_contains": "Node.js 不可用",
+   "category": "platform",
+   "rationale": "Node.js 不在 PATH 时跳过；本机/CI 已装 Node 时该分支不触发"
+  },
+  {
+   "file": "tests/test_mqtt_link.py",
+   "reason_contains": "amqtt/paho 未安装",
+   "category": "platform",
+   "rationale": "可选依赖组 mqtt 未装时跳过真 broker 冒烟，Inproc 覆盖不受影响"
+  },
+  {
+   "file": "tests/test_paper_figures.py",
+   "reason_contains": "训练/实验/BOM 素材不在本机",
+   "category": "asset-absent",
+   "rationale": "训练日志/实验 CSV/BOM 属外置大素材（datasets/runs 被 gitignore），不随仓库发布"
+  },
+  {
+   "file": "tests/test_paper_figures.py",
+   "reason_contains": "当前活性 manifest 提供了 PR 图",
+   "category": "asset-absent",
+   "rationale": "活性 manifest 自带 PR 图时无需本地重绘，依赖外置素材状态"
+  },
+  {
+   "file": "tests/test_paper_figures.py",
+   "reason_contains": "尚未执行 --bench",
+   "category": "asset-absent",
+   "rationale": "--bench 基准素材需外部先跑才存在"
+  },
+  {
+   "file": "tests/test_production_firmware_probe.py",
+   "reason_contains": "native C++ compiler unavailable",
+   "category": "platform",
+   "rationale": "本机无 g++ 时无法编译固件探针"
+  },
+  {
+   "file": "tests/test_space_budget.py",
+   "reason_contains": "junction behavior is Windows-specific",
+   "category": "platform",
+   "rationale": "目录联接点行为仅 Windows 可测"
+  },
+  {
+   "file": "tests/test_space_budget.py",
+   "reason_contains": "junction creation unavailable",
+   "category": "platform",
+   "rationale": "当前账户无权限创建目录联接点时跳过"
+  },
+  {
+   "file": "tests/test_vision_assets.py",
+   "reason_contains": "目录联接点仅适用于 Windows",
+   "category": "platform",
+   "rationale": "非 Windows 平台没有目录联接点"
+  },
+  {
+   "file": "tests/test_vision_assets.py",
+   "reason_contains": "当前 Windows 环境不允许创建目录联接点",
+   "category": "platform",
+   "rationale": "Windows 无创建联接点权限"
+  },
+  {
+   "file": "tests/test_vision_assets.py",
+   "reason_contains": "clean val 尚未从受控分块包导入",
+   "category": "asset-absent",
+   "rationale": "clean-val 受控分块包未导入本机（需 KITCHEN_VISION_PACKAGE_DIR / KITCHEN_VISION_DATASET_ROOT）"
+  },
+  {
+   "file": "tests/test_vision_assets.py",
+   "reason_contains": "当前平台不允许创建符号链接",
+   "category": "platform",
+   "rationale": "当前账户无符号链接权限（WinError 1314）"
+  },
+  {
+   "file": "tests/test_vision_model_report.py",
+   "reason_contains": "var/train.log 未随代码发布",
+   "category": "asset-absent",
+   "rationale": "var/train.log 被 gitignore，训练日志不随代码发布"
+  },
+  {
+   "file": "tests/test_vision_phone_oversample.py",
+   "reason_contains": "当前平台不允许创建硬链接",
+   "category": "platform",
+   "rationale": "当前账户无硬链接权限"
+  },
+  {
+   "file": "tests/test_vision_phone_oversample.py",
+   "reason_contains": "当前平台不允许创建符号链接：",
+   "category": "platform",
+   "rationale": "当前账户无符号链接权限（WinError 1314）"
+  },
+  {
+   "file": "tests/test_vision_phone_oversample.py",
+   "reason_contains": "当前平台不允许创建目录符号链接：",
+   "category": "platform",
+   "rationale": "当前账户无目录符号链接权限"
+  },
+  {
+   "file": "tests/test_vision_phone_oversample.py",
+   "reason_contains": "目录联接点仅验证 Windows",
+   "category": "platform",
+   "rationale": "skipif 非 Windows 跳过"
+  },
+  {
+   "file": "tests/test_vision_repro.py",
+   "reason_contains": "活性 manifest 为 pending",
+   "category": "asset-absent",
+   "rationale": "活性模型 manifest 未定版时无基线指标可复算"
+  },
+  {
+   "file": "tests/test_vision_repro.py",
+   "reason_contains": "clean-val 受控资产未配置",
+   "category": "asset-absent",
+   "rationale": "受控资产包不在本机（需 KITCHEN_VISION_PACKAGE_DIR / KITCHEN_VISION_DATASET_ROOT）"
+  }
+ ]
+}
