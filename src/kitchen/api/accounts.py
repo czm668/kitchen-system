@@ -45,6 +45,15 @@ _DEFAULT_ROWS: tuple[tuple[str, str, str], ...] = (
     ("guest", "viewer", "只读观察员"),
 )
 
+#: 演示默认账号共用的盐。四个账号口令与盐完全相同，摘要必然相同。
+_DEFAULT_SALT = "kitchen-demo-salt"
+
+#: 演示默认口令的 PBKDF2-HMAC-SHA256（200000 轮）摘要常量。
+#: 四个默认账号启动时若各算一次要 4×100ms；口令与盐都是公开常量、算法参数
+#: 未变，提前算好只是省掉重复的确定性推导，校验路径仍走 `check_password`。
+#: 单测会重新推导并比对这个常量，防止有人改了迭代轮数却忘记同步。
+_DEFAULT_DIGEST = "b073feade38ea4d4e4ce075fad7ec43b8018a2f811152e58f856ae22d82a5b0c"
+
 
 @dataclass(frozen=True)
 class Account:
@@ -93,12 +102,17 @@ class AccountStore:
                     raise RuntimeError("生产账号配置无效，拒绝回落演示账号") from exc
                 log.error("KITCHEN_ACCOUNTS 解析失败，回落默认账号：%s", exc)
         password = os.environ.get("KITCHEN_ADMIN_PASSWORD", "") or DEFAULT_PASSWORD
-        salt = "kitchen-demo-salt"
+        salt = _DEFAULT_SALT
+        if password == DEFAULT_PASSWORD:
+            digest = _DEFAULT_DIGEST
+        else:
+            # 自定义口令：四个账号同口令同盐，推导一次即可复用（行为等价）。
+            digest = self.signer.digest_password(password, salt)
         for subject, role, display in _DEFAULT_ROWS:
             # 覆盖时必须覆盖全部内置账号；只改 admin 会留下三个公开口令入口。
             self.accounts[subject] = Account(
                 subject=subject, role=role, display=display, salt=salt,
-                digest=self.signer.digest_password(password, salt),
+                digest=digest,
             )
         if password == DEFAULT_PASSWORD:
             log.warning(

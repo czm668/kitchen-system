@@ -82,13 +82,38 @@ def _mask(value: Any) -> Any:
 
 
 # ------------------------------------------------------------ 哈希链
+def _all_string_keys(value: Any) -> bool:
+    """递归检查所有 dict 键是否都是字符串（JSON 往返不会改变键的情况下）。"""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, nested in item.items():
+                if not isinstance(key, str):
+                    return False
+                if isinstance(nested, (dict, list, tuple)):
+                    stack.append(nested)
+        elif isinstance(item, (list, tuple)):
+            for nested in item:
+                if isinstance(nested, (dict, list, tuple)):
+                    stack.append(nested)
+    return True
+
+
 def _canonical(row: dict[str, Any]) -> str:
     """把一行记录规范化成**唯一**的字节串。
 
-    先 JSON 往返一次再序列化：内存里的 tuple / 浮点与磁盘上读回来的形态必须
-    完全一致，否则校验侧重算的摘要会与写入侧不同——链会自己判自己篡改。
+    内存里的 tuple / 浮点与磁盘上读回来的形态必须完全一致，否则校验侧重算的
+    摘要会与写入侧不同——链会自己判自己篡改。历史上这里先 `json.loads(
+    json.dumps(row))` 再序列化一次，每行要跑两遍编码 + 一遍解码；审计行由
+    JSON 原生类型构成时 `json.dumps` 本身就会把 tuple 输出为数组、把浮点写成
+    同一格式，单次序列化结果完全相同。只有出现非字符串键（如 int 键，排序
+    语义会变）时才走原来的往返路径。
     `sort_keys` 保证键序无关，`separators` 去掉多余空白。
     """
+    if _all_string_keys(row):
+        return json.dumps(row, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"))
     normalized = json.loads(json.dumps(row, ensure_ascii=False))
     return json.dumps(normalized, ensure_ascii=False, sort_keys=True,
                       separators=(",", ":"))

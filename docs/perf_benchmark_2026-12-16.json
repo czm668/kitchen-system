@@ -1,0 +1,107 @@
+{
+  "generated_at": "2026-12-16T03:25:43+00:00",
+  "python": "3.11.9",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "baseline_ref": "6c740a8",
+  "sqlseed": {
+    "cold_parse_all_tables_ms": 5.1391,
+    "cold_first_call_ms": 5.7512,
+    "warm_read_table_ms": 0.0442,
+    "warm_read_table_us": 44.25,
+    "samples": {
+      "cold": 5,
+      "warm": 300
+    },
+    "baseline": {
+      "cold_parse_all_tables_ms": 5.9884,
+      "read_table_each_call_ms": 5.9239
+    },
+    "speedup": {
+      "cold_parse_all_tables": 1.17,
+      "warm_read_table": 133.87
+    }
+  },
+  "qr": {
+    "encode_unique_30_ms_each": 4.8162,
+    "encode_repeat_ms_each": 0.0006,
+    "encode_repeat_us_each": 0.6,
+    "to_png_repeat_us_each": 2.5,
+    "samples": {
+      "unique_rounds": 5,
+      "repeat": 2000,
+      "png_repeat": 1000
+    },
+    "baseline": {
+      "encode_unique_30_ms_each": 8.5286,
+      "encode_repeat_ms_each": 8.3546,
+      "to_png_repeat_ms_each": 2.1527
+    },
+    "speedup": {
+      "encode_unique": 1.77,
+      "encode_repeat": 13924.3,
+      "to_png_repeat": 861.1
+    }
+  },
+  "audit_verify": {
+    "rows": 500,
+    "verify_ms": 4.3383,
+    "samples": 30,
+    "baseline": {
+      "verify_ms": 6.7036
+    },
+    "speedup": 1.55
+  },
+  "startup": {
+    "accounts_pbkdf2_x4_ms": 403.98,
+    "accounts_pbkdf2_x1_ms": 100.9,
+    "accounts_constant_ms": 0.2441,
+    "state_plus_server_ms": 9.8026,
+    "state_plus_server_samples": 5
+  },
+  "api_get": {
+    "/api/overview": {
+      "ms_each": 0.0705,
+      "samples_per_round": 100
+    },
+    "/api/kpi": {
+      "ms_each": 0.0338,
+      "samples_per_round": 100
+    },
+    "/api/tickets": {
+      "ms_each": 0.0205,
+      "samples_per_round": 100
+    },
+    "/api/orders": {
+      "ms_each": 0.0355,
+      "samples_per_round": 100
+    },
+    "/api/batches": {
+      "ms_each": 0.3541,
+      "samples_per_round": 100
+    },
+    "/api/telemetry?points=60": {
+      "ms_each": 0.0168,
+      "samples_per_round": 100
+    },
+    "/api/audit": {
+      "ms_each": 0.0248,
+      "samples_per_round": 100
+    },
+    "/api/params": {
+      "ms_each": 0.0443,
+      "samples_per_round": 100
+    }
+  },
+  "login": {
+    "login_ms": 101.33,
+    "note": "PBKDF2 200000 轮校验，安全成本；不随优化降低轮数"
+  },
+  "server_cold_start": {
+    "runs_ms": [
+      705.6,
+      734.3
+    ],
+    "median_ms": 719.9,
+    "note": "冷启动含 Python 解释器与模块导入时间，进程内部分优化只占总耗时一部分"
+  }
+}

@@ -54,8 +54,10 @@ MySQL 语义下逐项求值时，时间单位一出现结果就升级为 DATETIM
 from __future__ import annotations
 
 import calendar
+import os
 import re
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 __all__ = [
@@ -72,6 +74,9 @@ def strip_comments(sql_text: str) -> str:
     """去掉 `--` 行注释，**保留引号内的内容**。"""
     out: list[str] = []
     for line in sql_text.splitlines():
+        if "--" not in line:                    # 绝大多数行没有注释，省掉逐字符扫描
+            out.append(line)
+            continue
         in_quote = False
         cut = len(line)
         for index, char in enumerate(line):
@@ -203,12 +208,22 @@ def cell_value(cell: str, *, today: date | None = None):
     相对表达式含时间单位时返回 `YYYY-MM-DD HH:MM:SS`，`parse_datetime()` 可直接吃。
     """
     text = cell.strip()
-    if text.upper() == "NULL":
+    if not text:
+        return text
+    first = text[0]
+    if first == "'" and len(text) >= 2 and text.endswith("'"):
+        # SQL 的字符串字面量用 `''` 表示单引号本身；MySQL 执行种子后存的是
+        # 单引号，端侧解析器若原样保留双写就会与库内值不一致。
+        return text[1:-1].replace("''", "'")
+    upper = text.upper()
+    if upper == "NULL":
         return None
-    if len(text) >= 2 and text.startswith("'") and text.endswith("'"):
-        return text[1:-1]
-    match = _RELATIVE_DATE_RE.match(text)
-    if match:
+    if (first in "Cc") and upper.startswith("CURDATE"):
+        match = _RELATIVE_DATE_RE.match(text)
+        if not match:
+            # 形似 CURDATE 但不合法（如链式顺序错误）：保持原字符串由调用方
+            # 按既有规则处理，而不是静默当成日期。
+            return text
         anchor = today or date.today()
         value = _apply_relative_terms(anchor, match.group("terms"))
         if isinstance(value, datetime):
@@ -217,44 +232,93 @@ def cell_value(cell: str, *, today: date | None = None):
     return text
 
 
-def read_inserts(
-    path: str | Path, *, today: date | None = None
-) -> dict[str, list[dict[str, object]]]:
-    """整份种子 → `{表名: [ {列名: 值}, ... ]}`。
+def _parse_raw(text: str) -> dict[str, tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]]:
+    """把整份种子拆成 `{表: (列名, 原始单元格行)}`，不做任何值转换。
 
-    同一张表有多条 `INSERT` 时按出现顺序拼接（种子里目前没有，但支持）。
-    `today` 是相对日期的求值基准，整份文件**共用同一个基准**，避免跨午夜
-    解析时前一张表算昨天、后一张表算今天。
+    返回不可变元组，供 `lru_cache` 缓存；相对日期与 `NULL` 等值转换在
+    `_resolved_tables` 里按 `today` 求值。这样 21 张表的同一份文件只扫描一次。
     """
-    anchor = today or date.today()
-    text = Path(path).read_text(encoding="utf-8")
     clean = strip_comments(text)
     pattern = re.compile(
         r"INSERT\s+(?:IGNORE\s+)?INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*(.*?);",
         re.IGNORECASE | re.DOTALL,
     )
-    out: dict[str, list[dict[str, object]]] = {}
+    out: dict[str, tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]] = {}
     for match in pattern.finditer(clean):
         table = match.group(1)
-        columns = [item.strip() for item in match.group(2).split(",") if item.strip()]
-        bucket = out.setdefault(table, [])
+        columns = tuple(item.strip() for item in match.group(2).split(",") if item.strip())
+        raw_rows: list[tuple[str, ...]] = []
         for row in split_rows(match.group(3)):
-            values = cells(row)
+            values = tuple(cells(row))
             if len(values) != len(columns):
                 raise SeedError(
                     f"{table} 列数不匹配（{len(values)} != {len(columns)}）：{row[:80]}"
                 )
-            bucket.append({
-                name: cell_value(value, today=anchor)
-                for name, value in zip(columns, values)
-            })
+            raw_rows.append(values)
+        # 同表多条 INSERT 按出现顺序拼接（种子里没有，但保持既有语义）。
+        if table in out:
+            old_cols, old_rows = out[table]
+            if old_cols != columns:
+                raise SeedError(f"{table} 多条 INSERT 的列不一致")
+            raw_rows = [*old_rows, *raw_rows]
+        out[table] = (columns, tuple(raw_rows))
     return out
+
+
+@lru_cache(maxsize=16)
+def _cached_raw(path_str: str, mtime_ns: int, size: int):
+    return _parse_raw(Path(path_str).read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=16)
+def _cached_tables(path_str: str, mtime_ns: int, size: int, anchor_iso: str):
+    """按（路径、mtime、大小、求值日）缓存**已求值**的整份表。
+
+    返回 `{表: tuple[(列, 值元组), ...]}`；调用方每次取到新的 dict，避免不同
+    repository 之间通过共享可变对象互相污染。
+    """
+    raw = _cached_raw(path_str, mtime_ns, size)
+    anchor = date.fromisoformat(anchor_iso)
+    resolved: dict[str, tuple[tuple[tuple[str, object], ...], ...]] = {}
+    for table, (columns, rows) in raw.items():
+        resolved[table] = tuple(
+            tuple((name, cell_value(value, today=anchor)) for name, value in zip(columns, row))
+            for row in rows
+        )
+    return resolved
+
+
+def _load_tables(path: str | Path, *, today: date | None = None):
+    # 不用 Path.resolve()：Windows 上它每次约 200µs，而缓存命中路径本该只有
+    # 几十微秒；os.path.abspath 只做字符串规范化，足够做缓存键（同一进程内
+    # 相对路径的 cwd 不会变，跨进程也不共享本缓存）。
+    seed_key = os.path.abspath(os.fspath(path))
+    stat = os.stat(seed_key)
+    anchor = today or date.today()
+    return _cached_tables(seed_key, stat.st_mtime_ns, stat.st_size, anchor.isoformat())
+
+
+def read_inserts(
+    path: str | Path, *, today: date | None = None
+) -> dict[str, list[dict[str, object]]]:
+    """整份种子 → `{表名: [ {列名: 值}, ... ]}`。
+
+    解析与相对日期求值按（路径、mtime、大小、today）缓存；每次返回全新的
+    dict 列表，调用方可自由修改而不会污染缓存。同表多条 INSERT 按出现
+    顺序拼接。
+    """
+    tables = _load_tables(path, today=today)
+    return {
+        table: [dict(items) for items in rows]
+        for table, rows in tables.items()
+    }
 
 
 def read_table(
     path: str | Path, table: str, *, today: date | None = None
 ) -> list[dict[str, object]]:
-    rows = read_inserts(path, today=today).get(table)
+    tables = _load_tables(path, today=today)
+    rows = tables.get(table)
     if rows is None:
         raise SeedError(f"种子 {Path(path).name} 里没有 {table} 的 INSERT")
-    return rows
+    return [dict(items) for items in rows]
