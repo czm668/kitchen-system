@@ -151,7 +151,7 @@ def test_关键表单名称触摸尺寸与真实交接口径():
     assert "min-width: 32px; min-height: 32px" in recipes
     assert "gap: 8px" in recipes
     assert "color: var(--ok-ink)" in ai
-    assert "未创建任务、未通知值班人员、未写审计" in ai
+    assert "此指引不创建任务、不发送通知、不写审计" in ai
     assert "页面未找到" in app and "notFound" in app
     assert '<div v-if="needsHuman" class="confirm">' in ai
     assert 'v-if="needsHuman && !handoff"' not in ai

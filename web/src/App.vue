@@ -333,8 +333,6 @@ function onHashChange() {
 }
 
 function onBeforeUnload(event) {
-  // 打一个「这是刷新/关闭」标记，供下次加载判断（比 navigation.type 更可靠）。
-  try { localStorage.setItem('kitchen.reloading', '1') } catch { /* ignore */ }
   if (hasDirtyDraft()) {
     event.preventDefault()
     event.returnValue = ''
@@ -406,17 +404,17 @@ onMounted(async () => {
     booting.value = false
   }
   if (auth.session) {
-    // 只有「真正刷新」才恢复到上次页；正常点击/页内导航绝不回退。
     try {
-      const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0]
-      const flagged = localStorage.getItem('kitchen.reloading') === '1'
-      localStorage.removeItem('kitchen.reloading')
-      const isReload = flagged || (nav && nav.type === 'reload')
       const last = localStorage.getItem('kitchen.lastRoute')
       if (!window.location.hash) {
-        go(DEFAULT_ROUTE.path)
-      } else if (isReload && last && last.startsWith('#/') && window.location.hash !== last) {
-        go(last)
+        // 地址栏没有路由（嵌入式预览刷新可能清掉 hash）才回退到上次页面；
+        // 地址栏已带 hash（深链/同事发来的链接）一律以它为准——旧实现用
+        // beforeunload 标记判断「刷新」，结果任何同标签页导航都被当成刷新，
+        // 深链会被旧 lastRoute 劫持到别的页面。
+        const target = last && last.startsWith('#/')
+          && ROUTES.some((item) => item.path === last.split('?')[0])
+          ? last : DEFAULT_ROUTE.path
+        go(target)
       } else {
         localStorage.setItem('kitchen.lastRoute', window.location.hash)
       }
@@ -527,10 +525,10 @@ watch(signedIn, (signed) => {
     <div class="main">
       <header class="topbar">
         <div class="title">
-          <span class="route-index" aria-hidden="true">{{ routeIndex }}</span>
+          <span class="route-index" aria-hidden="true">{{ notFound ? '—' : routeIndex }}</span>
           <div class="title-text">
-            <h1>{{ active.label }}</h1>
-            <p class="title-desc">{{ active.desc }}</p>
+            <h1>{{ notFound ? '页面未找到' : active.label }}</h1>
+            <p class="title-desc">{{ notFound ? '当前地址不在系统路由表中' : active.desc }}</p>
           </div>
           <span v-if="guardText" class="topbar-alert" role="alert">
             <span class="dot pulse" aria-hidden="true"></span>保护已触发：{{ guardText }}
@@ -541,10 +539,10 @@ watch(signedIn, (signed) => {
           <!-- 窄屏：顶栏收敛为 1 个全局可信度词 + 1 个用户菜单按钮（主题切换收进菜单） -->
           <template v-if="isNarrow">
             <CredibilityDot class="cred-word" :state="credibilityState" :text="credibilityWord" :hint="credibilityHint" />
-            <button class="user-menu-btn" type="button"
-                    :aria-expanded="userMenuOpen" aria-label="用户菜单"
+            <button class="user-menu-btn" type="button" title="账号与主题"
+                    :aria-expanded="userMenuOpen" aria-label="账号与主题菜单"
                     @click="userMenuOpen = !userMenuOpen; drawerOpen = false">
-              <Icon name="gantt" :size="20" />
+              <Icon name="user" :size="20" />
             </button>
           </template>
           <!-- 桌面：时钟 + 降级标记 + 主题按钮 + 用户/退出 -->

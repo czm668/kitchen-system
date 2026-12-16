@@ -799,3 +799,22 @@ class TestDemoAndAudit:
         assert rows
         assert all(row["seq"] > first - 1 for row in rows)
         assert rows[-1]["seq"] == state.event_seq
+
+
+
+class TestRecipeVersionValidation:
+    def test_空配料名不能保存为新版本(self, server, admin):
+        status, payload = call(server, "POST", "/api/recipes/3/versions",
+                               session=admin,
+                               items=[{"ingredient": "  ", "weight_g": 100}],
+                               steps=[])
+        assert status == 400
+        assert "缺名称" in payload.get("detail", "")
+
+    def test_零克重不能保存为新版本(self, server, admin):
+        status, payload = call(server, "POST", "/api/recipes/3/versions",
+                               session=admin,
+                               items=[{"ingredient": "土豆", "weight_g": 0}],
+                               steps=[])
+        assert status == 400
+        assert "克重必须大于 0" in payload.get("detail", "")

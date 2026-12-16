@@ -308,9 +308,9 @@ onUnmounted(() => {
           <div class="line actions">
             <button v-if="canUndo" class="btn" :disabled="busy" @click="undo">撤回（{{ rollbackLeft }}s）</button>
             <button class="btn ghost" @click="evidenceOpen = !evidenceOpen">{{ evidenceOpen ? '收起依据' : '展开依据' }} {{ frontline.evidence_count }} 条</button>
-            <button class="btn ghost" @click="handoff = true">转人工</button>
+            <button class="btn ghost" @click="handoff = !handoff" :aria-expanded="handoff">人工介入指引</button>
           </div>
-          <p v-if="handoff" class="handoff" role="status">仅本地标记：未创建任务、未通知值班人员、未写审计。请立即用对讲机或电话联系值班组长。</p>
+          <p v-if="handoff" class="handoff" role="status">本页不会自动通知值班人员：请立即用对讲机或电话联系值班组长，再到「工单中心」补一张人工工单留痕。此指引不创建任务、不发送通知、不写审计。</p>
           <div v-if="needsHuman" class="confirm">
             <label class="checkbox-control"><input v-model="manualConfirmed" type="checkbox" /> 我已核对依据</label>
             <button class="btn" :disabled="!manualConfirmed || !canConfirm || busy" @click="confirmT2">确认执行 T2</button>

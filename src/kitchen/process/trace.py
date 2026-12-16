@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -118,6 +119,41 @@ def _qualification_token_valid(value: object) -> bool:
     if isinstance(parsed, list):
         return bool(parsed) and all(_qualification_token_valid(item) for item in parsed)
     return False
+
+
+def supplier_qualifications(value: object) -> list[str]:
+    """供应商资质统一成去重字符串列表。
+
+    种子与数据库把资质存成 JSON 数组文本（`'["营业执照"]'`），而管理端保存、
+    配置日志重放得到的是 list。两种来源在读写之间必须归一：否则 `/api/batches`
+    把字符串交给前端，前端按数组 `.join()` 会直接崩掉整页；而 TraceView 仍需
+    返回 JSON 文本，供小程序 `JSON.parse` 与历史契约使用。
+    """
+    if isinstance(value, (list, tuple)):
+        items: list[str] = []
+        for entry in value:
+            text = str(entry).strip()
+            if text and text not in items:
+                items.append(text)
+        return items
+    text = str(value or "").strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, str):
+        return supplier_qualifications(parsed)
+    if isinstance(parsed, list):
+        return supplier_qualifications(parsed)
+    return [part.strip() for part in re.split(r"[,，]", text) if part.strip()]
+
+
+def supplier_qualifications_text(value: object) -> str | None:
+    """TraceView 对外口径：始终是 JSON 数组文本（没有则 None）。"""
+    items = supplier_qualifications(value)
+    return json.dumps(items, ensure_ascii=False) if items else None
 
 
 def _supplier_qualifications_valid(value: object) -> bool:
@@ -265,7 +301,7 @@ class TraceService:
             expire_at=expire_at,
             supplier=supplier,
             license_no=license_no,
-            qualifications=str(qualifications) if qualifications else None,
+            qualifications=supplier_qualifications_text(qualifications),
             inspection=dict(payload) if isinstance(payload, dict) else {},
             qr_url=self.label_url(code_key),
             dish_id=dish_id_value,

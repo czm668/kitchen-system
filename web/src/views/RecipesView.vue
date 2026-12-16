@@ -199,17 +199,32 @@ async function saveVersion() {
   const submittedItems = draft.value.items.map((row) => ({ ...row }))
   const submittedSteps = draft.value.steps.map((row) => ({ ...row }))
   const itemPayloads = []
-  const items = draft.value.items.flatMap((item, index) => {
-    if (!String(item.ingredient || '').trim() && !(Number(item.weight_g) > 0)) return []
+  const items = []
+  for (const [index, item] of draft.value.items.entries()) {
+    const ingredient = String(item.ingredient || '').trim()
+    const rawWeight = item.weight_g
+    const weight = Number(rawWeight)
+    const hasWeight = rawWeight !== null && rawWeight !== undefined
+      && String(rawWeight).trim() !== '' && Number.isFinite(weight)
+    // 整行空白才跳过；只填名称或只填克重都是半成品，必须报错而不是悄悄丢弃。
+    if (!ingredient && !hasWeight) continue
+    if (!ingredient) {
+      toastError(new Error(`第 ${index + 1} 条配料缺名称：配料名与克重必须同时填写`), '无法保存')
+      return
+    }
+    if (!hasWeight || weight <= 0) {
+      toastError(new Error(`第 ${index + 1} 条配料「${ingredient}」克重必须大于 0`), '无法保存')
+      return
+    }
     const body = {
-      ingredient: String(item.ingredient || '').trim(),
-      weight_g: Number(item.weight_g) || 0,
+      ingredient,
+      weight_g: weight,
       tolerance_pct: Number(item.tolerance_pct) || 5,
-      sort_no: itemPayloads.length + 1,
+      sort_no: items.length + 1,
     }
     itemPayloads.push({ index, body })
-    return [body]
-  })
+    items.push(body)
+  }
   if (!items.length) {
     toastError(new Error('至少要有一条配料（名称 + 克重），否则称重核验无从谈起'), '无法保存')
     return
@@ -553,11 +568,12 @@ onMounted(load)
 
             <div class="actions">
               <span class="tiny muted">
-                保存生成 <strong>v{{ nextVersion }}</strong>
+                保存后生成 <strong>v{{ nextVersion }}</strong>
                 <InfoHint text="旧版本对已在做的订单继续生效。" label="版本说明" />
               </span>
               <span class="spacer"></span>
-              <button class="btn sm" type="button" @click="resetDraft" :disabled="saving">
+              <button class="btn sm" type="button" @click="resetDraft" :disabled="saving"
+                      title="放弃未保存的修改，恢复到已保存版本（不删除历史版本）">
                 还原
               </button>
               <button

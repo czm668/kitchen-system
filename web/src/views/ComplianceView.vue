@@ -110,6 +110,20 @@ function nowLocal() {
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+/** 供应商资质在接口里现在是数组；旧数据/外部来源可能是 JSON 文本或逗号串。
+ *  统一成字符串数组，避免表格 `.join()` 遇到字符串直接抛 TypeError（整页白屏）。 */
+function qualificationList(value) {
+  const raw = Array.isArray(value) ? value : (value && typeof value === 'object' && 'qualifications' in value ? value.qualifications : value)
+  if (Array.isArray(raw)) return raw.map((q) => String(q).trim()).filter(Boolean)
+  const text = String(raw ?? '').trim()
+  if (!text) return []
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed.map((q) => String(q).trim()).filter(Boolean)
+    if (typeof parsed === 'string') return qualificationList(parsed)
+  } catch { /* 非 JSON：按逗号拆 */ }
+  return text.split(/[,，]/).map((q) => q.trim()).filter(Boolean)
+}
 function blankSupplier() {
   return { id: null, name: '', license_no: '', contact: '',
            qualifications: [], state: 'active' }
@@ -256,8 +270,10 @@ async function scan() {
       station_id: scanStation.value ? Number(scanStation.value) : null,
     })
     scanResult.value = data
-    if (data.ok) toastOk(`${data.name || '—'}：${data.detail}`)
-    else toastWarn(`${data.name || '—'}：${data.detail}`)
+    // detail 本身就带「拒绝 张三(E001)：今日未晨检」的完整结论，不再拼角色名前缀，
+    // 也不重复「拒绝」二字（空 name 时曾渲染成「—：拒绝 …」）。
+    if (data.ok) toastOk(data.detail || '准入通过')
+    else toastWarn(data.detail || '准入被拒绝')
     await load()
   } catch (err) {
     toastError(err, '刷卡自检失败')
@@ -267,7 +283,7 @@ async function scan() {
 }
 
 function editSupplier(row) {
-  supplierDraft.value = { ...row, qualifications: [...(row.qualifications || [])] }
+  supplierDraft.value = { ...row, qualifications: qualificationList(row) }
   traceDraft.value = null; batchDraft.value = null; ingredientDraft.value = null
 }
 function editBatch(row) {
@@ -289,9 +305,7 @@ function editIngredient(row) {
 async function saveSupplier() {
   const d = supplierDraft.value
   if (!d) return
-  const quals = Array.isArray(d.qualifications)
-    ? d.qualifications
-    : String(d.qualifications || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+  const quals = qualificationList(d)
   savingTrace.value = true
   try {
     await api.post('/api/trace/suppliers', { ...d, qualifications: quals })
@@ -486,7 +500,7 @@ onBeforeUnmount(() => scope.invalidate())
               {{ scanning ? '检查中…' : '模拟刷卡' }}
             </button>
             <span v-if="scanResult" class="scan-out small" :class="scanResult.ok ? 'ok-text' : 'danger-text'">
-              {{ scanResult.ok ? '通过' : '拒绝' }} · {{ scanResult.detail }}
+              {{ scanResult.detail || (scanResult.ok ? '准入通过' : '拒绝') }}
               <span v-if="scanResult.needs_morning_check" class="tag warn">需晨检</span>
             </span>
           </div>
@@ -775,7 +789,7 @@ onBeforeUnmount(() => scope.invalidate())
                   <td data-label="名称" class="small">{{ row.name }}</td>
                   <td data-label="许可证" class="mono small">{{ row.license_no || '—' }}</td>
                   <td data-label="联系人" class="small">{{ row.contact || '—' }}</td>
-                  <td data-label="资质" class="tiny muted">{{ (row.qualifications || []).join('、') || '—' }}</td>
+                  <td data-label="资质" class="tiny muted">{{ qualificationList(row).join('、') || '—' }}</td>
                   <td data-label="操作" v-if="writable"><button class="linkbtn" @click="editSupplier(row)">编辑</button></td>
                 </tr>
                 <tr v-if="!suppliers.length"><td colspan="5" class="empty">暂无供应商</td></tr>

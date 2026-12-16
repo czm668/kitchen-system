@@ -50,6 +50,7 @@ const busy = ref('')
 const bulkBusy = ref(false)
 const closeTarget = ref(null)
 const closeNote = ref('')
+const bulkOpen = ref(false)
 
 const SOURCE_LABEL = {
   sensor: '传感器故障',
@@ -148,28 +149,40 @@ function closable(row) {
 
 /* 批量关单：只关「可关闭」的未闭环工单（数字 id / rule-N）。
    复消类 dis-/rw- 的闭环是重新消毒达标，绝不在批量里跳过复消——那是合规红线。
-   逐张复用单关接口；成功/失败如实计数，不假装全成功。 */
-const BULK_CLOSE_NOTE = '批量关单 · 调试演示'
+   逐张复用单关接口；处置说明由操作者当场填写（同一句写入每张工单与审计），
+   不再写死「调试演示」；用站内确认框 + 输入确认词，替掉原生 window.confirm。 */
 const closeableCount = computed(
   () => tickets.value.filter((row) => row.state !== 'closed' && closable(row)).length)
+const bulkTargets = computed(
+  () => tickets.value.filter((row) => row.state !== 'closed' && closable(row)))
 
-async function closeAll() {
-  const targets = tickets.value.filter((row) => row.state !== 'closed' && closable(row))
-  if (!targets.length) return
-  const tip = `将关闭 ${targets.length} 张未闭环工单（复消类不在内），处置说明统一记为「${BULK_CLOSE_NOTE}」。确定？`
-  if (!window.confirm(tip)) return
+function openBulkClose() {
+  if (!bulkTargets.value.length) return
+  closeNote.value = ''
+  recentNotes.value = readCloseNotes().slice(0, CLOSE_NOTE_CHIPS)
+  bulkOpen.value = true
+}
+
+async function confirmBulkClose() {
+  const targets = bulkTargets.value.slice()
+  if (!targets.length || bulkBusy.value) return
+  const note = closeNote.value.trim()
+  if (!note) { toastWarn('请填写处置说明后再批量关单'); return }
   bulkBusy.value = true
   let done = 0
   const failed = []
   for (const row of targets) {
     try {
-      await api.post(`/api/tickets/${row.id}/close`, { note: BULK_CLOSE_NOTE })
+      await api.post(`/api/tickets/${row.id}/close`, { note })
       done += 1
     } catch (err) {
       failed.push(`#${row.id} ${err?.message || '失败'}`)
     }
   }
   bulkBusy.value = false
+  bulkOpen.value = false
+  closeNote.value = ''
+  if (done) recentNotes.value = pushCloseNote(note).slice(0, CLOSE_NOTE_CHIPS)
   await load()
   if (failed.length) {
     toastWarn(`批量关单：成功 ${done} 张，失败 ${failed.length} 张（${failed.slice(0, 3).join('；')}）`)
@@ -338,7 +351,7 @@ onMounted(load)
       </details>
       <span class="spacer"></span>
       <button v-if="writable && closeableCount" class="btn sm" type="button"
-              :disabled="bulkBusy || loading" @click="closeAll">
+              :disabled="bulkBusy || loading" @click="openBulkClose">
         {{ bulkBusy ? '关单中…' : `全部关单（${closeableCount}）` }}
       </button>
       <button class="btn ghost sm" type="button" @click="load" :disabled="loading">
@@ -471,6 +484,34 @@ onMounted(load)
           <textarea
             id="ticket-close-note" v-model="closeNote" class="input"
             rows="3" placeholder="例：更换 DS18B20 探头后恢复"
+          ></textarea>
+        </div>
+      </template>
+    </ConfirmDialog>
+
+    <ConfirmDialog
+      :open="bulkOpen"
+      title="批量关闭工单"
+      :target="`${bulkTargets.length} 张未闭环工单（复消类不在内）`"
+      phrase="批量关单"
+      description="逐张复用单关接口，同一句处置说明写入每张工单的备注与审计；他人接单处置的工单可能因复核冲突被拒绝，成功/失败如实计数，不假装全成功。复消类须重新消毒达标后自动闭环，不在此范围。"
+      confirm-text="确认批量关单"
+      :busy="bulkBusy"
+      @confirm="confirmBulkClose"
+      @cancel="bulkOpen = false"
+    >
+      <template #extra>
+        <div class="field">
+          <label for="ticket-bulk-note">处置说明（必填，会写进每张工单备注与审计）</label>
+          <div v-if="recentNotes.length" class="chips" role="group" aria-label="快捷处置说明">
+            <button
+              v-for="note in recentNotes" :key="note" type="button" class="chip"
+              :disabled="bulkBusy" @click="closeNote = note"
+            >{{ note }}</button>
+          </div>
+          <textarea
+            id="ticket-bulk-note" v-model="closeNote" class="input"
+            rows="3" placeholder="例：统一现场已处置并登记交接"
           ></textarea>
         </div>
       </template>

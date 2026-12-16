@@ -448,3 +448,13 @@ class TestScanSideEffect:
                           if "human" in str(key).lower()), None)
         if human_key is not None:
             assert snapshot[human_key] is not None
+
+
+    def test_刷卡被拒返回持卡人姓名与完整结论(self, server, chef):
+        data = data_of(server, "POST", "/api/admission/scan",
+                       session=chef, card_uid="A1B2C3D4", station_id=1)
+        assert data["ok"] is False
+        assert data["name"] == "张三"
+        assert data["staff_code"] == "E001"
+        assert data["detail"].startswith("拒绝 张三(E001) ")
+        assert "今日未晨检" in data["detail"]

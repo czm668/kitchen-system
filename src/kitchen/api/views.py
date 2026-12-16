@@ -25,6 +25,7 @@ from ..domain import CST
 from ..telemetry import METRIC_META
 from ..process.dispatch import FLAME_THRESHOLD
 from ..process.models import ItemState, Order, OrderItem
+from ..process.trace import supplier_qualifications
 from ..staff.models import MORNING_TEMP_LIMIT_C
 
 __all__ = [
@@ -423,7 +424,12 @@ def batch_view(state, query: dict[str, Any]) -> dict[str, Any]:
                 payload["supplier_name"] = ""
         batches.append(payload)
     trace = [dict(row, code=code) for code, row in state.repo.trace_rows()]
-    suppliers = [dict(row) for row in state.repo.suppliers()]
+    # 供应商资质在种子/库里是 JSON 文本，管理端保存后是 list；读接口统一交数组，
+    # 前端才能直接 .join()。不统一的话批次溯源页整个渲染会抛 TypeError 白屏。
+    suppliers = [
+        {**dict(row), "qualifications": supplier_qualifications(row.get("qualifications"))}
+        for row in state.repo.suppliers()
+    ]
     # 原料批次：溯源主体。时间转字符串，免得 datetime 进 JSON 炸序列化。
     def _stamp(value: object) -> str:
         return value.strftime("%Y-%m-%d %H:%M") if isinstance(value, datetime) else (

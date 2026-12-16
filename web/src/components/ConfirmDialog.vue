@@ -51,7 +51,9 @@ let previousBodyOverflow = null
 
 const ready = computed(() => {
   if (!props.phrase) return true
-  return typed.value.trim() === props.phrase
+  // 逐字比对但忽略大小写与首尾空白：确认词本身仍要念对，只是不因 Caps Lock /
+  // 手机键盘自动首字母大写把操作者卡在灰按钮上（服务端仍校验 manual_confirmed）。
+  return typed.value.trim().toLowerCase() === props.phrase.trim().toLowerCase()
 })
 
 /** 焦点锁在弹窗内，Tab / Shift+Tab 在首尾之间循环 */
@@ -245,6 +247,13 @@ function cancel() {
   line-height: 1.6;
   border: 1px solid var(--danger);
 }
+/* 全局 `.field > label` 会把标签文字转大写，但确认词必须与 placeholder 同形，
+   否则输入框提示 `gas_valve_close`、标签却显示 `GAS_VALVE_CLOSE`，照标签输入
+   永远匹配不上（安全动作反而卡死）。确认框内保持原样大小写。 */
+.field > label {
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
 .field label code {
   font-family: var(--font-body);
   background: var(--surface-2);
@@ -252,6 +261,7 @@ function cancel() {
   border-radius: var(--radius);
   color: var(--accent-ink);
   font-size: var(--fs-1);
+  text-transform: none;
 }
 
 .foot {

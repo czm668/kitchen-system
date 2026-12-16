@@ -34,6 +34,7 @@ from ..process.journal import (
     journal_trace_payload,
 )
 from ..process.models import ItemState
+from ..process.trace import supplier_qualifications
 from .auth import PermissionDenied, Session, require
 
 log = logging.getLogger("kitchen.api.actions")
@@ -223,7 +224,7 @@ def save_supplier(state, session: Session, params, body) -> dict[str, Any]:
         "id": sid, "name": name,
         "license_no": str(body.get("license_no") or "").strip() or None,
         "contact": str(body.get("contact") or "").strip(),
-        "qualifications": list(body.get("qualifications") or []),
+        "qualifications": supplier_qualifications(body.get("qualifications")),
         "state": str(body.get("state") or "active"),
     }
     state.repo.put_supplier(sid, row)
@@ -389,6 +390,21 @@ def save_recipe_version(state, session: Session, params, body) -> dict[str, Any]
         ]
     if not items:
         raise ValueError("新版本至少要有一条配料（没有配料的配方无法称重核验）")
+    # 配料名与克重成对校验：只清空名称但留下正克重，或只填名称不填克重，都会
+    # 生成「永远无法称重核验」的配方。前端已拦一层，这里再兜底，挡直接调接口。
+    checked_items = []
+    for index, row in enumerate(items, start=1):
+        ingredient = str(row.get("ingredient") or "").strip()
+        if not ingredient:
+            raise ValueError(f"第 {index} 条配料缺名称：配料名与克重必须同时填写")
+        try:
+            weight = float(row.get("weight_g") or 0)
+        except (TypeError, ValueError):
+            weight = 0.0
+        if weight <= 0:
+            raise ValueError(f"第 {index} 条配料「{ingredient}」克重必须大于 0")
+        checked_items.append({**row, "ingredient": ingredient, "weight_g": weight})
+    items = checked_items
 
     # 配料/步骤 id 全局唯一：扫全部配方拿最大 id（不按单个配方扫，否则换版本会撞 id）
     next_item_id = 1 + max(
@@ -469,7 +485,10 @@ def scan_card(state, session: Session, params, body) -> dict[str, Any]:
     payload = {
         "ok": result.ok,
         "staff_id": getattr(result, "staff_id", None),
-        "name": getattr(result, "name", ""),
+        # AdmissionResult 挂的是 staff 实体而不是 name 属性；取 getattr(result, "name")
+        # 永远得到空串，toast 会显示「—：拒绝 …」。直接从 staff 取姓名与工号。
+        "name": result.staff.name if result.staff else "",
+        "staff_code": result.staff.code if result.staff else "",
         "reason": getattr(result, "reason", ""),
         "reason_label": getattr(getattr(result, "reason", ""), "label", None),
         "detail": result.describe(),

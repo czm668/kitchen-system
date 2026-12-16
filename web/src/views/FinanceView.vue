@@ -121,6 +121,17 @@ async function load() {
   }
 }
 
+/* 日期框展示「当前生效区间」：预设区间下也回填 overview.from/to，而不是留两个
+   空白 yyyy/mm/dd 让人以为没选日期。用户改日期即切到自定义区间。 */
+function setCustomStart(value) {
+  start.value = String(value || '')
+  invalidateRange()
+}
+function setCustomEnd(value) {
+  end.value = String(value || '')
+  invalidateRange()
+}
+
 function invalidateRange() {
   scope.invalidate()
   overview.value = null
@@ -251,7 +262,7 @@ async function buildReport() {
 }
 
 async function exportCsv() {
-  if (busy.value) return
+  if (busy.value || (overview.value && !hasFinancialActivity.value)) return
   const token = scope.begin()
   const requested = { ...rangeParams() }
   busy.value = true
@@ -310,11 +321,12 @@ onMounted(load)
                   @click="setRange(r.days)">{{ r.label }}</button>
         </div>
         <div class="row gap-8" style="margin-left: auto">
-          <input v-model="start" class="input sm" type="date" aria-label="起始日期" @change="invalidateRange" />
+          <input :value="start || overview.from || ''" class="input sm" type="date" aria-label="起始日期" @change="setCustomStart($event.target.value)" />
           <span class="tiny muted">至</span>
-          <input v-model="end" class="input sm" type="date" aria-label="结束日期" @change="invalidateRange" />
+          <input :value="end || overview.to || ''" class="input sm" type="date" aria-label="结束日期" @change="setCustomEnd($event.target.value)" />
           <button class="btn ghost sm" :disabled="busy || loading" @click="load">刷新</button>
-          <button class="btn sm" :disabled="busy" @click="exportCsv">导出 CSV</button>
+          <button class="btn sm" :disabled="busy || (!!overview && !hasFinancialActivity)"
+                  :title="overview && !hasFinancialActivity ? '当前区间无流水可导出' : ''" @click="exportCsv">导出 CSV</button>
         </div>
       </div>
 

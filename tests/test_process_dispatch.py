@@ -394,3 +394,25 @@ class TestOccupancyCommit:
         with pytest.raises(OSError, match="占用会话落库失败"):
             board.flame_check(1)
         assert not board.occupancy_of(1).flame_verified
+
+
+
+def test_单人双灶提示使用姓名与工位编码():
+    class LabelMatcher:
+        def qualifies(self, staff_id, requirement):
+            return True
+
+        def candidates(self, requirement):
+            return (1,)
+
+        def label(self, staff_id):
+            return "张三（E001）"
+
+    _clock, _repo, _svc, board = make(matcher=LabelMatcher())
+    board.occupy(1, staff_id=1)
+    with pytest.raises(StaffBusyError) as exc:
+        board.occupy(2, staff_id=1)
+    text = str(exc.value)
+    assert "张三（E001）" in text
+    assert "ST-A" in text
+    assert "ST1" not in text

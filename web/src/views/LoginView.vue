@@ -30,8 +30,8 @@ const password = ref('')
 const busy = ref(false)
 const localError = ref('')
 const showPwd = ref(false)
-/* 调试友好：默认记住登录，token 落 localStorage，重开免密；可取消 */
-const remember = ref(true)
+/* 共享后厨设备默认不记住登录：勾选后才把 token 落 localStorage 重开免密 */
+const remember = ref(false)
 const usernameInput = ref(null)
 const submitBtn = ref(null)
 const pageEl = ref(null)
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
           </div>
           <label class="remember">
             <input type="checkbox" v-model="remember" :disabled="busy" />
-            <span>记住登录（调试免密）</span>
+            <span>记住登录（本设备免密进入）</span>
           </label>
           <p v-if="localError || auth.error" class="error" role="alert">
             <Icon name="alert" :size="14" />

@@ -258,6 +258,23 @@ class DispatchBoard:
             log.warning("占用会话回滚同步失败（会话 %s，%s）",
                         session.id, action, exc_info=True)
 
+    def _staff_label(self, staff_id: int) -> str:
+        """提示语用和页面一致的人员标识：有 matcher 就给姓名/工号，否则退回 id。
+
+        直接拼 `厨师 {staff_id}` 会和页面的「张三」对不上号；这里用鸭子类型
+        取可选 `label()`，process 层不反向依赖 staff 域。
+        """
+        if self.matcher is not None:
+            label = getattr(self.matcher, "label", None)
+            if callable(label):
+                try:
+                    text = str(label(staff_id)).strip()
+                except Exception:  # noqa: BLE001 - 展示用标签失败不能影响业务异常
+                    text = ""
+                if text:
+                    return text
+        return f"厨师 {staff_id}"
+
     # ------------------------------------------------------------ 工位视图
     def station_state(self, station_id: int) -> str:
         """工位的**实时**状态，以会话与预约为准。
@@ -323,9 +340,10 @@ class DispatchBoard:
                     if session.open and session.staff_id == int(staff_id)]
         if occupied:
             # 一个人站在两个灶上是不可能的；真出现，说明上一单出餐漏了刷卡
+            busy_station = self.repo.station(occupied[0].station_id).code
+            who = self._staff_label(int(staff_id))
             raise StaffBusyError(
-                f"厨师 {staff_id} 已占用 ST{occupied[0].station_id}，"
-                f"请先出餐释放（或补刷释放卡）"
+                f"{who} 已占用 {busy_station}，请先出餐释放（或补刷释放卡）"
             )
         session = StationOccupancy(
             id=self._next_occ,

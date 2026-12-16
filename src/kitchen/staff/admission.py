@@ -510,3 +510,10 @@ class StaffMatcherAdapter:
             return ()
         return tuple(staff.id for staff in
                      self.controller.candidates(str(requirement), now=self._now()))
+
+    def label(self, staff_id: int) -> str:
+        """派单异常提示用「姓名（工号）」，与页面显示同一套标识。"""
+        staff = self.controller.repo.staff(int(staff_id))
+        if staff is None:
+            return f"厨师 {int(staff_id)}"
+        return f"{staff.name}（{staff.code}）"

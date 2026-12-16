@@ -26,7 +26,7 @@ import Icon from '../components/Icon.vue'
 import { api } from '../api/client'
 import { live, telemetry, trippedGuards } from '../stores/live'
 import { chartTheme, hexA, lineSeries } from '../utils/chart'
-import { METRIC_GROUP, fmt, fmtTime, CHANNEL_STATE, describe } from '../utils/format'
+import { fmt, fmtTime, CHANNEL_STATE, describe } from '../utils/format'
 import { can } from '../stores/auth'
 import { toastError, toastOk } from '../composables/useToast'
 import { createRequestScope } from '../utils/requestScope'
@@ -164,7 +164,7 @@ const channelCards = computed(() => {
   return rows.map((row) => ({
     ...row,
     requires: [
-      { label: '人工确认', done: true, note: '恢复动作必须带 manual_confirmed' },
+      { label: '人工确认', done: true, note: '须在确认框输入动作名，防误触' },
       {
         label: '触发源全部注销',
         done: Object.keys(row.sources || {}).length === 0,
@@ -227,7 +227,7 @@ function load() {
 async function toggleSource() {
   if (sourceBusy.value) return
   const toSim = sourceInfo.value?.mode === 'mqtt'
-  if (toSim && !confirm('切到基线补帧后，页面将显示按基线推算的数值（非现场实测）。确认切换？')) {
+  if (toSim && !confirm('切到演示数据后，页面将显示按基线推算的数值（非现场实测）。确认切换？')) {
     return
   }
   sourceBusy.value = true
@@ -235,7 +235,7 @@ async function toggleSource() {
     const result = await api.post('/api/demo/sampling', { enabled: toSim })
     sourceInfo.value = { mode: result.mode, tick_interval: result.tick_interval,
       demo_enabled: sourceInfo.value?.demo_enabled }
-    toastOk(toSim ? '已切到基线补帧（数值非现场实测）' : '已切回真机帧')
+    toastOk(toSim ? '已切到演示数据（数值非现场实测）' : '已切回真机数据')
     load()
   } catch (err) {
     toastError(err, '数据源切换失败')
@@ -281,17 +281,17 @@ onBeforeUnmount(() => {
     <div class="panel source-bar">
       <div class="panel-body row" style="align-items:center; gap:8px; flex-wrap:wrap">
         <span class="tag" :class="sourceInfo?.mode === 'mqtt' ? 'ok' : 'warn'">
-          数据源 · {{ sourceInfo?.mode === 'mqtt' ? '真机帧' : '基线补帧' }}
+          数据源 · {{ sourceInfo?.mode === 'mqtt' ? '真机数据' : '演示数据' }}
         </span>
         <span class="tiny muted">
           {{ sourceInfo?.mode === 'mqtt'
             ? '只显示设备实际上报的字段，未接硬件如实缺省'
-            : '无真机帧时按基线补帧，数值非现场实测' }}
+            : '当前没有真机数据，页面按演示基线推算，数值非现场实测' }}
         </span>
         <span class="spacer"></span>
         <button v-if="can('channel.trip')" class="btn ghost sm" type="button"
                 :disabled="sourceBusy" @click="toggleSource">
-          {{ sourceInfo?.mode === 'mqtt' ? '切到基线帧' : '切回真机帧' }}
+          {{ sourceInfo?.mode === 'mqtt' ? '切到演示数据' : '切回真机数据' }}
         </button>
       </div>
     </div>
@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
       <div class="panel-head">
         <span class="panel-title">
           {{ group.label }}
-          <span class="panel-sub"> · {{ METRIC_GROUP[group.key] }} · 浅色带为配置上下限</span>
+          <span class="panel-sub"> · 浅色带为配置上下限</span>
         </span>
         <div class="row">
           <select v-model.number="points" class="select mini" @change="reload">

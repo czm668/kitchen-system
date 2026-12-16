@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from api_support import data_of, login, make_server
@@ -152,3 +154,32 @@ def test_api_无写入权限角色被拒(server):
     with pytest.raises(Exception):
         data_of(server, "POST", "/api/trace/codes", session=guest,
                 code="TC-NO", payload={})
+
+
+def test_批次接口供应商资质统一返回数组(server, admin):
+    """ /api/batches 的 suppliers.qualifications 必须是数组：种子/库里存的是
+    JSON 文本，前端表格直接 `.join('、')`，返回字符串会让整页渲染 TypeError。"""
+    batches = data_of(server, "GET", "/api/batches", session=admin)
+    assert batches["suppliers"]
+    for supplier in batches["suppliers"]:
+        assert isinstance(supplier["qualifications"], list), supplier["name"]
+    fresh = next(s for s in batches["suppliers"] if s["name"] == "鲜丰肉联厂")
+    assert "营业执照" in fresh["qualifications"]
+
+
+def test_保存供应商后批次与扫码视图口径一致(server, admin):
+    data_of(server, "POST", "/api/trace/suppliers", session=admin,
+            id=1, name="鲜丰肉联厂", license_no="SC11110010001",
+            contact="刘经理 13900000001",
+            qualifications=["营业执照", "食品生产许可证", "  ", "营业执照"],
+            state="active")
+    batches = data_of(server, "GET", "/api/batches", session=admin)
+    saved = next(s for s in batches["suppliers"] if str(s["id"]) == "1")
+    assert saved["qualifications"] == ["营业执照", "食品生产许可证"]
+
+    # 扫码视图仍对外给 JSON 数组文本（小程序 JSON.parse 契约不变），内容同步
+    code_row = next(t for t in batches["trace_codes"]
+                    if str(t.get("supplier_id")) == "1")
+    traced = data_of(server, "GET", f"/api/customer/trace?code={code_row['code']}")
+    assert isinstance(traced["qualifications"], str)
+    assert json.loads(traced["qualifications"]) == ["营业执照", "食品生产许可证"]

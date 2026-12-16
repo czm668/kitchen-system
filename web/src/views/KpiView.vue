@@ -787,9 +787,13 @@ a.strip-chip:focus-visible { outline: 2px solid var(--focus-ring-color); outline
   letter-spacing: 0.06em;
   color: var(--muted);
   min-width: 0;
+  /* 指标名允许折两行（如「燃气浓度（MQ-2 归一化）」），不截成「…MQ-2 归…」 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.25;
 }
 /* 读数本体：全页最大的数字，等宽不下坠 */
 .r-value {
@@ -879,12 +883,14 @@ a.strip-chip:focus-visible { outline: 2px solid var(--focus-ring-color); outline
 .todo-list li:last-child { border-bottom: none; }
 .todo-list .tag { grid-column: 1; grid-row: 1; justify-self: start; }
 .ticket-message {
-  grid-column: 1 / -1;
+  grid-column: 1 / 2;
   grid-row: 2;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 告警/工单原文必须读得全：窄栏里单行省略会把「…着装与行为监管暂不可用」截成半句，
+     手机又没有 hover 看 title。允许换行，完整展示；只占第 1 列，避免压到右侧「去复核」链接。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
   font-weight: 600;
   color: var(--text);
 }
