@@ -1,0 +1,165 @@
+{
+  "generated_at": "2026-12-16T14:24:33+08:00",
+  "purpose": "删码 -50% 目标的上界证据与零引用未覆盖函数候选清单（长期留证；原报告 §4 登记口径 15 个/38 行，本次按 vulture 60% ∩ 未覆盖 ∩ AST 零引用复核为 21 个/36 行，量级一致，不改变结论）",
+  "coverage": {
+    "tool": "coverage 7.18.0",
+    "command": "pytest -n 4 --dist loadfile --cov=kitchen --cov-report=json",
+    "totals": {
+      "covered_lines": 19757,
+      "num_statements": 21658,
+      "missing_lines": 1901,
+      "excluded_lines": 419,
+      "percent_covered": 91.2226
+    }
+  },
+  "duplication": {
+    "tool": "jscpd 5.4.3",
+    "scope": "src + web/src",
+    "min_lines": 8,
+    "min_tokens": 60,
+    "clones": 13,
+    "lines": 149,
+    "percent": 0.21,
+    "note": "为当时扫描登记值；jscpd 需 npx 联网缓存，本次未强制重跑"
+  },
+  "dead_code_recheck": {
+    "method": "vulture --min-confidence 60 的 unused function/method ∩ coverage 未执行函数 ∩ 源码/测试/工具 AST 名称与属性零引用",
+    "count": 21,
+    "missing_lines": 36,
+    "candidates": [
+      {
+        "file": "src/kitchen/api/audit.py",
+        "function": "AuditLog.recent_texts",
+        "missing_lines": 1,
+        "start_line": 427
+      },
+      {
+        "file": "src/kitchen/api/server.py",
+        "function": "_make_handler.Handler.do_HEAD",
+        "missing_lines": 1,
+        "start_line": 518
+      },
+      {
+        "file": "src/kitchen/api/server.py",
+        "function": "_make_handler.Handler.do_PUT",
+        "missing_lines": 1,
+        "start_line": 573
+      },
+      {
+        "file": "src/kitchen/api/server.py",
+        "function": "_make_handler.Handler.do_DELETE",
+        "missing_lines": 1,
+        "start_line": 576
+      },
+      {
+        "file": "src/kitchen/hal/frontend.py",
+        "function": "GasChannel.raw_for_level",
+        "missing_lines": 2,
+        "start_line": 120
+      },
+      {
+        "file": "src/kitchen/process/repository.py",
+        "function": "MemoryProcessRepository.iter_sop",
+        "missing_lines": 2,
+        "start_line": 566
+      },
+      {
+        "file": "src/kitchen/resilience/queue.py",
+        "function": "LocalQueue.enforce_capacity",
+        "missing_lines": 3,
+        "start_line": 498
+      },
+      {
+        "file": "src/kitchen/resilience/upload.py",
+        "function": "UploadBatch.to_json",
+        "missing_lines": 1,
+        "start_line": 224
+      },
+      {
+        "file": "src/kitchen/rules/engine.py",
+        "function": "RuleEngine.set_boot_grace",
+        "missing_lines": 4,
+        "start_line": 221
+      },
+      {
+        "file": "src/kitchen/rules/schedule.py",
+        "function": "ProfileSchedule.slots_at",
+        "missing_lines": 3,
+        "start_line": 275
+      },
+      {
+        "file": "src/kitchen/safety/coldchain.py",
+        "function": "describe_events",
+        "missing_lines": 1,
+        "start_line": 371
+      },
+      {
+        "file": "src/kitchen/staff/repository.py",
+        "function": "MemoryStaffRepository.staff_by_code",
+        "missing_lines": 2,
+        "start_line": 213
+      },
+      {
+        "file": "src/kitchen/staff/repository.py",
+        "function": "MemoryStaffRepository.certificate_of",
+        "missing_lines": 4,
+        "start_line": 513
+      },
+      {
+        "file": "src/kitchen/staff/repository.py",
+        "function": "_answers",
+        "missing_lines": 1,
+        "start_line": 573
+      },
+      {
+        "file": "src/kitchen/storage/business.py",
+        "function": "BusinessRecorderMixin.upsert_shift_row",
+        "missing_lines": 1,
+        "start_line": 257
+      },
+      {
+        "file": "src/kitchen/storage/business.py",
+        "function": "BusinessRecorderMixin.insert_station_row",
+        "missing_lines": 1,
+        "start_line": 309
+      },
+      {
+        "file": "src/kitchen/storage/business.py",
+        "function": "BusinessRecorderMixin.insert_recipe_item_row",
+        "missing_lines": 1,
+        "start_line": 327
+      },
+      {
+        "file": "src/kitchen/storage/business.py",
+        "function": "BusinessRecorderMixin.insert_sop_row",
+        "missing_lines": 1,
+        "start_line": 336
+      },
+      {
+        "file": "src/kitchen/tft/audio.py",
+        "function": "DfPlayerSim.spoken_text",
+        "missing_lines": 1,
+        "start_line": 132
+      },
+      {
+        "file": "src/kitchen/vision/stream.py",
+        "function": "MemoryFrameSource.rewind",
+        "missing_lines": 1,
+        "start_line": 129
+      },
+      {
+        "file": "src/kitchen/vision/stream.py",
+        "function": "ensure_dir",
+        "missing_lines": 3,
+        "start_line": 608
+      }
+    ]
+  },
+  "upper_bound": {
+    "delete_half_requires_statements": 10829,
+    "delete_half_requires_executed_statements": 8928,
+    "max_deletable_uncovered_statements": 1901,
+    "max_percent_by_uncovered_only": 8.78
+  },
+  "conclusion": "删掉 50% 至少需删除 10,829 条语句，其中至少 8,928 条被现有测试执行；删光全部未覆盖语句也只有 8.78%。因此删 50% 与「不许弄坏功能」矛盾，未达成为真实结论而非口径问题；21 个候选函数保留待人工确认（部分为公开方法/HTTP 方法，删除会改变外部可见接口）。"
+}

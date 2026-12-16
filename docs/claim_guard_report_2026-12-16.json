@@ -1,11 +1,11 @@
 {
  "schema": "claim-guard-report-v1",
- "generated_at": "2026-12-16T05:50:06+00:00",
- "total_claims": 11761,
+ "generated_at": "2026-12-16T06:33:56+00:00",
+ "total_claims": 11768,
  "min_target": 10000,
  "counts": {
   "route.fact": 502,
-  "doc.path_ref": 2437,
+  "doc.path_ref": 2444,
   "doc.exception": 29,
   "doc.md_link": 54,
   "schema.fact": 612,
@@ -20,7 +20,7 @@
   "meta.declared": 8
  },
  "notes": {
-  "doc_exception_hits": 291,
+  "doc_exception_hits": 290,
   "history_retired": 5,
   "skip_sites": 26,
   "skip_runtime_baseline": 63
