@@ -1,7 +1,7 @@
 {
  "schema": "claim-test-baseline-v1",
- "generated_at": "2026-12-16T01:35:41+00:00",
- "collected": 2998,
+ "generated_at": "2026-12-16T02:34:56+00:00",
+ "collected": 2999,
  "ids": [
   "tests/properties/test_determinism.py::test_实际属性生成器同种子三次输出一致",
   "tests/properties/test_framework.py::test_同种子连跑三次样本完全一致",
@@ -41,6 +41,7 @@
   "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u5bf9\\u6297\\u9898\\u96c6_\\u62d2\\u7b54\\u8bc4\\u4f30_2026-12-05.md]",
   "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u672f\\u8bed\\u4e0e\\u8fb9\\u754c.md]",
   "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u771f\\u673a\\u4e0e\\u89c6\\u89c9\\u9a8c\\u6536\\u6e05\\u5355.md]",
+  "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u771f\\u673a\\u9a8c\\u6536\\u6807\\u51c6_v1.md]",
   "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u81ea\\u51b3\\u9879\\u51b3\\u7b56\\u8bb0\\u5f55_2026-12-05.md]",
   "tests/test_agent_text_contract.py::test_mirror_is_pointer_or_identical[\\u8bba\\u6587\\u5b9e\\u8bc1\\u6e05\\u5355_2026-12-04.md]",
   "tests/test_agent_text_contract.py::test_design_readme_has_no_stale_threshold_claim",
