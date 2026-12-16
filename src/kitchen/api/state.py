@@ -457,7 +457,8 @@ class AppState:
         # 队列与补传：var_dir 没给就落系统临时目录下的固定子目录，
         # **不用 tempfile.mkdtemp()**（本机 TEMP 是 8.3 短名，不可写）
         queue_dir = var if var is not None else Path(".local/tmp/api-api-store")
-        queue_dir.mkdir(parents=True, exist_ok=True)
+        if var is None:
+            queue_dir.mkdir(parents=True, exist_ok=True)
         self.store = MemoryOfflineStore()
         self.queue = LocalQueue(
             queue_dir / "queue.jsonl", device_id=self.config.device_id,

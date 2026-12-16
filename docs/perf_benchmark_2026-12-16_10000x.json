@@ -1,0 +1,117 @@
+{
+  "generated_at": "2026-12-16T05:46:12+00:00",
+  "python": "3.11.9",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "baseline_ref": "6c740a8",
+  "sqlseed": {
+    "cold_parse_all_tables_ms": 5.2529,
+    "cold_first_call_ms": 6.2021,
+    "warm_read_table_ms": 0.0454,
+    "warm_read_table_us": 45.4,
+    "samples": {
+      "cold": 5,
+      "warm": 300
+    },
+    "baseline": {
+      "cold_parse_all_tables_ms": 5.8433,
+      "read_table_each_call_ms": 6.0083
+    },
+    "speedup": {
+      "cold_parse_all_tables": 1.11,
+      "warm_read_table": 132.34
+    }
+  },
+  "qr": {
+    "encode_unique_30_ms_each": 4.4538,
+    "encode_repeat_ms_each": 0.000501,
+    "encode_repeat_us_each": 0.501,
+    "to_png_repeat_us_each": 0.114,
+    "samples": {
+      "unique_rounds": 5,
+      "repeat_batch": 2000,
+      "png_batch": 1000,
+      "batch_rounds": 5
+    },
+    "baseline": {
+      "encode_unique_30_ms_each": 8.5363,
+      "encode_repeat_ms_each": 8.4246,
+      "to_png_repeat_ms_each": 2.1102
+    },
+    "speedup": {
+      "encode_unique": 1.92,
+      "encode_repeat": 16815.7,
+      "to_png_repeat": 18575.7
+    }
+  },
+  "audit_verify": {
+    "rows": 500,
+    "verify_ms": 4.4001,
+    "samples": 30,
+    "baseline": {
+      "verify_ms": 6.6208
+    },
+    "speedup": 1.5
+  },
+  "startup": {
+    "accounts_pbkdf2_x4_ms": 400.29,
+    "accounts_pbkdf2_x1_ms": 101.02,
+    "accounts_constant_ms": 0.0295,
+    "state_plus_server_ms": 6.9103,
+    "state_plus_server_samples": 5
+  },
+  "api_get": {
+    "/api/overview": {
+      "ms_each": 0.0743,
+      "samples_per_round": 100
+    },
+    "/api/kpi": {
+      "ms_each": 0.0301,
+      "samples_per_round": 100
+    },
+    "/api/tickets": {
+      "ms_each": 0.0215,
+      "samples_per_round": 100
+    },
+    "/api/orders": {
+      "ms_each": 0.0339,
+      "samples_per_round": 100
+    },
+    "/api/batches": {
+      "ms_each": 0.3455,
+      "samples_per_round": 100
+    },
+    "/api/telemetry?points=60": {
+      "ms_each": 0.0151,
+      "samples_per_round": 100
+    },
+    "/api/audit": {
+      "ms_each": 0.024,
+      "samples_per_round": 100
+    },
+    "/api/params": {
+      "ms_each": 0.0445,
+      "samples_per_round": 100
+    }
+  },
+  "login": {
+    "login_ms": 106.14,
+    "note": "PBKDF2 200000 轮校验，安全成本；不随优化降低轮数"
+  },
+  "floors": {
+    "python_spawn_ms": 58.4,
+    "python_import_server_ms": 330.9,
+    "new_dir_ms": 0.679,
+    "sha256_500_rows_ms": 0.398,
+    "os_stat_seed_us": 39.4,
+    "os_fstat_seed_us": 3.5,
+    "note": "下界探针：目标 10000× 需在新耗时=基线/10000 以下才可能；这些最低开销本身已高于对应目标的，属物理不可达而非优化不足。"
+  },
+  "server_cold_start": {
+    "runs_ms": [
+      685.2,
+      687.2
+    ],
+    "median_ms": 686.2,
+    "note": "冷启动含 Python 解释器与模块导入时间，进程内部分优化只占总耗时一部分"
+  }
+}

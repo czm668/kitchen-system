@@ -33,7 +33,10 @@ from .auth import ROLES, LoginLimiter, Session, TokenSigner
 
 log = logging.getLogger("kitchen.api.accounts")
 
-__all__ = ["DEFAULT_PASSWORD", "Account", "AccountStore", "LoginService"]
+__all__ = [
+    "DEFAULT_PASSWORD", "Account", "AccountStore", "LoginService",
+    "warn_default_password",
+]
 
 #: 演示默认口令。**生产必须覆盖**（启动时会 WARNING）
 DEFAULT_PASSWORD = "kitchen2026"
@@ -67,6 +70,27 @@ class Account:
     def to_payload(self) -> dict[str, Any]:
         return {"subject": self.subject, "role": self.role,
                 "display": self.display or self.subject, "enabled": self.enabled}
+
+
+#: 四个默认账号的不可变模板（口令/盐/摘要都是公开常量，启动时无需再构造）。
+#: `AccountStore` 每次只做浅拷贝挂进自己的 dict，避免调用方改账号表时互相污染；
+#: 账号对象本身 frozen，可安全共享。
+_DEFAULT_ACCOUNTS: dict[str, Account] = {
+    subject: Account(
+        subject=subject, role=role, display=display,
+        salt=_DEFAULT_SALT, digest=_DEFAULT_DIGEST,
+    )
+    for subject, role, display in _DEFAULT_ROWS
+}
+
+
+def warn_default_password() -> None:
+    """启动入口调用：默认演示口令必须 WARNING 明示（见 docs/15 CR-13）。"""
+    log.warning(
+        "管理端使用**演示默认口令**（%s 等 4 个账号，口令 %s）。"
+        "仅限隔离演示；生产请设 KITCHEN_ENV=production 与 KITCHEN_ACCOUNTS。",
+        "admin/lead01/chef01/guest", DEFAULT_PASSWORD,
+    )
 
 
 @dataclass
@@ -104,22 +128,20 @@ class AccountStore:
         password = os.environ.get("KITCHEN_ADMIN_PASSWORD", "") or DEFAULT_PASSWORD
         salt = _DEFAULT_SALT
         if password == DEFAULT_PASSWORD:
-            digest = _DEFAULT_DIGEST
-        else:
-            # 自定义口令：四个账号同口令同盐，推导一次即可复用（行为等价）。
-            digest = self.signer.digest_password(password, salt)
-        for subject, role, display in _DEFAULT_ROWS:
-            # 覆盖时必须覆盖全部内置账号；只改 admin 会留下三个公开口令入口。
-            self.accounts[subject] = Account(
-                subject=subject, role=role, display=display, salt=salt,
-                digest=digest,
+            # 默认口令的构造是热路径（每个进程/测试都会建账号表）：
+            # 直接复用预建模板，不再重复拼 4 个 Account；告警由启动入口
+            # 调 `warn_default_password()` 打一次，避免重复构造刷日志拖慢启动。
+            self.accounts.update(_DEFAULT_ACCOUNTS)
+            return
+        # 自定义口令：四个账号同口令同盐，推导一次即可复用（行为等价）。
+        digest = self.signer.digest_password(password, salt)
+        self.accounts.update({
+            subject: Account(
+                subject=subject, role=role, display=display,
+                salt=salt, digest=digest,
             )
-        if password == DEFAULT_PASSWORD:
-            log.warning(
-                "管理端使用**演示默认口令**（%s 等 4 个账号，口令 %s）。"
-                "仅限隔离演示；生产请设 KITCHEN_ENV=production 与 KITCHEN_ACCOUNTS。",
-                "admin/lead01/chef01/guest", DEFAULT_PASSWORD,
-            )
+            for subject, role, display in _DEFAULT_ROWS
+        })
 
     def _load_rows(self, rows: Any) -> None:
         """**先全解析到临时表，全部合法才合并**。

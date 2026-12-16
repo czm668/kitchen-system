@@ -7,15 +7,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 from datetime import date
 
 import pytest
 
-from kitchen.api.accounts import _DEFAULT_DIGEST, _DEFAULT_SALT, AccountStore, DEFAULT_PASSWORD
+from kitchen.api.accounts import (
+    _DEFAULT_DIGEST, _DEFAULT_SALT, AccountStore, DEFAULT_PASSWORD, warn_default_password,
+)
 from kitchen.api.audit import GENESIS_HASH, _canonical, chain_digest, verify_rows
 from kitchen.api.auth import TokenSigner
-from kitchen.process.qr import QrError, encode as qr_encode
+from kitchen.process.qr import QrCode, QrError, encode as qr_encode, to_png as qr_png
 from kitchen.process.trace import supplier_qualifications, supplier_qualifications_text
 from kitchen.sqlseed import cell_value, cells, split_rows, strip_comments
 
@@ -182,6 +185,14 @@ def test_性质_二维码确定性与矩阵尺寸():
         assert all(len(row) == code.size for row in code.modules)
         assert qr_encode(text, mask=0) is qr_encode(text, mask=0)
         assert qr_encode(text, mask=0) is not qr_encode(text, mask=1)
+        # PNG 缓存挂在不可变 QrCode 实例上：同对象同参数命中，不同参数/不同
+        # 对象（即使内容相等）输出仍逐字节一致，缓存不能串码。
+        png = qr_png(code, scale=3, quiet=4)
+        assert qr_png(code, scale=3, quiet=4) is png
+        assert qr_png(code, scale=2, quiet=4) != png
+        clone = QrCode(version=code.version, mask=code.mask, size=code.size,
+                       modules=code.modules)
+        assert qr_png(clone, scale=3, quiet=4) == png
 
 
 def test_性质_二维码空内容与超长内容被拒绝且不污染缓存():
@@ -194,11 +205,17 @@ def test_性质_二维码空内容与超长内容被拒绝且不污染缓存():
     with pytest.raises(QrError):
         qr_encode("ok", version=11)
     assert qr_encode("ok").size >= 21
+    with pytest.raises(QrError):
+        qr_png(qr_encode("ok"), scale=0)      # 非法 scale 不得被缓存绕过
 
 
 # ================================================================ 默认账号摘要
-def test_默认演示账号摘要常量与PBKDF2算法一致():
-    """优化只省重复推导，不改变摘要：常量必须等于 200000 轮 PBKDF2 输出。"""
+def test_默认演示账号摘要常量与PBKDF2算法一致(caplog):
+    """优化只省重复推导，不改变摘要：常量必须等于 200000 轮 PBKDF2 输出。
+
+    默认口令告警改由启动入口调用 `warn_default_password()` 打一次：构造账号表
+    本身必须安静（否则批量建 store 会重复刷日志并拖慢启动）。
+    """
     expected = TokenSigner("verify").digest_password(DEFAULT_PASSWORD, _DEFAULT_SALT)
     assert expected == _DEFAULT_DIGEST
     store = AccountStore(TokenSigner("verify"))
@@ -207,3 +224,10 @@ def test_默认演示账号摘要常量与PBKDF2算法一致():
         assert account.digest == _DEFAULT_DIGEST and account.salt == _DEFAULT_SALT
     assert store.check("admin", DEFAULT_PASSWORD) is not None
     assert store.check("admin", DEFAULT_PASSWORD + "x") is None
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="kitchen.api.accounts"):
+        AccountStore(TokenSigner("verify"))
+    assert not caplog.records, "构造默认账号表不应同步刷告警"
+    with caplog.at_level(logging.WARNING, logger="kitchen.api.accounts"):
+        warn_default_password()
+    assert any("演示默认口令" in rec.getMessage() for rec in caplog.records)

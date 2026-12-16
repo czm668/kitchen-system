@@ -18,7 +18,7 @@
   "miniapp_write": "24/24"
  },
  "guards": {
-  "claim_guard_claims": 11747,
+  "claim_guard_claims": 11761,
   "claim_guard_min_target": 10000,
   "claim_guard_history_fix_commits": 60,
   "claim_guard_history_active_locks": 55,

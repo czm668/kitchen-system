@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .accounts import AccountStore, LoginService
+from .accounts import AccountStore, LoginService, warn_default_password
 from .auth import AuthError, Session, TokenInvalid, TokenSigner
 from .routes import Router
 from .sse import SSE_HEADERS, format_event, hello_frame, ping_frame, retry_frame
@@ -202,6 +202,20 @@ class _HttpServer(ThreadingHTTPServer):
     #: 对端已断开的三类异常。Windows 上是 WinError 10054（ConnectionReset），
     #: Linux 上常见的是 BrokenPipe / ConnectionAborted。
     _DISCONNECTS = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+    def server_bind(self) -> None:
+        """绑定端口但不做反向 DNS 查询。
+
+        标准库 `HTTPServer.server_bind()` 会对监听地址调用 `socket.getfqdn()`，
+        本机实测一次 1~2ms（Windows 反向解析常超时），而 `server_name` 只在
+        日志/URL 展示里用，取绑定 host 足够。冷启动/进程内建服务都在热点上。
+        """
+        from socketserver import TCPServer
+
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
     def handle_error(self, request, client_address) -> None:
         exc = sys.exc_info()[1]
@@ -1088,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI 入口
     log.info("管理端已启动：%s（静态目录：%s）", server.url,
              static if static.is_dir() else "未提供，仅 API")
     if server.accounts.source == "default":
-        log.warning("当前为隔离演示账号模式；生产请设 KITCHEN_ENV=production 与 KITCHEN_ACCOUNTS")
+        warn_default_password()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

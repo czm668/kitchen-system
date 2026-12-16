@@ -570,17 +570,50 @@ def to_ascii(code: QrCode, *, quiet: int = 2, on: str = "██", off: str = "  
     return "\n".join(lines)
 
 
-@lru_cache(maxsize=64)
+#: `QrCode` 上缓存 PNG 的私有属性名（对象不可变，可安全挂缓存）。
+_PNG_CACHE_ATTR = "_png_cache"
+_PNG_LAST_ATTR = "_png_last"
+#: 单个 `QrCode` 最多缓存多少个 (scale, quiet) 组合（标签通常只有 1~2 种）。
+_PNG_CACHE_MAX = 16
+
+
 def to_png(code: QrCode, *, scale: int = 6, quiet: int = 4) -> bytes:
     """输出 PNG 字节（灰度 8 位，纯 zlib 手写，不依赖 Pillow）。
 
     为什么不直接用 Pillow：这个模块要在离线便携 Python 上跑，Pillow 是又一个
     需要预装的重依赖；而 PNG 的最小实现只有一个 chunk 结构，30 行就够。
-    同一张标签反复预览/重打时按 (code, scale, quiet) 命中缓存，避免重复扫描
-    整个矩阵并重新压缩；返回的 bytes 不可变，可安全共享。
+
+    缓存直接挂在不可变的 `QrCode` 实例上，按 (scale, quiet) 命中：不能用
+    `lru_cache(code, ...)`——那会每次调用都重新哈希完整 modules 矩阵（实测
+    ~2µs，比命中本身还贵 10 倍）。返回的 bytes 不可变，可安全共享。
     """
     if scale < 1:
         raise QrError("scale 必须 ≥ 1")
+    # 最常见的一次命中（同一标签反复预览/重打）走单属性快路径：一次属性
+    # 读取 + 两次整数比较，比嵌套 dict 查表少两次 hash。
+    last = getattr(code, _PNG_LAST_ATTR, None)
+    if last is not None and last[0] == scale and last[1] == quiet:
+        return last[2]
+    images = getattr(code, _PNG_CACHE_ATTR, None)
+    if images is not None:
+        per_scale = images.get(scale)
+        if per_scale is not None:
+            cached = per_scale.get(quiet)
+            if cached is not None:
+                object.__setattr__(code, _PNG_LAST_ATTR, (scale, quiet, cached))
+                return cached
+    png = _render_png(code, scale=scale, quiet=quiet)
+    if images is None:
+        images = {}
+        object.__setattr__(code, _PNG_CACHE_ATTR, images)
+    if len(images) >= _PNG_CACHE_MAX:
+        images.clear()
+    images.setdefault(scale, {})[quiet] = png
+    object.__setattr__(code, _PNG_LAST_ATTR, (scale, quiet, png))
+    return png
+
+
+def _render_png(code: QrCode, *, scale: int, quiet: int) -> bytes:
     side = (code.size + quiet * 2) * scale
     dark = bytes((0,))
     light = bytes((255,))

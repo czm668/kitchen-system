@@ -46,6 +46,19 @@ def _run_repeat(fn, count: int) -> list[float]:
     return samples
 
 
+def _median_batch(fn, *, batch: int = 1000, rounds: int = 5) -> float:
+    """批量计时后除以次数：亚微秒级操作逐次计时会包含 timer 自身开销与
+    100ns 量化误差，只用它会把真实吞吐压低；基线旧实现是毫秒级，逐次计时
+    的 timer 开销可忽略，故对照仍可沿用逐次口径。"""
+    samples = []
+    for _ in range(rounds):
+        start = time.perf_counter()
+        for _ in range(batch):
+            fn()
+        samples.append((time.perf_counter() - start) / batch)
+    return statistics.median(samples)
+
+
 def _load_git_module(ref: str, rel_path: str) -> types.ModuleType:
     """把基线提交里的单文件模块载入独立命名空间（只支持无相对 import 的模块）。"""
     source = subprocess.check_output(
@@ -122,17 +135,18 @@ def bench_qr(baseline_ref: str | None) -> dict:
             qr.encode(item)
         unique_samples.append(time.perf_counter() - start)
     qr.encode(url)
-    repeat_new = _run_repeat(lambda: qr.encode(url), 2000)
+    repeat_median = _median_batch(lambda: qr.encode(url), batch=2000, rounds=5)
     code = qr.encode(url)
     qr.to_png(code, scale=4)
-    png_new = _run_repeat(lambda: qr.to_png(code, scale=4), 1000)
+    png_median = _median_batch(lambda: qr.to_png(code, scale=4), batch=1000, rounds=5)
     result = {
         "encode_unique_30_ms_each": round(
             statistics.median(unique_samples) * 1000.0 / len(batches[0]), 4),
-        "encode_repeat_ms_each": round(statistics.median(repeat_new) * 1000.0, 6),
-        "encode_repeat_us_each": round(statistics.median(repeat_new) * 1e6, 3),
-        "to_png_repeat_us_each": round(statistics.median(png_new) * 1e6, 3),
-        "samples": {"unique_rounds": 5, "repeat": 2000, "png_repeat": 1000},
+        "encode_repeat_ms_each": round(repeat_median * 1000.0, 6),
+        "encode_repeat_us_each": round(repeat_median * 1e6, 3),
+        "to_png_repeat_us_each": round(png_median * 1e6, 3),
+        "samples": {"unique_rounds": 5, "repeat_batch": 2000, "png_batch": 1000,
+                    "batch_rounds": 5},
     }
     if baseline_ref:
         baseline = _load_git_module(baseline_ref, "src/kitchen/process/qr.py")
@@ -157,9 +171,9 @@ def bench_qr(baseline_ref: str | None) -> dict:
                 result["baseline"]["encode_unique_30_ms_each"]
                 / max(result["encode_unique_30_ms_each"], 1e-9), 2),
             "encode_repeat": round(
-                statistics.median(base_repeat) / max(statistics.median(repeat_new), 1e-12), 1),
+                statistics.median(base_repeat) / max(repeat_median, 1e-12), 1),
             "to_png_repeat": round(
-                statistics.median(base_png) / max(statistics.median(png_new), 1e-12), 1),
+                statistics.median(base_png) / max(png_median, 1e-12), 1),
         }
     return result
 
@@ -360,6 +374,73 @@ def bench_server_cold(runs: int = 2) -> dict:
     }
 
 
+def bench_floors() -> dict:
+    """物理下界探针：用来判断「10000× 是否可能」，不是被测优化项。
+
+    这些值只说明「即使其余优化到 0 也绕不过的最低开销」：Python 进程启动、
+    导入服务模块、Windows 新建目录、校验链的 SHA-256、文件变更检查。
+    """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT / "src")
+    spawn_samples = []
+    for _ in range(5):
+        start = time.perf_counter()
+        subprocess.run([sys.executable, "-c", "pass"], env=env, cwd=ROOT,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        spawn_samples.append((time.perf_counter() - start) * 1000.0)
+    import_samples = []
+    for _ in range(5):
+        start = time.perf_counter()
+        subprocess.run([sys.executable, "-c", "import kitchen.api.server"], env=env,
+                       cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import_samples.append((time.perf_counter() - start) * 1000.0)
+
+    tmp_root = Path(tempfile.mkdtemp(prefix="kitchen-perf-floor-"))
+    try:
+        dir_samples = []
+        for index in range(10):
+            start = time.perf_counter()
+            os.mkdir(tmp_root / f"d{index}")
+            dir_samples.append((time.perf_counter() - start) * 1000.0)
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+    from kitchen.api.audit import _canonical
+
+    texts = [_canonical(row) for row in _synthetic_audit_rows(500)]
+    import hashlib
+
+    def hash_only() -> bytes:
+        digest = hashlib.sha256()
+        for text in texts:
+            digest.update(text.encode("utf-8"))
+        return digest.digest()
+
+    hash_samples = []
+    for _ in range(30):
+        start = time.perf_counter()
+        hash_only()
+        hash_samples.append((time.perf_counter() - start) * 1000.0)
+
+    seed = ROOT / "fixtures" / "seed_kitchen.sql"
+    fd = os.open(seed, os.O_RDONLY)
+    try:
+        stat_samples = _run_repeat(lambda: os.stat(seed), 1000)
+        fstat_samples = _run_repeat(lambda: os.fstat(fd), 1000)
+    finally:
+        os.close(fd)
+    return {
+        "python_spawn_ms": round(statistics.median(spawn_samples), 1),
+        "python_import_server_ms": round(statistics.median(import_samples), 1),
+        "new_dir_ms": round(statistics.median(dir_samples), 3),
+        "sha256_500_rows_ms": round(statistics.median(hash_samples), 3),
+        "os_stat_seed_us": round(statistics.median(stat_samples) * 1e6, 2),
+        "os_fstat_seed_us": round(statistics.median(fstat_samples) * 1e6, 2),
+        "note": "下界探针：目标 10000× 需在新耗时=基线/10000 以下才可能；这些最低开销"
+                "本身已高于对应目标的，属物理不可达而非优化不足。",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="kitchen-system 性能基准")
     parser.add_argument("--baseline-ref", default="6c740a8",
@@ -382,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         "startup": bench_startup(),
         "api_get": bench_api(),
         "login": bench_login_once(),
+        "floors": bench_floors(),
     }
     if not args.skip_cold:
         result["server_cold_start"] = bench_server_cold()

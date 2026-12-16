@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 from pathlib import Path
@@ -89,8 +90,12 @@ class ImageStore:
     """把图片写到 `root`，返回可访问的相对 URL。"""
 
     def __init__(self, root: Path) -> None:
-        self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        # 不在构造时做 resolve()/mkdir：Windows 上 resolve 触发
+        # getfinalpathname、mkdir 落盘，而上传目录在首次真正保存图片前
+        # 不需要存在。读取时仍按 resolve+relative_to 做路径包含校验（失败
+        # 关闭）；写入前在 save() 里懒创建目录，调用方行为不变。
+        self.root = Path(os.path.abspath(root))
+        self._dir_ready = False
 
     def save(self, data: bytes) -> str:
         if not data:
@@ -99,6 +104,9 @@ class ImageStore:
             raise UploadError("图片超过 2MB 上限")
         ext = detect_ext(data)
         name = f"{secrets.token_hex(8)}.{ext}"
+        if not self._dir_ready:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self._dir_ready = True
         (self.root / name).write_bytes(data)
         return f"/api/customer/guest/evidence-image?name={name}"
 
