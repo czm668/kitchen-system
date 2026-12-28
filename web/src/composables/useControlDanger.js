@@ -20,6 +20,7 @@ import { api } from '../api/client'
 import { refresh } from '../stores/live'
 import { toastError, toastOk, toastWarn } from './useToast'
 import { createRequestScope } from '../utils/requestScope'
+import { switchWarningText, tierFireTextCore } from './controlRules.js'
 
 const INJECT_PRESETS = [
   { key: 'gas', label: '燃气泄漏', metrics: { gas_level: 0.92 }, note: '连续 2 个采样点后关阀' },
@@ -45,15 +46,9 @@ export function useControlDanger(control) {
     return `确认将系统从「${tierLabel(effectiveTier.value)}」切换为「${tierLabel(pendingTier.value.key)}」？`
   })
 
-  const switchWarning = computed(() => {
-    if (!pendingTier.value) return ''
-    const check = tierCheck.value
-    if (tierCheckBusy.value || !check) return '预检结果未就绪，请等待或取消后重试。'
-    if (check.would_fire?.length) {
-      return '当前有读数已超过该档阈值：切换后保护立即联动（排风/关阀/报警），请先确认现场可接受。'
-    }
-    return ''
-  })
+  const switchWarning = computed(() => (pendingTier.value
+    ? switchWarningText({ busy: tierCheckBusy.value, check: tierCheck.value })
+    : ''))
 
   async function askSwitchTier(key) {
     if (!canParam.value || busy.value) return
@@ -73,12 +68,7 @@ export function useControlDanger(control) {
   }
 
   function tierFireText(row) {
-    const label = metricLabel(row.metric)
-    const unit = displayUnit(row.metric)
-    const below = row.lower_bound != null && row.value < row.lower_bound
-    const bound = `${below ? '下限' : '上限'} ${below ? row.lower_bound : row.upper_bound}${unit}`
-    const sustain = row.duration_sec ? `（需持续 ${row.duration_sec} 秒才确认）` : ''
-    return `${label} 当前 ${row.value}${unit}，超该档${bound}${sustain}`
+    return tierFireTextCore(row, metricLabel, displayUnit)
   }
 
   async function runSwitchTier() {

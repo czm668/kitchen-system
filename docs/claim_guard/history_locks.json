@@ -53,9 +53,9 @@
   {
    "sha": "5e8eaa13d4536e84ef5bdeb12b032a3b943bc9f1",
    "subject": "fix(api,ui): honest demo-panel semantics backed by live verification",
-   "file": "web/src/views/ControlView.vue",
+   "file": "web/src/composables/useControlParams.js",
    "must_contain": "toastOk(`补传完成：补 ${fmtInt(data.replay?.accepted ?? 0)} 条（重复 ${data.replay?.duplicates ?? 0} 条已去重），队列剩 ${fmtInt(data.queued)} 条`)",
-   "note": "修复提交新增的核心行仍在现行代码/文档中"
+   "note": "修复提交新增的核心行仍在现行代码中（路径随「控制页拆分」迁到新文件，检查内容不变）"
   },
   {
    "sha": "2fd6d628a27e117f2a594c442cea4cfe116e2c0a",
@@ -172,9 +172,9 @@
   {
    "sha": "25c5fa0308e6981756886437c8d3aeab0835f236",
    "subject": "fix(ui): P0-2 35 处裸 :hover 全部包进 @media (hover:hover) + 触摸端 :active 按压反馈",
-   "file": "web/src/views/ControlView.vue",
+   "file": "web/src/components/control/ControlParamsEditor.vue",
    "must_contain": ".threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }",
-   "note": "修复提交新增的核心行仍在现行代码/文档中"
+   "note": "修复提交新增的核心行仍在现行代码中（路径随「控制页拆分」迁到新文件，检查内容不变）"
   },
   {
    "sha": "b056ae164f37f03c1baa9ca63a71236b18966ffd",

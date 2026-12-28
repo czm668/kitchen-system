@@ -57,7 +57,7 @@ const vueDefaults = {
   nextTick: (fn) => (typeof fn === 'function' ? fn() : undefined),
   onMounted: noop, onBeforeUnmount: noop,
 };
-const MODULE_IMPORT = /^import\s+\{([^}]*)\}\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*$/gm;
+const MODULE_IMPORT = /^import\s+([\s\S]*?)\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*$/gm;
 function stripModule(source) {
   return source
     .replace(/^import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?[ \t]*$/gm, '')
@@ -84,19 +84,20 @@ function loadModule(filename, bindings) {
   // 模块自己声明的同名符号优先（如 useToast 导出的 toastOk），不能再当参数注入，
   // 否则 new Function 会报「Identifier has already been declared」。
   const declared = topLevelNames(source);
-  const keys = Object.keys(bindings).filter((name) => !declared.has(name));
+  const scope = { ...composableBindings(filename, bindings), ...bindings };
+  const keys = Object.keys(scope).filter((name) => !declared.has(name));
   const run = new Function(...keys, source + '\nreturn {' + names.join(',') + '};');
-  return run(...keys.map((name) => bindings[name]));
+  return run(...keys.map((name) => scope[name]));
 }
 function composableBindings(filename, bindings) {
   const text = fs.readFileSync(filename, 'utf8');
   const extra = {};
-  MODULE_IMPORT.lastIndex = 0;
-  let found;
-  while ((found = MODULE_IMPORT.exec(text)) !== null) {
-    if (!/(^|\/)composables\//.test(found[2])) continue;
+  // matchAll 自带游标：嵌套加载时不会互相踩 lastIndex（共享 g 正则会死循环）
+  for (const found of text.matchAll(MODULE_IMPORT)) {
     let target = join(dirname(filename), found[2]);
     if (!target.endsWith('.js')) target += '.js';
+    // 只跟进 src/composables 下的本地模块（api/stores/utils 仍由 bindings 注入）
+    if (!target.includes('/composables/')) continue;
     const raw = fs.readFileSync(target, 'utf8');
     const exported = exportedNames(raw);
     // 导出名已全部由 bindings 提供（如 useToast）说明调用方已注入同一套桩，不必再求值

@@ -31,8 +31,10 @@ import { toastError, toastOk, toastWarn } from './useToast'
 import { fmtInt } from '../utils/format'
 import { registerDirtyGuard, snapshot } from '../utils/dirtyDraft'
 import { createRequestScope } from '../utils/requestScope'
-
-const EDIT_FIELDS = ['lower_bound', 'upper_bound', 'duration_sec', 'window_sec', 'level', 'enabled']
+import {
+  EDIT_FIELDS, normValue, readingTone as readingToneCore, rowDirty, rowPatch,
+  validateRuleCore,
+} from './controlRules.js'
 
 const KIND_LABEL = { range: '区间', duration: '持续时长', window: '时间窗', tier: '分档' }
 
@@ -325,15 +327,11 @@ export function useControlParams() {
 
   /* ---------------------------------------------------------------- 阈值 */
   function isDirty(row) {
-    const origin = baseline[String(row.id)]
-    if (!origin) return false
-    return EDIT_FIELDS.some((field) => norm(row[field]) !== norm(origin[field]))
+    return rowDirty(row, baseline[String(row.id)], EDIT_FIELDS)
   }
 
-  function norm(value) {
-    if (value === '' || value === undefined) return null
-    return value
-  }
+  /** 空串/未定义归一成 null（与 controlRules.normValue 同一口径）。 */
+  const norm = normValue
 
   function normalizedDraftRows(source) {
     return source.map((row) => {
@@ -511,21 +509,9 @@ export function useControlParams() {
     }) || criteria.rules[0]
   }
 
-  /** 读数对阈值的状态：range 出区间即异常，其余按上限比例分级。 */
+  /** 读数对阈值的状态（纯函数在 controlRules，便于 node --test 直接覆盖）。 */
   function readingTone(rule, v) {
-    if (v == null) return 'plain'
-    if (rule.kind === 'range') {
-      if (rule.lower_bound != null && v < rule.lower_bound) return 'warn'
-      if (rule.upper_bound != null && v > rule.upper_bound) return 'warn'
-      return 'ok'
-    }
-    if (rule.upper_bound != null && v >= rule.upper_bound) return 'danger'
-    // 「接近上限」只对即时阈值(tier)有意义；duration/window 是「持续越界」规则，
-    // 不能拿瞬时读数去比 0.85——否则消毒柜 112℃（100~120 达标区间内）会被
-    // upper=120 的「持续 600s」规则误标成「接近上限」。
-    if (rule.kind === 'tier' && rule.upper_bound != null && rule.upper_bound > 0
-        && v >= rule.upper_bound * 0.85) return 'warn'
-    return 'ok'
+    return readingToneCore(rule, v)
   }
 
   /** 值班视图的每一行：条件 + 动作 + 探头当前读数。 */
@@ -579,18 +565,7 @@ export function useControlParams() {
 
   /** 保存前本地校验（即时反馈；服务端 PUT /api/params 仍有权威校验兜底）。 */
   function validateRule(rule) {
-    if (rule.enabled === false || Number(rule.enabled) === 0) {
-      return { ok: true, text: '已停用，不参与判定' }
-    }
-    if (showsField(rule, 'lower_bound') && rule.lower_bound == null) return { ok: false, text: '下限缺失' }
-    if (showsField(rule, 'upper_bound') && rule.upper_bound == null) return { ok: false, text: '上限缺失' }
-    if (rule.kind === 'range' && rule.lower_bound != null && rule.upper_bound != null
-        && Number(rule.lower_bound) >= Number(rule.upper_bound)) {
-      return { ok: false, text: '下限须小于上限' }
-    }
-    if (rule.duration_sec != null && Number(rule.duration_sec) < 0) return { ok: false, text: '持续时间不能为负' }
-    if (rule.window_sec != null && Number(rule.window_sec) <= 0) return { ok: false, text: '时间窗须大于 0' }
-    return { ok: true, text: '校验通过' }
+    return validateRuleCore(rule, showsField)
   }
 
   /** 卡片级校验：任一规则不通过即整卡告警（校验状态与值班视角同源读数并排）。 */
@@ -719,14 +694,7 @@ export function useControlParams() {
     const submittedRows = dirtyRows.value.map((row) => ({ ...row }))
     // 保存前快照 diff（mergeParams 会重置 baseline，事后算不出「改了什么」）
     const diffs = pendingDiffs.value.map((row) => ({ ...row }))
-    const patch = dirtyRows.value.map((row) => {
-      const origin = baseline[String(row.id)]
-      const body = { id: row.id }
-      EDIT_FIELDS.forEach((field) => {
-        if (norm(row[field]) !== norm(origin[field])) body[field] = norm(row[field])
-      })
-      return body
-    })
+    const patch = dirtyRows.value.map((row) => rowPatch(row, baseline[String(row.id)], EDIT_FIELDS))
     if (!patch.length) {
       toastWarn('没有改动')
       return
