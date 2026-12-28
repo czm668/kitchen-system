@@ -19,7 +19,7 @@ from kitchen.domain import InvalidTransition
 
 from . import compensation
 from .llm import COMPENSATIONS
-from .models import Complaint, ComplaintState, GuestError
+from .models import Complaint, ComplaintState, Evidence, GuestError
 from .service_base import GuestServiceBase
 
 log = logging.getLogger("kitchen.guest")

@@ -17,7 +17,7 @@ from typing import Any
 from kitchen.domain import StaleVersionError
 from kitchen.process.journal import append_journal
 
-from .llm import LLMProvider
+from .llm import LLMProvider, RuleProvider
 from .models import _SUBMIT_LOCK_STRIPES, Complaint, GuestProfile
 
 log = logging.getLogger("kitchen.guest")
