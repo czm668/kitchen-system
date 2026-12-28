@@ -52,7 +52,7 @@
   "published_at": "2026-11-28T10:50:55.283377+00:00",
   "pr_png": null,
   "fallback": {
-    "reason": "clean v4 未通过冻结判据 C1/C2/C3；污染 v4 已隔离，禁止作为活性模型",
+    "reason": "clean v4 仅 C3（phone AP50 0.10359366706221573 < 0.30）未通过，C1（原四类 0.92139≥0.90）与 C2（uniform 0.81217≥0.60）通过；按失败协议撤销 v4 且不再重训（不降阈值、不补标注续训），污染 v4 已隔离，现役保持 kitchen-v1 + phone_aux",
     "failed_verdict": "FAIL",
     "failed_criteria": {
       "c1_orig4_ge_0.90": {
@@ -73,6 +73,25 @@
         "threshold": 0.3,
         "interpretable": true
       }
+    },
+    "decision": {
+      "decided_at": "2026-12-28",
+      "scope": "kitchen-v4-clean",
+      "outcome": "撤销，不再重训",
+      "failed_criterion": "c3_phone_ge_0.30",
+      "phone_AP50": 0.10359366706221573,
+      "threshold": 0.3,
+      "active_stack": [
+        "kitchen-v1",
+        "phone_aux:phone-coco-v1"
+      ],
+      "weights_retained": true,
+      "constraints": [
+        "C1/C2/C3 阈值冻结，不因演示需要下调",
+        "v4 不补标注续训、不再重跑 v4 变体",
+        "v4 数字只作问题证据，不得作为当前能力宣称",
+        "权重与裁决文件保留，不删除"
+      ]
     }
   },
   "phone_aux": {

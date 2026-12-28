@@ -904,9 +904,29 @@ def _active_payload(*, model: str, weights: Path, dataset_yaml: Path,
     }
     if model == "kitchen-v1":
         payload["fallback"] = {
-            "reason": "clean v4 未通过冻结判据 C1/C2/C3；污染 v4 已隔离，禁止作为活性模型",
+            "reason": (
+                "clean v4 仅 C3（phone AP50 < 0.30）未通过，C1/C2 通过；按失败协议撤销 v4 "
+                "且不再重训（不降阈值、不补标注续训），污染 v4 已隔离，现役保持 kitchen-v1 + phone_aux"
+            ),
             "failed_verdict": verdict["verdict"],
             "failed_criteria": verdict["criteria"],
+            "decision": {
+                "decided_at": datetime.now(timezone.utc).date().isoformat(),
+                "scope": "kitchen-v4-clean",
+                "outcome": "撤销，不再重训",
+                "failed_criterion": "c3_phone_ge_0.30",
+                "phone_AP50": (verdict.get("criteria") or {}).get(
+                    "c3_phone_ge_0.30", {}).get("value"),
+                "threshold": CRITERIA["c3_phone_ap50_ge"],
+                "active_stack": ["kitchen-v1", "phone_aux:phone-coco-v1"],
+                "weights_retained": True,
+                "constraints": [
+                    "C1/C2/C3 阈值冻结，不因演示需要下调",
+                    "v4 不补标注续训、不再重跑 v4 变体",
+                    "v4 数字只作问题证据，不得作为当前能力宣称",
+                    "权重与裁决文件保留，不删除",
+                ],
+            },
         }
     if evaluation_text is not None:
         payload["evaluation"] = _rel(_active_evaluation_path())
