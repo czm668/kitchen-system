@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G0 真机预演包 · kitchen-system</title>
+<style>
+  @page {
+    size: A4; margin: 13mm 12mm 14mm 12mm;
+    @bottom-right { content: "第 " counter(page) " / " counter(pages) " 页"; font-size: 8pt; color: #555; }
+  }
+  * { box-sizing: border-box; }
+  html { background: #f2f2f2; }
+  body {
+    margin: 0 auto;
+    max-width: 210mm;
+    background: #fff;
+    color: #111;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 10.2pt;
+    line-height: 1.55;
+  }
+  .sheet { padding: 12mm 12mm 10mm; }
+  h1 { font-size: 24pt; margin: 4mm 0 2mm; letter-spacing: .5mm; }
+  h2 { font-size: 14pt; margin: 0 0 4mm; padding-bottom: 1.5mm; border-bottom: .5mm solid #111; }
+  h3 { font-size: 11.5pt; margin: 5mm 0 2mm; page-break-after: avoid; }
+  h4 { font-size: 10.5pt; margin: 3mm 0 1.5mm; page-break-after: avoid; }
+  p { margin: 1.5mm 0; }
+  .kicker { font-size: 9pt; letter-spacing: 1mm; text-transform: uppercase; color: #444; }
+  .sub { font-size: 10pt; color: #333; }
+  .muted { color: #555; font-size: 9pt; }
+  .page-break { page-break-before: always; }
+  .avoid { page-break-inside: avoid; }
+  .cover { padding: 22mm 12mm 10mm; }
+  .cover .rule { border-top: 1.2mm solid #111; margin: 4mm 0; }
+  .notice {
+    border: .5mm solid #111; padding: 3mm 4mm; margin: 5mm 0;
+    background: #f7f7f7;
+  }
+  .notice strong { font-size: 10.5pt; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  tr { page-break-inside: avoid; }
+  thead { display: table-header-group; }
+  th, td { border: .25mm solid #333; padding: 1.4mm 1.8mm; vertical-align: top; }
+  th { background: #ececec; font-weight: 600; text-align: left; }
+  .meta td { height: 9mm; }
+  .meta th { width: 28%; }
+  .form td { height: 10mm; }
+  .form th:nth-child(1) { width: 24%; }
+  .form th:nth-child(2) { width: 42%; }
+  .form th:nth-child(3) { width: 34%; }
+  .form td:nth-child(3) { font-size: 8.3pt; word-break: break-word; }
+  .tight td, .tight th { padding: 1mm 1.4mm; font-size: 8.8pt; }
+  .center { text-align: center; }
+  .nowrap { white-space: nowrap; }
+  pre {
+    margin: 2mm 0; padding: 2.5mm 3mm; border: .3mm solid #555;
+    background: #f7f7f7; font-family: Consolas, "Courier New", monospace;
+    font-size: 8.2pt; line-height: 1.45; white-space: pre-wrap;
+    word-break: normal; overflow-wrap: anywhere;
+  }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 8.8pt; }
+  ul, ol { margin: 1.5mm 0 1.5mm 5mm; padding: 0; }
+  li { margin: .8mm 0; }
+  .chk {
+    display: inline-block; width: 3.6mm; height: 3.6mm;
+    border: .35mm solid #111; margin-right: 1.6mm; vertical-align: -.55mm;
+    background: #fff;
+  }
+  .checklist { list-style: none; margin-left: 0; }
+  .checklist li { line-height: 1.85; }
+  .sig {
+    display: inline-block; min-width: 38mm; height: 5mm;
+    border-bottom: .3mm solid #111; vertical-align: -.8mm;
+  }
+  .sig.short { min-width: 24mm; }
+  .signrow { margin: 4mm 0 1mm; line-height: 2.2; }
+  .signrow span.label { margin-right: 1.5mm; }
+  .card { border: .45mm solid #111; padding: 3.5mm 4mm; margin: 0 0 5mm; page-break-inside: avoid; }
+  .card h3 { margin-top: 0; border-bottom: .25mm solid #999; padding-bottom: 1mm; }
+  .tag { display: inline-block; border: .3mm solid #111; padding: .2mm 1.5mm; font-size: 8pt; margin-left: 2mm; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3mm; }
+  .foot { margin-top: 6mm; border-top: .3mm solid #777; padding-top: 2mm; font-size: 8.2pt; color: #444; }
+  .checkbox-line { margin: 1.2mm 0; }
+  .result { white-space: nowrap; font-size: 8.6pt; }
+  .result .chk { width: 3.2mm; height: 3.2mm; margin-right: 1mm; }
+  .p0 th:nth-child(1) { width: 9%; }
+  .p0 th:nth-child(2) { width: 14%; }
+  .p0 th:nth-child(3) { width: 38%; }
+  .p0 th:nth-child(4) { width: 14%; }
+  .p0 th:nth-child(5) { width: 12%; }
+  .p0 th:nth-child(6) { width: 13%; }
+  .p1 th:nth-child(1) { width: 9%; }
+  .p1 th:nth-child(2) { width: 14%; }
+  .p1 th:nth-child(3) { width: 38%; }
+  .p1 th:nth-child(4) { width: 14%; }
+  .p1 th:nth-child(5) { width: 12%; }
+  .p1 th:nth-child(6) { width: 13%; }
+  .checkrow td { height: 22mm; }
+  @media print {
+    html { background: #fff; }
+    body { max-width: none; font-size: 9.8pt; }
+    .sheet { padding: 0; }
+    .no-print { display: none; }
+    a { color: #000; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<!-- ================= COVER ================= -->
+<header class="cover">
+  <div class="kicker">kitchen-system · G0 真机预演包</div>
+  <div class="rule"></div>
+  <h1>G0 真机预演包</h1>
+  <p class="sub">G0-01～G0-05 证据采集 · 隔离启动 · 指纹清单 · 011 只读核查 · P0/P1 勾选表</p>
+  <p class="sub">依据：<code>docs/真机验收标准_v1.md</code>（v1.0-draft，2026-12-16，待签字）与 L0 <code>00_当前状态.md</code>（2026-12-16.5）。</p>
+
+  <div class="notice">
+    <strong>使用边界（先读）</strong>
+    <ul>
+      <li>本包是<strong>预演/演练材料</strong>。验收标准 v1 未签字前，不得把本包任何结果写成“真机验收通过”。</li>
+      <li>未测 ≠ 通过；阻塞 ≠ 通过；部分证据 ≠ 通过。只有“通过”才计数。</li>
+      <li>预演期间<strong>不得占用或重启生产 MQTT 1883、生产后端 8000/8848</strong>；测试统一用 <strong>18883 / 18000</strong>。</li>
+      <li>不得接真实燃气；阀只接水或压缩空气；教室禁明火；第二人复核必须在场。</li>
+      <li>未经用户书面授权，不得修改生产 <code>.ino</code> 或 <code>secrets.h</code>。接真机预演必须使用指向 18883 的<strong>测试固件副本</strong>。</li>
+      <li>证据必须原始：不删负样本、不改标签、不调阈值凑通过；原始文件写保护，另存哈希。</li>
+    </ul>
+  </div>
+
+  <table class="meta">
+    <tr><th>轮次 / 日期</th><td>第 ______ 轮　　______ 年 ____ 月 ____ 日</td></tr>
+    <tr><th>地点 / 实验台</th><td>______________________________________________</td></tr>
+    <tr><th>执行人 / 角色</th><td>______________________________________________</td></tr>
+    <tr><th>第二人复核 / 角色</th><td>______________________________________________</td></tr>
+    <tr><th>代码分支 / 提交号</th><td>______________________________________________</td></tr>
+    <tr><th>测试 broker / 后端</th><td>broker 127.0.0.1:18883　后端 127.0.0.1:18000（或记录实际值：____________）</td></tr>
+    <tr><th>生产端口确认</th><td><span class="chk"></span>1883 未动　<span class="chk"></span>8000 未动　<span class="chk"></span>8848 未动　（见 G0-03 端口记录）</td></tr>
+    <tr><th>证据根目录</th><td><code>var/g0_evidence/&lt;YYYY-MM-DD&gt;-G0-r&lt;NN&gt;/</code></td></tr>
+  </table>
+
+  <p class="muted">打印建议：A4 纵向、边距“默认”、勾选“背景图形”；本页与签字页必须打印。电子版可复制命令块。</p>
+</header>
+
+<!-- ================= 0. RULES ================= -->
+<section class="page-break">
+  <h2>0. 证据规则与端口隔离红线</h2>
+
+  <h3>0.1 证据文件命名与存放</h3>
+  <table class="tight">
+    <tr><th style="width:26%">规则</th><th>要求</th></tr>
+    <tr><td>根目录</td><td><code>var/g0_evidence/&lt;YYYY-MM-DD&gt;-G0-r&lt;NN&gt;/</code>（<code>var/</code> 已被 .gitignore 忽略，避免证据入库；正式验收可复制到 <code>evidence/&lt;日期&gt;-&lt;case-id&gt;/</code>，但必须保持只读与哈希）</td></tr>
+    <tr><td>分目录</td><td>每个用例一个子目录：<code>G0-01/</code>、<code>G0-02/</code>……<code>HIL-04/</code>、<code>VIS-01/</code>。</td></tr>
+    <tr><td>文件名</td><td><code>&lt;CASE&gt;_&lt;type&gt;_&lt;seq&gt;.&lt;ext&gt;</code>；全 ASCII、小写、无空格；<code>type</code> 取 <code>photo / video / log / txt / sql / json / screenshot / scan</code>；重试加 <code>_r2</code>，不得覆盖。</td></tr>
+    <tr><td>索引</td><td>根目录 <code>INDEX.csv</code>，列：<code>case_id,file,type,captured_at,device,operator,sha256,size_bytes,note</code>。每个文件一行。</td></tr>
+    <tr><td>完整性</td><td>每个用例目录执行 <code>sha256sum * &gt; SHA256SUMS</code>（Windows 用 <code>Get-FileHash</code> 生成清单）；原始文件设为只读。禁止裁切、滤镜、覆盖。</td></tr>
+    <tr><td>脱敏</td><td>口令、token、密钥、真实姓名/手机号不得入证据；必须保留原始时，另存 <code>_redacted</code> 副本，并在 INDEX 备注“原始未删”。</td></tr>
+    <tr><td>时间</td><td>每份证据记录采集时间与时区；主机与设备时间基准写入 G0-05。</td></tr>
+  </table>
+
+  <h3>0.2 端口与进程红线</h3>
+  <table class="tight">
+    <tr><th style="width:18%">用途</th><th style="width:20%">允许使用</th><th>禁止动作</th></tr>
+    <tr><td>生产 MQTT</td><td><strong>1883</strong>（只读观察）</td><td>不得 kill、不得重启、不得让测试固件连入、不得清 retained。</td></tr>
+    <tr><td>生产后端</td><td><strong>8000 / 8848</strong>（只读观察）</td><td>不得 kill、不得重启、不得改库、不得把预演流量打进去。</td></tr>
+    <tr><td>预演 broker</td><td><strong>18883</strong></td><td>不得改成 1883；不得 bind 到生产网卡。</td></tr>
+    <tr><td>预演后端</td><td><strong>18000</strong></td><td>不得改成 8000/8848；不得指向生产 DB/broker。</td></tr>
+  </table>
+  <p class="muted">若 18883/18000 已被占用，成对改用 18884/18001，并在封面与 G0-03 记录；<strong>绝不能</strong>为了省事改用 1883/8000。</p>
+
+  <h3>0.3 预演前的三个“不”</h3>
+  <ul class="checklist">
+    <li><span class="chk"></span>不接真实燃气、不接 220V 负载、不释放打火机气体。</li>
+    <li><span class="chk"></span>不在未授权时改生产 <code>.ino</code>/<code>secrets.h</code>；接真机只用测试固件副本。</li>
+    <li><span class="chk"></span>不在生产库上执行任何写语句；011 只读 SQL 也必须用只读账号。</li>
+  </ul>
+</section>
+
+<!-- ================= 1. G0 FORMS ================= -->
+<section class="page-break">
+  <h2>1. G0-01～G0-05 证据采集模板</h2>
+  <p class="muted">每条都要“拍/采什么、记哪些字段、文件怎么命名、放在哪里”。判定栏只在证据齐全后勾“通过”。</p>
+
+  <!-- G0-01 -->
+  <article class="card">
+    <h3>G0-01 版本冻结 <span class="tag">P0 准入</span></h3>
+    <p><strong>目标：</strong>任何上电/接线前，冻结代码、固件、模型、配置四类版本，保证本轮可复现。</p>
+    <h4>拍什么 / 采什么</h4>
+    <ol>
+      <li>代码：当前分支、提交号、<code>git status --porcelain</code>（有未提交改动必须列出文件并说明）。</li>
+      <li>固件：节点 B 与节点 A 的 <code>.ino</code> 源码 sha256；实际烧录的 <code>.bin</code> sha256；FQBN、ESP32 core 版本、上传端口。</li>
+      <li>模型：<code>weights/kitchen.pt</code> sha256；<code>src/kitchen/ai/active_vision_model.json</code> sha256；核对 manifest 里的 <code>weights_sha256</code> 是否一致；缺失的 aux 权重如实记“缺失”。</li>
+      <li>配置：<code>KITCHEN_ENV</code>、账号来源（env/默认测试）、测试 DB 路径、broker/后端端口；只记字段与脱敏摘要，不记口令。</li>
+    </ol>
+    <table class="form">
+      <tr><th>记录字段</th><th>值</th><th>证据文件</th></tr>
+      <tr><td>分支 / 提交号</td><td></td><td>G0-01/fingerprints.txt</td></tr>
+      <tr><td>工作区是否干净</td><td></td><td>G0-01/git_status.txt</td></tr>
+      <tr><td>节点 B 源码 / bin sha256</td><td></td><td>G0-01/build_node.log</td></tr>
+      <tr><td>节点 A 源码 / bin sha256</td><td></td><td>G0-01/build_cam.log</td></tr>
+      <tr><td>模型 / manifest sha256</td><td></td><td>G0-01/fingerprints.txt</td></tr>
+      <tr><td>FQBN / core / 上传口</td><td></td><td>G0-01/arduino_core_list.txt</td></tr>
+      <tr><td>配置摘要（脱敏）</td><td></td><td>G0-01/config_redacted.txt</td></tr>
+      <tr><td>异常 / 缺失项</td><td></td><td>G0-01/notes.txt</td></tr>
+    </table>
+    <p class="muted"><strong>命名与路径：</strong><code>G0-01/fingerprints.txt</code>、<code>G0-01/git_status.txt</code>、<code>G0-01/build_node.log</code>、<code>G0-01/build_cam.log</code>、<code>G0-01/arduino_core_list.txt</code>、<code>G0-01/config_redacted.txt</code>、<code>G0-01/record_scan.pdf</code>。</p>
+    <p class="result"><span class="chk"></span>通过　<span class="chk"></span>失败　<span class="chk"></span>阻塞　<span class="chk"></span>未测</p>
+    <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">复核人签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+  </article>
+
+  <!-- G0-02 -->
+  <article class="card">
+    <h3>G0-02 安全布防 <span class="tag">P0 准入</span></h3>
+    <p><strong>目标：</strong>上电前确认所有执行器接假负载、阀门不接燃气、第二人在场，并留下可复核的布防证据。</p>
+    <h4>拍什么 / 采什么</h4>
+    <ul class="checklist">
+      <li><span class="chk"></span>继电器/风扇输出接指示灯或低压假负载，不接真实设备。</li>
+      <li><span class="chk"></span>阀只接水或压缩空气，<strong>绝不接真实燃气</strong>。</li>
+      <li><span class="chk"></span>插座负载不接 220V；外部 5V 与开发板共地，且不接板载 5V。</li>
+      <li><span class="chk"></span>改线前已断开外部 5V，并拍照记录断电状态。</li>
+      <li><span class="chk"></span>教室禁明火；火焰测试若要做，另按获准替代方案执行。</li>
+      <li><span class="chk"></span>第二人复核在场，完成接线复核并签字。</li>
+      <li><span class="chk"></span>布防全景、执行器特写、阀门介质、断电/复电各一段视频或照片。</li>
+    </ul>
+    <table class="form">
+      <tr><th>记录字段</th><th>值</th><th>证据文件</th></tr>
+      <tr><td>接线版本 / 假负载编号</td><td></td><td>G0-02/safety_close_01.jpg</td></tr>
+      <tr><td>阀门介质（水/空气）</td><td></td><td>G0-02/valve_01.jpg</td></tr>
+      <tr><td>断电确认 / 复电时间</td><td></td><td>G0-02/safety_wide_01.mp4</td></tr>
+      <tr><td>共地 / 板载 5V 确认</td><td></td><td>G0-02/checklist_scan.pdf</td></tr>
+      <tr><td>第二人姓名 / 角色</td><td></td><td>G0-02/second_person_sign_01.jpg</td></tr>
+    </table>
+    <p class="muted"><strong>命名与路径：</strong><code>G0-02/safety_wide_01.mp4</code>、<code>G0-02/safety_close_01.jpg</code>、<code>G0-02/valve_01.jpg</code>、<code>G0-02/checklist_scan.pdf</code>、<code>G0-02/second_person_sign_01.jpg</code>。</p>
+    <p class="result"><span class="chk"></span>通过　<span class="chk"></span>失败　<span class="chk"></span>阻塞　<span class="chk"></span>未测</p>
+    <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">第二人复核签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+  </article>
+
+  <!-- G0-03 -->
+  <article class="card">
+    <h3>G0-03 环境隔离 <span class="tag">P0 准入</span></h3>
+    <p><strong>目标：</strong>证明预演使用独立目录、独立 DB、独立 broker、测试账号，且生产 1883/8000/8848 未被触碰。</p>
+    <h4>拍什么 / 采什么</h4>
+    <ol>
+      <li>启动前端口快照：1883、8000、8848、18883、18000 的监听 PID；生产 PID 记下但不 kill。</li>
+      <li>独立目录与 DB 路径；确认不是 <code>var/runtime.db</code>，不是生产 MySQL。</li>
+      <li>测试 broker 与后端启动命令（口令脱敏）；账号来源与角色清单（不拍口令）。</li>
+      <li>启动后端口快照：18883/18000 属于测试进程；1883/8000/8848 的 PID 与启动前一致。</li>
+      <li>如复用测试库，先备份并记录 sha256；新建空库则写“新建空库，无备份”。</li>
+    </ol>
+    <table class="form">
+      <tr><th>记录字段</th><th>值</th><th>证据文件</th></tr>
+      <tr><td>测试根目录 / DB 路径</td><td></td><td>G0-03/db_path.txt</td></tr>
+      <tr><td>broker bind / 端口</td><td></td><td>G0-03/startup_cmd_redacted.txt</td></tr>
+      <tr><td>后端 host / 端口</td><td></td><td>G0-03/startup_cmd_redacted.txt</td></tr>
+      <tr><td>账号来源 / 角色</td><td></td><td>G0-03/accounts_redacted.txt</td></tr>
+      <tr><td>生产端口 PID（前/后）</td><td></td><td>G0-03/ports_before.txt / ports_after.txt</td></tr>
+      <tr><td>备份路径 / sha256</td><td></td><td>G0-03/backup_sha256.txt</td></tr>
+    </table>
+    <p class="muted"><strong>命名与路径：</strong><code>G0-03/ports_before.txt</code>、<code>G0-03/ports_after.txt</code>、<code>G0-03/startup_cmd_redacted.txt</code>、<code>G0-03/db_path.txt</code>、<code>G0-03/accounts_redacted.txt</code>、<code>G0-03/backup_sha256.txt</code>。</p>
+    <p class="result"><span class="chk"></span>通过　<span class="chk"></span>失败　<span class="chk"></span>阻塞　<span class="chk"></span>未测</p>
+    <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">复核人签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+  </article>
+
+  <!-- G0-04 -->
+  <article class="card">
+    <h3>G0-04 现场自检 <span class="tag">P0 准入</span></h3>
+    <p><strong>目标：</strong>上电后确认 GPIO 安全电平、传感器有原始读数、设备联网、三端可登录。</p>
+    <h4>拍什么 / 采什么</h4>
+    <ol>
+      <li>串口启动日志：GPIO40/41/42 上电电平必须为高/高/高；记录复位原因与固件版本行。</li>
+      <li>原始读数：t / h / gas_level / sterilize_temp / fridge / freezer / sample；HX711 若接入则记 weight_g；<strong>未接的指标写“缺失”，不得写 0</strong>。</li>
+      <li>网络：Wi-Fi 关联、MQTT connected 行（broker 必须是 18883，不是 1883）。</li>
+      <li>管理端：<code>http://&lt;测试主机&gt;:18000</code> 登录；TFT 登录；小程序开发者工具登录（关闭合法域名校验）。</li>
+    </ol>
+    <table class="form">
+      <tr><th>记录字段</th><th>值</th><th>证据文件</th></tr>
+      <tr><td>串口 / 上电时间</td><td></td><td>G0-04/serial_01.log</td></tr>
+      <tr><td>GPIO40 / 41 / 42</td><td></td><td>G0-04/gpio_boot_01.jpg</td></tr>
+      <tr><td>原始读数（7 项）</td><td></td><td>G0-04/sensor_raw_01.txt</td></tr>
+      <tr><td>MQTT broker / 设备 ID</td><td></td><td>G0-04/serial_01.log</td></tr>
+      <tr><td>Web / TFT / 小程序登录</td><td></td><td>G0-04/web_login_01.png 等</td></tr>
+      <tr><td>异常 / 缺测项</td><td></td><td>G0-04/notes.txt</td></tr>
+    </table>
+    <p class="muted"><strong>命名与路径：</strong><code>G0-04/serial_01.log</code>、<code>G0-04/gpio_boot_01.jpg</code>、<code>G0-04/sensor_raw_01.txt</code>、<code>G0-04/web_login_01.png</code>、<code>G0-04/tft_login_01.jpg</code>、<code>G0-04/miniapp_login_01.mp4</code>、<code>G0-04/notes.txt</code>。</p>
+    <p class="muted"><strong>阻塞规则：</strong>若测试固件尚未指向 18883，禁止上电接真机；G0-04 真机部分记“阻塞”，只能做桌面预演。</p>
+    <p class="result"><span class="chk"></span>通过　<span class="chk"></span>失败　<span class="chk"></span>阻塞　<span class="chk"></span>未测</p>
+    <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">复核人签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+  </article>
+
+  <!-- G0-05 -->
+  <article class="card">
+    <h3>G0-05 证据准备 <span class="tag">P0 准入</span></h3>
+    <p><strong>目标：</strong>证明“能录、能拍、能存、能对时”，避免做完实验才发现证据缺失。</p>
+    <h4>拍什么 / 采什么</h4>
+    <ol>
+      <li>根目录已建：<code>var/g0_evidence/&lt;日期&gt;-G0-r&lt;NN&gt;/</code>，各用例子目录已建。</li>
+      <li>录屏/拍照/串口日志各做一次 10 秒试录，确认声音、画面、时间戳可读。</li>
+      <li>主机时间与设备时间同一画面；记录偏移秒数（设备串口 <code>ts=</code> 与主机时间）。</li>
+      <li>存储剩余空间 ≥ 本次预计证据的 3 倍；准备第二份备份位置。</li>
+      <li>INDEX.csv 已建表头；本页签字后不得再改表头。</li>
+    </ol>
+    <table class="form">
+      <tr><th>记录字段</th><th>值</th><th>证据文件</th></tr>
+      <tr><td>证据根目录</td><td></td><td>G0-05/root_path.txt</td></tr>
+      <tr><td>主机 / 设备时间与偏移</td><td></td><td>G0-05/time_sync_01.txt</td></tr>
+      <tr><td>存储剩余 / 备份位置</td><td></td><td>G0-05/storage_01.txt</td></tr>
+      <tr><td>试录文件</td><td></td><td>G0-05/test_record_01.mp4</td></tr>
+      <tr><td>INDEX.csv 是否建好</td><td></td><td>G0-05/INDEX.csv</td></tr>
+    </table>
+    <p class="muted"><strong>命名与路径：</strong><code>G0-05/root_path.txt</code>、<code>G0-05/time_sync_01.txt</code>、<code>G0-05/storage_01.txt</code>、<code>G0-05/test_record_01.mp4</code>、根目录 <code>INDEX.csv</code>。</p>
+    <p class="result"><span class="chk"></span>通过　<span class="chk"></span>失败　<span class="chk"></span>阻塞　<span class="chk"></span>未测</p>
+    <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">复核人签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+  </article>
+</section>
+
+<!-- ================= 2. COMMANDS ================= -->
+<section class="page-break">
+  <h2>2. 隔离启动命令（不碰生产 1883 / 8000）</h2>
+  <p><strong>端口约定：</strong>测试 broker <code>18883</code>，测试后端 <code>18000</code>。生产若是 8000 或 8848，都不使用；若 18883/18000 被占用，成对改为 18884/18001，并记录。</p>
+
+  <h3>2.0 启动前端口预检（先做，不改任何进程）</h3>
+  <p>Linux / macOS：</p>
+  <pre>ss -ltnp | grep -E ':(1883|8000|8848|18883|18000)\b' || true
+# macOS 无 ss 时：
+lsof -nP -iTCP -sTCP:LISTEN | grep -E ':(1883|8000|8848|18883|18000)\b' || true</pre>
+  <p>Windows PowerShell：</p>
+  <pre>Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+  Where-Object { $_.LocalPort -in 1883,8000,8848,18883,18000 } |
+  Select-Object LocalAddress,LocalPort,OwningProcess | Sort-Object LocalPort</pre>
+  <p class="muted">把输出存为 <code>G0-03/ports_before.txt</code>。若 1883/8000/8848 有监听，<strong>记录 PID 后离开</strong>；不要 kill。</p>
+
+  <h3>2.1 建目录、装隔离依赖</h3>
+  <p>Linux / macOS（bash）：</p>
+  <pre>cd &lt;kitchen仓库根&gt;
+mkdir -p var/g0_rehearsal/{api,db,logs} var/g0_evidence/2026-12-28-G0-r1
+python3 -m venv .venv-g0
+. .venv-g0/bin/activate
+python -m pip install -U pip
+pip install -e ".[mqtt]"</pre>
+  <p>Windows PowerShell：</p>
+  <pre>Set-Location &lt;kitchen仓库根&gt;
+New-Item -ItemType Directory -Force var\g0_rehearsal\api,var\g0_rehearsal\db,var\g0_rehearsal\logs,var\g0_evidence\2026-12-28-G0-r1 | Out-Null
+py -3.11 -m venv .venv-g0
+.\.venv-g0\Scripts\Activate.ps1
+python -m pip install -U pip
+pip install -e ".[mqtt]"</pre>
+  <p class="muted">若本机已有可用的 <code>amqtt</code>/<code>paho-mqtt</code>，可跳过 venv；但必须在 G0-01 记录解释器路径与包版本。</p>
+
+  <h3>2.2 构建前端（后端要托管 web/dist）</h3>
+  <pre>cd web
+npm ci
+npm run build
+cd ..
+# 确认 web/dist/index.html 存在</pre>
+  <p class="muted">若只预演 API、不登录管理端，可暂不构建；但 G0-04 的 Web/TFT/小程序登录项必须构建。</p>
+
+  <h3>2.3 启动测试 broker（终端 A）</h3>
+  <p>纯本机预演（真机不接入）：</p>
+  <pre>python tools/mqtt_broker_standalone.py --bind 127.0.0.1 --port 18883 2>&1 | tee var/g0_rehearsal/logs/broker.log</pre>
+  <p>接真机预演（仅在隔离实验网；防火墙限制来源）：</p>
+  <pre>python tools/mqtt_broker_standalone.py --bind 0.0.0.0 --port 18883 2>&1 | tee var/g0_rehearsal/logs/broker.log</pre>
+  <p class="muted">看到 <code>BROKER_READY bind=...:18883</code> 才算启动。不得改成 1883。</p>
+
+  <h3>2.4 启动测试后端（终端 B）</h3>
+  <p>Linux / macOS（bash）：</p>
+  <pre>export KITCHEN_ADMIN_PASSWORD='G0-Test-Only-ChangeMe'
+export KITCHEN_API_SECRET="$(openssl rand -hex 32)"
+python -m kitchen.api.server \
+  --host 127.0.0.1 --port 18000 \
+  --static web/dist \
+  --var var/g0_rehearsal/api \
+  --db var/g0_rehearsal/db/runtime.db \
+  --broker 127.0.0.1:18883 \
+  --no-seed \
+  --audit-anchor-path var/g0_rehearsal/api/anchor.jsonl \
+  2>&1 | tee var/g0_rehearsal/logs/server.log</pre>
+  <p>Windows PowerShell：</p>
+  <pre>$env:KITCHEN_ADMIN_PASSWORD = "G0-Test-Only-ChangeMe"
+$env:KITCHEN_API_SECRET = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+python -m kitchen.api.server `
+  --host 127.0.0.1 --port 18000 `
+  --static web/dist `
+  --var var/g0_rehearsal/api `
+  --db var/g0_rehearsal/db/runtime.db `
+  --broker 127.0.0.1:18883 `
+  --no-seed `
+  --audit-anchor-path var/g0_rehearsal/api/anchor.jsonl `
+  2>&1 | Tee-Object -FilePath var/g0_rehearsal/logs/server.log</pre>
+  <p class="muted"><code>--no-seed</code> 必须保留；<strong>不要加 <code>--demo</code></strong>。<code>--broker</code> 会自动关闭内置假采样，避免真/假帧混流。</p>
+
+  <h3>2.5 启动后验证</h3>
+  <pre>curl -fsS http://127.0.0.1:18000/api/health
+ss -ltnp | grep -E ':(1883|8000|8848|18883|18000)\b' || true
+ls -l var/g0_rehearsal/db/runtime.db</pre>
+  <p>Windows：</p>
+  <pre>Invoke-RestMethod http://127.0.0.1:18000/api/health
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+  Where-Object { $_.LocalPort -in 1883,8000,8848,18883,18000 } |
+  Select-Object LocalAddress,LocalPort,OwningProcess | Sort-Object LocalPort
+Get-Item var/g0_rehearsal/db/runtime.db</pre>
+  <p class="muted">再执行一次 <code>stat</code>/<code>Get-Item</code> 对比 <code>var/runtime.db</code> 的修改时间，确认生产库未被写。存为 <code>G0-03/ports_after.txt</code> 与 <code>G0-03/db_path.txt</code>。</p>
+
+  <h3>2.6 接真机预演的额外前提（必读）</h3>
+  <div class="notice">
+    <strong>生产固件默认指向 1883。禁止直接上电接生产 broker。</strong>
+    <ul>
+      <li>复制节点 B sketch 到测试目录（如 <code>var/g0_rehearsal/firmware/node_g0/</code>），在副本的 <code>secrets.h</code> 中把 <code>MQTT_BROKER</code> 改为测试主机 LAN IP、<code>MQTT_PORT</code> 改为 <code>18883</code>；原生产 <code>secrets.h</code> 不动。</li>
+      <li>测试固件单独编译、单独记 sha256；这就是 G0-01 的“实际烧录 bin”。</li>
+      <li>后端若需被 TFT/小程序访问，把 <code>--host 127.0.0.1</code> 改为 <code>--host 0.0.0.0</code>，并仅在隔离实验网放行 18000。</li>
+      <li>若测试固件未准备好：G0-04 真机部分记“阻塞”，不得用生产固件凑数。</li>
+    </ul>
+  </div>
+
+  <h3>2.7 收尾</h3>
+  <pre># 两个终端分别 Ctrl+C；确认端口释放
+ss -ltnp | grep -E ':(1883|8000|8848|18883|18000)\b' || true
+# 确认没有测试进程残留
+ps -ef | grep -E 'mqtt_broker_standalone|kitchen.api.server' | grep -v grep || true</pre>
+  <p class="muted">只停止你启动的 18883/18000 进程；不要对 1883/8000/8848 的 PID 执行 kill。</p>
+</section>
+
+<!-- ================= 3. FINGERPRINTS ================= -->
+<section class="page-break">
+  <h2>3. 指纹清单：怎么算、记到哪里</h2>
+
+  <table class="tight">
+    <tr><th style="width:18%">对象</th><th style="width:44%">命令</th><th>记录位置</th></tr>
+    <tr><td>当前分支 / 提交</td><td><code>git branch --show-current</code><br><code>git rev-parse HEAD</code><br><code>git status --porcelain=v1</code></td><td><code>G0-01/fingerprints.txt</code> 与 <code>G0-01/git_status.txt</code></td></tr>
+    <tr><td>固件源码（节点 B）</td><td><code>sha256sum firmware/esp32node/kitchen_node_production/kitchen_node_production.ino</code></td><td><code>G0-01/fingerprints.txt</code></td></tr>
+    <tr><td>固件源码（节点 A）</td><td><code>sha256sum firmware/esp32cam/esp32cam.ino</code></td><td><code>G0-01/fingerprints.txt</code></td></tr>
+    <tr><td>固件产物（节点 B）</td><td>按 <code>build.ps1</code> 编译后：<code>sha256sum .build/kitchen_node_production.ino.bin</code></td><td><code>G0-01/fingerprints.txt</code> + <code>build_node.log</code></td></tr>
+    <tr><td>固件产物（节点 A）</td><td><code>arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" --output-dir .build firmware/esp32cam</code> 后哈希 <code>esp32cam.ino.bin</code></td><td><code>G0-01/fingerprints.txt</code> + <code>build_cam.log</code></td></tr>
+    <tr><td>模型权重</td><td><code>sha256sum weights/kitchen.pt</code>；与 <code>active_vision_model.json</code> 的 <code>weights_sha256</code> 比对</td><td><code>G0-01/fingerprints.txt</code></td></tr>
+    <tr><td>模型 manifest</td><td><code>sha256sum src/kitchen/ai/active_vision_model.json</code></td><td><code>G0-01/fingerprints.txt</code></td></tr>
+    <tr><td>工具链</td><td><code>arduino-cli core list</code>（节点 B 要求 <code>esp32:esp32 2.0.17</code>）；FQBN、上传口</td><td><code>G0-01/arduino_core_list.txt</code></td></tr>
+  </table>
+
+  <h3>3.1 建议的 <code>fingerprints.txt</code> 模板</h3>
+  <pre># G0-01 fingerprint (redact secrets)
+date=2026-12-28T09:00:00+08:00
+operator=____
+git_branch=____
+git_commit=____
+git_dirty=____            # empty = clean
+firmware_node_src=firmware/esp32node/kitchen_node_production/kitchen_node_production.ino
+firmware_node_src_sha256=____
+firmware_node_bin=____.ino.bin
+firmware_node_bin_sha256=____
+firmware_cam_src=firmware/esp32cam/esp32cam.ino
+firmware_cam_src_sha256=____
+firmware_cam_bin=____.ino.bin
+firmware_cam_bin_sha256=____
+model=weights/kitchen.pt
+model_sha256=____
+manifest=src/kitchen/ai/active_vision_model.json
+manifest_sha256=____
+manifest_weights_sha256=____
+fqbn=____
+core=esp32:esp32 2.0.17
+upload_port=____
+python=____
+amqtt=____
+paho=____</pre>
+
+  <h3>3.2 Windows PowerShell 取哈希</h3>
+  <pre>Get-FileHash weights\kitchen.pt -Algorithm SHA256
+Get-FileHash firmware\esp32node\kitchen_node_production\.build\kitchen_node_production.ino.bin -Algorithm SHA256
+git rev-parse HEAD
+git status --porcelain=v1</pre>
+
+  <h3>3.3 判定规则</h3>
+  <ul>
+    <li><code>sha256sum weights/kitchen.pt</code> 必须等于 manifest 的 <code>weights_sha256</code>；不等即 <strong>FAIL</strong>，不得继续。</li>
+    <li><code>.ino</code> 源码哈希只证明“源码版本”，<strong>不能替代</strong>实际烧录的 <code>.bin</code> 哈希；正式 G0-01 必须两者都有。</li>
+    <li>若 aux 模型文件缺失（如 <code>phone_aux</code> 训练产物已压缩移除），如实记“缺失，运行时按可选增强降级”，不得写“通过”。</li>
+    <li>把 <code>fingerprints.txt</code> 本身再哈希一次，写入 <code>INDEX.csv</code>。</li>
+  </ul>
+  <p class="muted">当前工作区示例（仅作对照，正式以本轮文件为准）：<code>weights/kitchen.pt</code> = <code>c7feb50598853642192bdabc602a29e431280601669c95ee5c9e88c8acda18b8</code>；manifest = <code>2e5fdf5cd98db835ace470c41cd8bf0dd218236f9fd9108d792f04000c80faad</code>。</p>
+</section>
+
+<!-- ================= 4. 011 SQL ================= -->
+<section class="page-break">
+  <h2>4. 011 只读核查 SQL（最小语句集）</h2>
+  <div class="notice">
+    <strong>只读纪律：</strong>本清单不含任何 <code>ALTER</code>/<code>UPDATE</code>/<code>DELETE</code>。使用只读账号，连接目标库后执行；建议在业务低峰执行，输出全程 tee 到证据文件。011 是否执行由用户在查看结果后拍板，本包不执行迁移。
+  </div>
+
+  <h3>4.1 连接与留证</h3>
+  <pre># 推荐：把只读账号写在 ~/.my.cnf.g0（chmod 600），避免口令进 shell 历史
+mysql --defaults-extra-file="$HOME/.my.cnf.g0" \
+      --database="&lt;目标库名&gt;" --batch --raw --table \
+      &lt; 011_readonly.sql \
+      | tee var/g0_evidence/2026-12-28-G0-r1/G0-011_readonly.txt</pre>
+  <p class="muted">Windows 可用 <code>mysql.exe</code> 同样参数；输出重定向到 <code>G0-011_readonly.txt</code>。不要用 <code>-p明文</code>。</p>
+
+  <h3>4.2 保存为 <code>011_readonly.sql</code></h3>
+  <pre>SET SESSION TRANSACTION READ ONLY;
+START TRANSACTION READ ONLY;
+
+-- 1) 实例与库默认排序规则
+SELECT VERSION() AS mysql_version,
+       DATABASE() AS db_name,
+       @@character_set_server AS server_charset,
+       @@collation_server AS server_collation;
+
+SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME
+FROM information_schema.SCHEMATA
+WHERE SCHEMA_NAME = DATABASE();
+
+-- 2) 迁移台账：011 是否已登记、校验和是否与文件一致
+SELECT version, name, checksum, applied_at
+FROM schema_migrations
+ORDER BY version;
+
+-- 3) 表级状态（含 Collation；按需保留全量）
+SHOW TABLE STATUS;
+
+-- 4) 表级排序规则汇总（定位混用）
+SELECT TABLE_NAME, ENGINE, TABLE_ROWS, TABLE_COLLATION
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_COLLATION, TABLE_NAME;
+
+-- 5) 非 utf8mb4_unicode_ci 的列（最小差异集）
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND COLLATION_NAME IS NOT NULL
+  AND COLLATION_NAME &lt;&gt; 'utf8mb4_unicode_ci'
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+-- 6) 计数：还有多少表未统一
+SELECT COUNT(*) AS non_unicode_ci_tables
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_COLLATION &lt;&gt; 'utf8mb4_unicode_ci';
+
+-- 7) 外键预检：必须返回 0 行（011 头部的执行前置）
+SELECT CONSTRAINT_NAME, TABLE_NAME, REFERENCED_TABLE_NAME
+FROM information_schema.REFERENTIAL_CONSTRAINTS
+WHERE CONSTRAINT_SCHEMA = DATABASE();
+
+ROLLBACK;</pre>
+
+  <h3>4.3 结果判读（只记录，不在此刻执行）</h3>
+  <table class="tight">
+    <tr><th style="width:30%">观察</th><th>含义 / 下一步</th></tr>
+    <tr><td><code>schema_migrations</code> 有 011 且 checksum 与文件 sha256 一致</td><td>台账认为已执行；再用第 5/6 条确认实际是否统一。若列仍有非 unicode_ci，记“台账与实际不一致”，交用户裁决。</td></tr>
+    <tr><td>无 011 记录，但第 6 条计数为 0</td><td>可能被手工执行过；记“未登记但已统一”，交用户决定是否补登记/改 011 状态。</td></tr>
+    <tr><td>无 011 记录，第 6 条 &gt; 0</td><td>011 未执行或部分执行；记录表名/列名清单，交用户决定执行或永久放弃。</td></tr>
+    <tr><td>第 7 条返回非 0 行</td><td>存在外键；011 不能直接跑，必须先按 011 头部说明处理。记录并停下。</td></tr>
+  </table>
+  <p class="result"><span class="chk"></span>已取证　<span class="chk"></span>读取失败（记录错误）　<span class="chk"></span>无权限（阻塞）</p>
+  <div class="signrow"><span class="label">执行人签字：</span><span class="sig"></span><span class="label">复核人签字：</span><span class="sig"></span><span class="label">时间：</span><span class="sig short"></span></div>
+</section>
+
+<!-- ================= 5. P0 CHECKLIST ================= -->
+<section class="page-break">
+  <h2>5. 真机验收勾选表 · P0（按执行顺序）</h2>
+  <p class="muted">顺序：HIL-04 → HIL-01 → HIL-02 → VALVE-01 → A11Y-01 → NET-02 → ISO-03。每项只有全部硬阈值满足、证据齐全，才可勾“通过”。</p>
+  <table class="tight p0">
+    <thead>
+    <tr>
+      <th>编号</th><th>验收项</th><th>关键通过标准（完整标准以验收文档为准）</th>
+      <th>结果</th><th>证据编号</th><th>执行人 / 时间<br>复核人签字</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr class="checkrow">
+      <td><strong>HIL-04</strong></td><td>生产固件动作映射与失效安全</td>
+      <td>上电 GPIO40/41/42 = 高/高/高；六路映射正确；非法命令不驱动不 ACK；同序同内容重发 duplicate、同序不同内容拒绝；重启/故障注入不误动；<strong>错通道=0、上电误动作=0、冲突误执行=0、未执行却 ACK=0</strong>；蜂鸣器禁用。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>HIL-01</strong></td><td>燃气保守保护（端侧）</td>
+      <td>MQ-2 预热 ≥5min、基线 ≥60s；<code>gas_level≥0.55</code> 连续 2 点，或 ≥2 倍基线连续 2 点，触发 <code>gas_valve_close</code>；单点尖峰不触发；断网同样动作；回落 80% 释放但不自动开阀；按帧时间戳延迟 0.0s；<strong>单点误触发=0</strong>；网络 IO 不阻塞采样。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>HIL-02</strong></td><td>断网队列与补传</td>
+      <td><code>seq</code> 跨重启单调；恢复按序补传；同键同内容去重 ACK；同键不同内容判冲突、不 ACK、保留队列；安全记录不丢、原始时间戳保留；普通队列溢出显式 <code>lost_critical/lossy</code>；<strong>丢失安全记录=0、冲突误 ACK=0、重复入库=0、跨重启重号=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>VALVE-01</strong></td><td>燃气阀装配与流体/密封</td>
+      <td>仅水或压缩空气，绝不接真实燃气；第二人在场签字；5V 常闭阀断电关闭；额定 5V 开/关 ≥3 次，动作一致、无卡滞、无渗漏；掉电/断线自动回闭；<strong>渗漏=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>A11Y-01</strong></td><td>公共恢复按钮读屏与断网重试</td>
+      <td>点菜/订单/客诉三页；iOS 旁白与 Android TalkBack 均执行（缺设备记阻塞）；恢复/空态动作可聚焦、朗读含动作名与“按钮”角色、双击有反馈并发起重试；恢复服务后错误卡消失、内容恢复；<strong>自动重复下单=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>NET-02</strong></td><td>失败重试不误报、不重复写</td>
+      <td>点菜页断网重试 3 次后恢复；购物车 1 道菜；断网点“确认下单”出现失败提示；恢复后购物车仍在、人工再下单；断网期间无“下单成功”；<strong>恢复后只有 1 张新订单</strong>且数量正确；三端日志一致；重复订单=0。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>ISO-03</strong></td><td>客诉跨桌隔离</td>
+      <td>两台手机 A=3 桌、B=4 桌，各自重新开桌并下单；A 提交唯一文本客诉；B 的订单选择器/工单/通知不含 A 内容；B 用 A 的 <code>order_id</code> 返回 404；B 令牌 + A <code>guest_key</code> 返回 401；A 原工单不改；<strong>跨桌可见=0、越权成功=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    </tbody>
+  </table>
+  <p class="muted">P0 合计 7 项。任一项失败/阻塞/未测，整体不得判定通过。</p>
+</section>
+
+<!-- ================= 6. P1 CHECKLIST ================= -->
+<section class="page-break">
+  <h2>6. 真机验收勾选表 · P1（按执行顺序）</h2>
+  <p class="muted">顺序：HIL-05 → FLAME-01 → VIS-01 → VIS-02 → HIL-03 → SYS-01 → SYS-02 → SYS-03 → SYS-04 → STB-01 → STB-02。HIL-03 前置为 HIL-01/02 + VIS-01/02；STB-02 前置为 STB-01。</p>
+  <table class="tight p1">
+    <thead>
+    <tr>
+      <th>编号</th><th>验收项</th><th>关键通过标准（完整标准以验收文档为准）</th>
+      <th>结果</th><th>证据编号</th><th>执行人 / 时间<br>复核人签字</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr class="checkrow">
+      <td><strong>HIL-05</strong></td><td>传感器身份、故障与禁用边界</td>
+      <td>DS18B20 三探头 ROM 逐一绑定，交换总线顺序身份不变；CH1/CH2 空载 ≥5min 无 INVALID，FAULT 与 &gt;20°C 单步跳变被过滤；HX711 空载 60s 零点在容差内、加载/卸载正常；未绑定/禁用/缺测不进遥测、不显示 0 或“安全”；<strong>错身份=0、故障值伪装正常=0、CH2 非预期跳变=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>FLAME-01</strong></td><td>火焰传感器 A/B 极性与响应</td>
+      <td>在答辩责任人确认的安全条件下测试；记录空闲基线、响应、撤去后回落；<strong>正样本遗漏=0、空闲误报=0</strong>；空闲饱和满量程且极性无法区分时不得启用上报；接入 #3 明火离人联锁前须复验。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>VIS-01</strong></td><td>在线真实帧最小验收</td>
+      <td>帧来自 OV3660（非 scripted/照片/回放）；连续 10min 空场景+正常作业；6 类预注册场景正负样本（每类 ≥3 人×3 轮，含进入/停留/离开/过道）；违规连续 3 帧且 ≥1.5s、离开立即清零；过道不误归工位；着装类只语音、行为类才可切电；<strong>正常 10min 错误切电=0、过道误归属=0</strong>；记录模型/权重 sha256。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>VIS-02</strong></td><td>离线、遮挡与恢复</td>
+      <td>断摄像头电源/断隔离网络/遮挡镜头各 60s；断流期间明确“视觉离线，离人检测不可用”，不把 0 人/0 违规当正常；30s 无帧 <code>vision_flame</code> 降级仅火焰、不误关阀；连续 20 空帧且工位占用才报 <code>blind</code>；恢复自动，不需重启；离线期间燃气保护继续有效。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>HIL-03</strong></td><td>视觉联动切电/恢复半实物</td>
+      <td>前置 HIL-01/02、VIS-01/02 完成；行为类触发只切对应工位；断电到恢复 ≥10s；复核必须 TFT+Web 双通道，复核人为组长且不是本工位在岗人；断网不做视觉离人判定但燃气保护继续；补传后视觉自动恢复；<strong>错切工位=0、提前恢复=0、越权恢复=0、自动恢复供电=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>SYS-01</strong></td><td>真机遥测端到端</td>
+      <td><code>--broker</code> 接隔离 broker、节点 B 真机上报，连续 ≥5min；串口真值/入库/API/看板对账一致；无 <code>--demo</code>/假采样帧混入；缺测缺失而不显示 0；非故障注入窗口断流 &gt;30s 次数=0；服务/设备无崩溃。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>SYS-02</strong></td><td>动作下行全链路</td>
+      <td>管理端 Web 与 TFT 各下发至少一条合法动作到假负载；风扇/CH1/CH3 每路各开、关一次；设备动作与回执一致；动作事件与审计落库；ACK 只在实际执行后产生；<strong>未执行却 ACK=0、错通道=0、动作记录缺失=0、重复动作=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>SYS-03</strong></td><td>真机业务闭环走查</td>
+      <td>真机完成 ≥1 条完整订单（下单→派单→上灶→称重/确认→出餐→上桌，重量取 HX711、温/环境取真机遥测、下单取小程序真机）与 ≥1 条“事件/传感器触发→工单→复核→关单”；审计链校验通过；无手工改库；<strong>状态卡死=0、断链=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>SYS-04</strong></td><td>断网/重启/降级恢复（系统级）</td>
+      <td>SYS-01/02 稳定后依次断 broker、断服务端、断端侧电源并恢复；端侧本地安全动作继续；补传无安全记录丢失、无重复入库；管理端显式提示离线/降级而非正常/安全；恢复自动重连，不需人工重启；视觉恢复自动；<strong>重复入库=0、假安全状态=0、需人工重启才恢复=0</strong>。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>STB-01</strong></td><td>5 分钟整机基线稳定</td>
+      <td>端侧+服务+broker 连续 ≥5min，含至少 1 次合法动作；非预期重启/看门狗复位=0；非预期 GPIO 动作=0；安全记录丢失=0；CH1/CH2 无 FAULT/INVALID；非故障注入窗口遥测中断 &gt;30s 次数=0。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    <tr class="checkrow">
+      <td><strong>STB-02</strong></td><td>2 小时连续运行</td>
+      <td>隔离低压环境连续 2h（含周期性合法动作）；非预期重启=0、误动作=0、安全记录丢失=0、服务崩溃=0、NVS 队列无异常溢出/泄漏；复测合法动作正常；记录丢包率与温升；非故障注入窗口断流 &gt;30s 次数=0。</td>
+      <td class="result"><span class="chk"></span>通过<br><span class="chk"></span>失败<br><span class="chk"></span>阻塞<br><span class="chk"></span>未测</td>
+      <td></td>
+      <td>执行：<br>时间：<br>复核：</td>
+    </tr>
+    </tbody>
+  </table>
+  <p class="muted">P1 合计 11 项。任一项失败/阻塞/未测，整体不得判定通过。P2（STB-03 72h、SCT-013 等）另表记录，不阻断 v1。</p>
+</section>
+
+<!-- ================= 7. SIGN-OFF ================= -->
+<section class="page-break">
+  <h2>7. 结论与签字</h2>
+
+  <table class="meta">
+    <tr><th>轮次 / 日期</th><td></td></tr>
+    <tr><th>代码提交 / 分支</th><td></td></tr>
+    <tr><th>固件 bin sha256（B / A）</th><td></td></tr>
+    <tr><th>模型 / manifest sha256</th><td></td></tr>
+    <tr><th>P0 通过数 / 总数</th><td>______ / 7　　（未测：______　阻塞：______　失败：______）</td></tr>
+    <tr><th>P1 通过数 / 总数</th><td>______ / 11　（未测：______　阻塞：______　失败：______）</td></tr>
+    <tr><th>P2 记录</th><td></td></tr>
+    <tr><th>整体判定</th><td><span class="chk"></span>通过　　<span class="chk"></span>不通过（任一项未通过即不通过）</td></tr>
+    <tr><th>未关闭项 / 整改</th><td style="height:28mm"></td></tr>
+    <tr><th>复验轮次 / 触发条件</th><td></td></tr>
+    <tr><th>证据目录</th><td><code>var/g0_evidence/&lt;YYYY-MM-DD&gt;-G0-r&lt;NN&gt;/</code></td></tr>
+  </table>
+
+  <div class="signrow" style="margin-top:10mm">
+    <span class="label">执行人签字：</span><span class="sig" style="min-width:55mm"></span>
+    <span class="label">日期：</span><span class="sig short"></span>
+  </div>
+  <div class="signrow">
+    <span class="label">第二人复核签字：</span><span class="sig" style="min-width:55mm"></span>
+    <span class="label">日期：</span><span class="sig short"></span>
+  </div>
+  <div class="signrow">
+    <span class="label">答辩责任人签字：</span><span class="sig" style="min-width:55mm"></span>
+    <span class="label">日期：</span><span class="sig short"></span>
+  </div>
+
+  <div class="notice" style="margin-top:8mm">
+    <strong>签字前再次确认</strong>
+    <ul>
+      <li>G0-01～G0-05 全部“通过”，没有任何“未测/阻塞”混入。</li>
+      <li>生产 1883/8000/8848 的 PID 与启动前一致；测试库不是 <code>var/runtime.db</code>；没有 <code>--demo</code> 帧。</li>
+      <li>所有 P0/P1 硬阈值中的“=0”项均有原始证据，不是口头结论。</li>
+      <li>本包只证明预演执行；正式“真机验收通过”仍以验收标准签字版与台账结论为准。</li>
+    </ul>
+  </div>
+
+  <h3>附：INDEX.csv 表头模板</h3>
+  <pre>case_id,file,type,captured_at,device,operator,sha256,size_bytes,note
+G0-01,G0-01/fingerprints.txt,txt,2026-12-28T09:00:00+08:00,PC-G0-01,____,____,____,版本冻结
+G0-02,G0-02/safety_wide_01.mp4,video,2026-12-28T09:10:00+08:00,PHONE-G0-02,____,____,____,布防全景
+G0-03,G0-03/ports_before.txt,txt,2026-12-28T09:20:00+08:00,PC-G0-03,____,____,____,启动前端口
+G0-04,G0-04/serial_01.log,log,2026-12-28T09:30:00+08:00,PC-G0-04,____,____,____,上电串口
+G0-05,G0-05/time_sync_01.txt,txt,2026-12-28T09:40:00+08:00,PC-G0-05,____,____,____,对时</pre>
+</section>
+
+</div>
+</body>
+</html>
