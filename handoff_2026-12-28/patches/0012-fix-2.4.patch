@@ -1,0 +1,50 @@
+From 25c9878aad4f7d028251d07bcba1aa2789acb9e3 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:12:35 +0800
+Subject: [PATCH 12/32] =?UTF-8?q?fix(2.4):=20=E8=A1=A5=E6=8B=86=E5=88=86?=
+ =?UTF-8?q?=E6=97=B6=E6=BC=8F=E6=8E=89=E7=9A=84=E4=B8=A4=E4=B8=AA=E5=AF=BC?=
+ =?UTF-8?q?=E5=85=A5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- compensation_service.py：resolve() 单人直通补证时用 Evidence 构造快照证据，
+  拆分时漏了这条 import（默认路径不经过，新增单测直接命中 NameError）。
+- service_base.py：默认 provider 走 RuleProvider()，同样漏 import；api/state.py
+  总是显式传 provider，所以既有测试没暴露。
+
+两处都只在对应分支执行，不影响已跑通的 HTTP 路径；新增服务级单测已覆盖。
+---
+ src/kitchen/guest/compensation_service.py | 2 +-
+ src/kitchen/guest/service_base.py         | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/kitchen/guest/compensation_service.py b/src/kitchen/guest/compensation_service.py
+index 35b8cf1..238447a 100644
+--- a/src/kitchen/guest/compensation_service.py
++++ b/src/kitchen/guest/compensation_service.py
+@@ -19,7 +19,7 @@ from kitchen.domain import InvalidTransition
+ 
+ from . import compensation
+ from .llm import COMPENSATIONS
+-from .models import Complaint, ComplaintState, GuestError
++from .models import Complaint, ComplaintState, Evidence, GuestError
+ from .service_base import GuestServiceBase
+ 
+ log = logging.getLogger("kitchen.guest")
+diff --git a/src/kitchen/guest/service_base.py b/src/kitchen/guest/service_base.py
+index e05bd24..e466410 100644
+--- a/src/kitchen/guest/service_base.py
++++ b/src/kitchen/guest/service_base.py
+@@ -17,7 +17,7 @@ from typing import Any
+ from kitchen.domain import StaleVersionError
+ from kitchen.process.journal import append_journal
+ 
+-from .llm import LLMProvider
++from .llm import LLMProvider, RuleProvider
+ from .models import _SUBMIT_LOCK_STRIPES, Complaint, GuestProfile
+ 
+ log = logging.getLogger("kitchen.guest")
+-- 
+2.47.3
+

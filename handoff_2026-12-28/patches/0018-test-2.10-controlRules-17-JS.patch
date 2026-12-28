@@ -1,0 +1,531 @@
+From eac5971bb2179c7b81658004f0e89211a340632e Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:40:37 +0800
+Subject: [PATCH 18/32] =?UTF-8?q?test(2.10):=20=E6=8A=BD=E7=BA=AF=E5=88=A4?=
+ =?UTF-8?q?=E5=AE=9A=E5=86=85=E6=A0=B8=20controlRules=20=E5=B9=B6=E8=A1=A5?=
+ =?UTF-8?q?=2017=20=E9=A1=B9=20JS=20=E5=8D=95=E6=B5=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- composables/controlRules.js：把「会不会把错阈值提交上去」的判定从 composable
+  里抽成纯函数——空值归一、脏行判定、只提交改过字段的补丁、读数状态分级、
+  保存前校验、切档预检警示与越限文案。composable 只负责接线，口径不变。
+- web/tests/controlRules.test.js（17 项，node --test）：逐条覆盖上述分支，
+  含「空串与 null 不算改」「tier 才做 85% 接近提醒」「区间倒挂被拦」等边界。
+- 契约测试的模块加载器支持嵌套 composable 导入（matchAll + 按解析路径判定），
+  保证拆分后 view 的公开面断言仍按原样执行。
+- npm 单测 19 → 36、pytest 3041 不变：docs/requirements.json 与 README 按
+  consistency_check --fix 同步；claim_guard 两条历史修复锁定的文件路径随代码
+  迁到 useControlParams.js / ControlParamsEditor.vue，检查内容原样保留。
+
+验证：npm test 36/36、契约测试 44/44、claim_guard 10482 条 / 0 失败。
+---
+ README.md                                     |   2 +-
+ docs/claim_guard/history_locks.json           |  10 +-
+ docs/requirements.json                        |   2 +-
+ ...01\346\215\256\347\237\251\351\230\265.md" |   2 +-
+ tests/test_web_contracts.py                   |  15 +-
+ web/src/composables/controlRules.js           |  93 ++++++++++++
+ web/src/composables/useControlDanger.js       |  20 +--
+ web/src/composables/useControlParams.js       |  54 ++-----
+ web/tests/controlRules.test.js                | 132 ++++++++++++++++++
+ 9 files changed, 257 insertions(+), 73 deletions(-)
+ create mode 100644 web/src/composables/controlRules.js
+ create mode 100644 web/tests/controlRules.test.js
+
+diff --git a/README.md b/README.md
+index 1a87bcc..29a1c36 100644
+--- a/README.md
++++ b/README.md
+@@ -72,7 +72,7 @@ flowchart TB
+ | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+ | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
+ | 测试 | 3041 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+-| 前端单测 | 19 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
++| 前端单测 | 36 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
+ | 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
+ | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
+ 
+diff --git a/docs/claim_guard/history_locks.json b/docs/claim_guard/history_locks.json
+index 90d1dda..2c20cb1 100644
+--- a/docs/claim_guard/history_locks.json
++++ b/docs/claim_guard/history_locks.json
+@@ -53,9 +53,9 @@
+   {
+    "sha": "5e8eaa13d4536e84ef5bdeb12b032a3b943bc9f1",
+    "subject": "fix(api,ui): honest demo-panel semantics backed by live verification",
+-   "file": "web/src/views/ControlView.vue",
++   "file": "web/src/composables/useControlParams.js",
+    "must_contain": "toastOk(`补传完成：补 ${fmtInt(data.replay?.accepted ?? 0)} 条（重复 ${data.replay?.duplicates ?? 0} 条已去重），队列剩 ${fmtInt(data.queued)} 条`)",
+-   "note": "修复提交新增的核心行仍在现行代码/文档中"
++   "note": "修复提交新增的核心行仍在现行代码中（路径随「控制页拆分」迁到新文件，检查内容不变）"
+   },
+   {
+    "sha": "2fd6d628a27e117f2a594c442cea4cfe116e2c0a",
+@@ -172,9 +172,9 @@
+   {
+    "sha": "25c5fa0308e6981756886437c8d3aeab0835f236",
+    "subject": "fix(ui): P0-2 35 处裸 :hover 全部包进 @media (hover:hover) + 触摸端 :active 按压反馈",
+-   "file": "web/src/views/ControlView.vue",
++   "file": "web/src/components/control/ControlParamsEditor.vue",
+    "must_contain": ".threshold-table .input.xs:active { border-color: var(--line); background: var(--surface-1); }",
+-   "note": "修复提交新增的核心行仍在现行代码/文档中"
++   "note": "修复提交新增的核心行仍在现行代码中（路径随「控制页拆分」迁到新文件，检查内容不变）"
+   },
+   {
+    "sha": "b056ae164f37f03c1baa9ca63a71236b18966ffd",
+@@ -433,4 +433,4 @@
+    "note": "修复载体文档已在 2026-12-09 文档收口/体量压缩中删除，无现行源码载体；按诚实下限登记为 retired，不计入断言（git show 83a81290 可追溯原文）"
+   }
+  ]
+-}
+\ No newline at end of file
++}
+diff --git a/docs/requirements.json b/docs/requirements.json
+index 22cadaf..8d3edca 100644
+--- a/docs/requirements.json
++++ b/docs/requirements.json
+@@ -12,7 +12,7 @@
+   "runtime_write_tables": 27,
+   "cloud_nonempty_tables": 21,
+   "pytest_cases": 3041,
+-  "npm_unit_cases": 19,
++  "npm_unit_cases": 36,
+   "cloud_selfcheck": "10/10",
+   "miniapp_readonly": "16/16",
+   "miniapp_write": "24/24"
+diff --git "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md" "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+index d4e146f..6563c08 100644
+--- "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
++++ "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+@@ -133,7 +133,7 @@
+ | 迁移 / 表 | 20 / 52 | `migrations/*.sql` |
+ | AI 场景（新增 4 + 既有 4） | 8 | `src/kitchen/ai/` + `guest`/`finance`/`compliance` |
+ | pytest 用例 | 3041 | `python -m pytest --collect-only -q` |
+-| npm 单测 | 19 | `cd web && npm test`（`node --test`，与 pytest 分列口径） |
++| npm 单测 | 36 | `cd web && npm test`（`node --test`，与 pytest 分列口径） |
+ | 云端自检 | 10/10 | `deploy/verify-cloud.sh` |
+ | 小程序云端验收 | 16/16 只读（写模式 24/24） | `tools/miniapp_cloud_check.py` |
+ 
+diff --git a/tests/test_web_contracts.py b/tests/test_web_contracts.py
+index 63b2f3e..682bcf0 100644
+--- a/tests/test_web_contracts.py
++++ b/tests/test_web_contracts.py
+@@ -57,7 +57,7 @@ const vueDefaults = {
+   nextTick: (fn) => (typeof fn === 'function' ? fn() : undefined),
+   onMounted: noop, onBeforeUnmount: noop,
+ };
+-const MODULE_IMPORT = /^import\s+\{([^}]*)\}\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*$/gm;
++const MODULE_IMPORT = /^import\s+([\s\S]*?)\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*$/gm;
+ function stripModule(source) {
+   return source
+     .replace(/^import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?[ \t]*$/gm, '')
+@@ -84,19 +84,20 @@ function loadModule(filename, bindings) {
+   // 模块自己声明的同名符号优先（如 useToast 导出的 toastOk），不能再当参数注入，
+   // 否则 new Function 会报「Identifier has already been declared」。
+   const declared = topLevelNames(source);
+-  const keys = Object.keys(bindings).filter((name) => !declared.has(name));
++  const scope = { ...composableBindings(filename, bindings), ...bindings };
++  const keys = Object.keys(scope).filter((name) => !declared.has(name));
+   const run = new Function(...keys, source + '\nreturn {' + names.join(',') + '};');
+-  return run(...keys.map((name) => bindings[name]));
++  return run(...keys.map((name) => scope[name]));
+ }
+ function composableBindings(filename, bindings) {
+   const text = fs.readFileSync(filename, 'utf8');
+   const extra = {};
+-  MODULE_IMPORT.lastIndex = 0;
+-  let found;
+-  while ((found = MODULE_IMPORT.exec(text)) !== null) {
+-    if (!/(^|\/)composables\//.test(found[2])) continue;
++  // matchAll 自带游标：嵌套加载时不会互相踩 lastIndex（共享 g 正则会死循环）
++  for (const found of text.matchAll(MODULE_IMPORT)) {
+     let target = join(dirname(filename), found[2]);
+     if (!target.endsWith('.js')) target += '.js';
++    // 只跟进 src/composables 下的本地模块（api/stores/utils 仍由 bindings 注入）
++    if (!target.includes('/composables/')) continue;
+     const raw = fs.readFileSync(target, 'utf8');
+     const exported = exportedNames(raw);
+     // 导出名已全部由 bindings 提供（如 useToast）说明调用方已注入同一套桩，不必再求值
+diff --git a/web/src/composables/controlRules.js b/web/src/composables/controlRules.js
+new file mode 100644
+index 0000000..923f415
+--- /dev/null
++++ b/web/src/composables/controlRules.js
+@@ -0,0 +1,93 @@
++/**
++ * 控制页的纯判定函数（无 Vue、无 IO）：拆分后从 composable 里抽出来的可单测内核。
++ *
++ * 这里的每一行都直接决定「会不会把错误的阈值提交上去」「读数该显示什么颜色」
++ * 「切档前该不该示警」，所以刻意保持纯函数：输入规则/读数，输出布尔或文案，
++ * 不读 state、不发请求，`node --test` 能直接跑（见 `tests/controlRules.test.js`）。
++ */
++
++/** 阈值可编辑字段（与后端 PUT /api/params 的字段集一致）。 */
++export const EDIT_FIELDS = [
++  'lower_bound', 'upper_bound', 'duration_sec', 'window_sec', 'level', 'enabled',
++]
++
++/** 空串/未定义一律归一成 null：'' !== null 会让「没填」被当成「改过」。 */
++export function normValue(value) {
++  if (value === '' || value === undefined) return null
++  return value
++}
++
++/** 行是否偏离服务端基线（没有基线 = 新行，不算脏）。 */
++export function rowDirty(row, origin, fields = EDIT_FIELDS) {
++  if (!origin) return false
++  return fields.some((field) => normValue(row[field]) !== normValue(origin[field]))
++}
++
++/**
++ * 只提交改过的字段：整行提交会用本地的旧值覆盖别人刚改的另一列。
++ * `enabled` 参与比较，但 `id` 永远带上——后端按 id 合并。
++ */
++export function rowPatch(row, origin, fields = EDIT_FIELDS) {
++  const body = { id: row.id }
++  for (const field of fields) {
++    if (normValue(row[field]) !== normValue(origin?.[field])) body[field] = normValue(row[field])
++  }
++  return body
++}
++
++/**
++ * 读数对阈值的状态：range 出区间即异常，其余按上限比例分级。
++ *
++ * 「接近上限」只对即时阈值（tier）有意义：duration/window 是「持续越界」规则，
++ * 拿瞬时读数比 0.85 会把消毒柜 112℃（100~120 达标区间内）误标成接近上限。
++ */
++export function readingTone(rule, value) {
++  if (value == null) return 'plain'
++  if (rule.kind === 'range') {
++    if (rule.lower_bound != null && value < rule.lower_bound) return 'warn'
++    if (rule.upper_bound != null && value > rule.upper_bound) return 'warn'
++    return 'ok'
++  }
++  if (rule.upper_bound != null && value >= rule.upper_bound) return 'danger'
++  if (rule.kind === 'tier' && rule.upper_bound != null && rule.upper_bound > 0
++      && value >= rule.upper_bound * 0.85) return 'warn'
++  return 'ok'
++}
++
++/**
++ * 保存前本地校验（即时反馈；服务端仍有权威校验兜底）。
++ * `shows` 由调用方提供——它依赖 meta 的指标量纲，不放进纯函数。
++ */
++export function validateRuleCore(rule, shows) {
++  if (rule.enabled === false || Number(rule.enabled) === 0) {
++    return { ok: true, text: '已停用，不参与判定' }
++  }
++  if (shows(rule, 'lower_bound') && rule.lower_bound == null) return { ok: false, text: '下限缺失' }
++  if (shows(rule, 'upper_bound') && rule.upper_bound == null) return { ok: false, text: '上限缺失' }
++  if (rule.kind === 'range' && rule.lower_bound != null && rule.upper_bound != null
++      && Number(rule.lower_bound) >= Number(rule.upper_bound)) {
++    return { ok: false, text: '下限须小于上限' }
++  }
++  if (rule.duration_sec != null && Number(rule.duration_sec) < 0) return { ok: false, text: '持续时间不能为负' }
++  if (rule.window_sec != null && Number(rule.window_sec) <= 0) return { ok: false, text: '时间窗须大于 0' }
++  return { ok: true, text: '校验通过' }
++}
++
++/** 档位切换确认框的警示语：预检没回来不给确认，越限要说清会联动什么。 */
++export function switchWarningText({ busy, check }) {
++  if (busy || !check) return '预检结果未就绪，请等待或取消后重试。'
++  if (check.would_fire?.length) {
++    return '当前有读数已超过该档阈值：切换后保护立即联动（排风/关阀/报警），请先确认现场可接受。'
++  }
++  return ''
++}
++
++/** 预检结果里「哪条读数会越限」的一行说明。 */
++export function tierFireTextCore(row, metricLabel, displayUnit) {
++  const label = metricLabel(row.metric)
++  const unit = displayUnit(row.metric)
++  const below = row.lower_bound != null && row.value < row.lower_bound
++  const bound = `${below ? '下限' : '上限'} ${below ? row.lower_bound : row.upper_bound}${unit}`
++  const sustain = row.duration_sec ? `（需持续 ${row.duration_sec} 秒才确认）` : ''
++  return `${label} 当前 ${row.value}${unit}，超该档${bound}${sustain}`
++}
+diff --git a/web/src/composables/useControlDanger.js b/web/src/composables/useControlDanger.js
+index 7f73333..1ffcef3 100644
+--- a/web/src/composables/useControlDanger.js
++++ b/web/src/composables/useControlDanger.js
+@@ -20,6 +20,7 @@ import { api } from '../api/client'
+ import { refresh } from '../stores/live'
+ import { toastError, toastOk, toastWarn } from './useToast'
+ import { createRequestScope } from '../utils/requestScope'
++import { switchWarningText, tierFireTextCore } from './controlRules.js'
+ 
+ const INJECT_PRESETS = [
+   { key: 'gas', label: '燃气泄漏', metrics: { gas_level: 0.92 }, note: '连续 2 个采样点后关阀' },
+@@ -45,15 +46,9 @@ export function useControlDanger(control) {
+     return `确认将系统从「${tierLabel(effectiveTier.value)}」切换为「${tierLabel(pendingTier.value.key)}」？`
+   })
+ 
+-  const switchWarning = computed(() => {
+-    if (!pendingTier.value) return ''
+-    const check = tierCheck.value
+-    if (tierCheckBusy.value || !check) return '预检结果未就绪，请等待或取消后重试。'
+-    if (check.would_fire?.length) {
+-      return '当前有读数已超过该档阈值：切换后保护立即联动（排风/关阀/报警），请先确认现场可接受。'
+-    }
+-    return ''
+-  })
++  const switchWarning = computed(() => (pendingTier.value
++    ? switchWarningText({ busy: tierCheckBusy.value, check: tierCheck.value })
++    : ''))
+ 
+   async function askSwitchTier(key) {
+     if (!canParam.value || busy.value) return
+@@ -73,12 +68,7 @@ export function useControlDanger(control) {
+   }
+ 
+   function tierFireText(row) {
+-    const label = metricLabel(row.metric)
+-    const unit = displayUnit(row.metric)
+-    const below = row.lower_bound != null && row.value < row.lower_bound
+-    const bound = `${below ? '下限' : '上限'} ${below ? row.lower_bound : row.upper_bound}${unit}`
+-    const sustain = row.duration_sec ? `（需持续 ${row.duration_sec} 秒才确认）` : ''
+-    return `${label} 当前 ${row.value}${unit}，超该档${bound}${sustain}`
++    return tierFireTextCore(row, metricLabel, displayUnit)
+   }
+ 
+   async function runSwitchTier() {
+diff --git a/web/src/composables/useControlParams.js b/web/src/composables/useControlParams.js
+index 1cb613d..3f85404 100644
+--- a/web/src/composables/useControlParams.js
++++ b/web/src/composables/useControlParams.js
+@@ -31,8 +31,10 @@ import { toastError, toastOk, toastWarn } from './useToast'
+ import { fmtInt } from '../utils/format'
+ import { registerDirtyGuard, snapshot } from '../utils/dirtyDraft'
+ import { createRequestScope } from '../utils/requestScope'
+-
+-const EDIT_FIELDS = ['lower_bound', 'upper_bound', 'duration_sec', 'window_sec', 'level', 'enabled']
++import {
++  EDIT_FIELDS, normValue, readingTone as readingToneCore, rowDirty, rowPatch,
++  validateRuleCore,
++} from './controlRules.js'
+ 
+ const KIND_LABEL = { range: '区间', duration: '持续时长', window: '时间窗', tier: '分档' }
+ 
+@@ -325,15 +327,11 @@ export function useControlParams() {
+ 
+   /* ---------------------------------------------------------------- 阈值 */
+   function isDirty(row) {
+-    const origin = baseline[String(row.id)]
+-    if (!origin) return false
+-    return EDIT_FIELDS.some((field) => norm(row[field]) !== norm(origin[field]))
++    return rowDirty(row, baseline[String(row.id)], EDIT_FIELDS)
+   }
+ 
+-  function norm(value) {
+-    if (value === '' || value === undefined) return null
+-    return value
+-  }
++  /** 空串/未定义归一成 null（与 controlRules.normValue 同一口径）。 */
++  const norm = normValue
+ 
+   function normalizedDraftRows(source) {
+     return source.map((row) => {
+@@ -511,21 +509,9 @@ export function useControlParams() {
+     }) || criteria.rules[0]
+   }
+ 
+-  /** 读数对阈值的状态：range 出区间即异常，其余按上限比例分级。 */
++  /** 读数对阈值的状态（纯函数在 controlRules，便于 node --test 直接覆盖）。 */
+   function readingTone(rule, v) {
+-    if (v == null) return 'plain'
+-    if (rule.kind === 'range') {
+-      if (rule.lower_bound != null && v < rule.lower_bound) return 'warn'
+-      if (rule.upper_bound != null && v > rule.upper_bound) return 'warn'
+-      return 'ok'
+-    }
+-    if (rule.upper_bound != null && v >= rule.upper_bound) return 'danger'
+-    // 「接近上限」只对即时阈值(tier)有意义；duration/window 是「持续越界」规则，
+-    // 不能拿瞬时读数去比 0.85——否则消毒柜 112℃（100~120 达标区间内）会被
+-    // upper=120 的「持续 600s」规则误标成「接近上限」。
+-    if (rule.kind === 'tier' && rule.upper_bound != null && rule.upper_bound > 0
+-        && v >= rule.upper_bound * 0.85) return 'warn'
+-    return 'ok'
++    return readingToneCore(rule, v)
+   }
+ 
+   /** 值班视图的每一行：条件 + 动作 + 探头当前读数。 */
+@@ -579,18 +565,7 @@ export function useControlParams() {
+ 
+   /** 保存前本地校验（即时反馈；服务端 PUT /api/params 仍有权威校验兜底）。 */
+   function validateRule(rule) {
+-    if (rule.enabled === false || Number(rule.enabled) === 0) {
+-      return { ok: true, text: '已停用，不参与判定' }
+-    }
+-    if (showsField(rule, 'lower_bound') && rule.lower_bound == null) return { ok: false, text: '下限缺失' }
+-    if (showsField(rule, 'upper_bound') && rule.upper_bound == null) return { ok: false, text: '上限缺失' }
+-    if (rule.kind === 'range' && rule.lower_bound != null && rule.upper_bound != null
+-        && Number(rule.lower_bound) >= Number(rule.upper_bound)) {
+-      return { ok: false, text: '下限须小于上限' }
+-    }
+-    if (rule.duration_sec != null && Number(rule.duration_sec) < 0) return { ok: false, text: '持续时间不能为负' }
+-    if (rule.window_sec != null && Number(rule.window_sec) <= 0) return { ok: false, text: '时间窗须大于 0' }
+-    return { ok: true, text: '校验通过' }
++    return validateRuleCore(rule, showsField)
+   }
+ 
+   /** 卡片级校验：任一规则不通过即整卡告警（校验状态与值班视角同源读数并排）。 */
+@@ -719,14 +694,7 @@ export function useControlParams() {
+     const submittedRows = dirtyRows.value.map((row) => ({ ...row }))
+     // 保存前快照 diff（mergeParams 会重置 baseline，事后算不出「改了什么」）
+     const diffs = pendingDiffs.value.map((row) => ({ ...row }))
+-    const patch = dirtyRows.value.map((row) => {
+-      const origin = baseline[String(row.id)]
+-      const body = { id: row.id }
+-      EDIT_FIELDS.forEach((field) => {
+-        if (norm(row[field]) !== norm(origin[field])) body[field] = norm(row[field])
+-      })
+-      return body
+-    })
++    const patch = dirtyRows.value.map((row) => rowPatch(row, baseline[String(row.id)], EDIT_FIELDS))
+     if (!patch.length) {
+       toastWarn('没有改动')
+       return
+diff --git a/web/tests/controlRules.test.js b/web/tests/controlRules.test.js
+new file mode 100644
+index 0000000..d954a31
+--- /dev/null
++++ b/web/tests/controlRules.test.js
+@@ -0,0 +1,132 @@
++/**
++ * 控制页拆分后的纯判定内核单测（node --test，零新增依赖）。
++ *
++ * 覆盖 `composables/controlRules.js` 的每个分支：阈值归一、脏行判定、只提交
++ * 改过的字段、读数状态分级、保存前校验、切档预检警示与越限文案。这些判定
++ * 决定「会不会把错阈值提交上去」和「切档前是否示警」，必须逐条钉住。
++ */
++import test from 'node:test'
++import assert from 'node:assert/strict'
++
++import {
++  EDIT_FIELDS,
++  normValue,
++  readingTone,
++  rowDirty,
++  rowPatch,
++  switchWarningText,
++  tierFireTextCore,
++  validateRuleCore,
++} from '../src/composables/controlRules.js'
++
++const rule = (over = {}) => ({
++  id: 'r1', metric: 'hood_temp', kind: 'tier', lower_bound: null,
++  upper_bound: 200, duration_sec: null, window_sec: null, level: 2, enabled: 1,
++  ...over,
++})
++
++test('空串与 undefined 归一为 null，其余原样', () => {
++  assert.equal(normValue(''), null)
++  assert.equal(normValue(undefined), null)
++  assert.equal(normValue(0), 0)
++  assert.equal(normValue('30'), '30')
++})
++
++test('没有基线的新行不算脏', () => {
++  assert.equal(rowDirty(rule({ upper_bound: 210 }), undefined), false)
++})
++
++test('空值口径一致时不误判为脏', () => {
++  assert.equal(rowDirty(rule({ duration_sec: null }), rule({ duration_sec: '' })), false)
++})
++
++test('改过任一字段时间窗/等级都算脏', () => {
++  assert.equal(rowDirty(rule({ upper_bound: 210 }), rule()), true)
++  assert.equal(rowDirty(rule({ window_sec: 600 }), rule({ window_sec: null })), true)
++  assert.equal(rowDirty(rule({ level: 1 }), rule()), true)
++})
++
++test('提交补丁只带改过的字段与 id', () => {
++  const patch = rowPatch(rule({ upper_bound: 190 }), rule())
++  assert.deepEqual(patch, { id: 'r1', upper_bound: 190 })
++})
++
++test('启停变化进补丁，未改字段不进', () => {
++  const patch = rowPatch(rule({ enabled: 0 }), rule())
++  assert.deepEqual(patch, { id: 'r1', enabled: 0 })
++})
++
++test('读数状态：区间类越界算预警，区间内正常', () => {
++  const range = rule({ kind: 'range', lower_bound: 0, upper_bound: 120 })
++  assert.equal(readingTone(range, 130), 'warn')
++  assert.equal(readingTone(range, -1), 'warn')
++  assert.equal(readingTone(range, 110), 'ok')
++  assert.equal(readingTone(range, null), 'plain')
++})
++
++test('读数状态：即时阈值到达上限为危险，85% 起提醒', () => {
++  assert.equal(readingTone(rule({ upper_bound: 200 }), 200), 'danger')
++  assert.equal(readingTone(rule({ upper_bound: 200 }), 170), 'warn')
++  assert.equal(readingTone(rule({ upper_bound: 200 }), 100), 'ok')
++})
++
++test('持续类规则不拿瞬时读数比 85%，避免消毒柜达标区间误提醒', () => {
++  const duration = rule({ kind: 'duration', upper_bound: 120, duration_sec: 600 })
++  assert.equal(readingTone(duration, 112), 'ok')
++  assert.equal(readingTone(duration, 121), 'danger')
++})
++
++test('上限为 0 的规则不触发接近提醒', () => {
++  assert.equal(readingTone(rule({ upper_bound: 0 }), 0), 'danger')
++  assert.equal(readingTone(rule({ kind: 'tier', upper_bound: 0 }), 0), 'danger')
++})
++
++test('停用的规则校验直接通过并说明不参与判定', () => {
++  const res = validateRuleCore(rule({ enabled: 0, upper_bound: null }), () => true)
++  assert.deepEqual(res, { ok: true, text: '已停用，不参与判定' })
++})
++
++test('下限/上限缺失与区间倒挂都被拦下', () => {
++  const allFields = () => true
++  assert.equal(validateRuleCore(rule({ lower_bound: null }), allFields).text, '下限缺失')
++  assert.equal(validateRuleCore(rule({ lower_bound: 0, upper_bound: null }), allFields).text, '上限缺失')
++  assert.equal(validateRuleCore(
++    rule({ kind: 'range', lower_bound: 300, upper_bound: 200 }), allFields).text, '下限须小于上限')
++  // tier 规则不显示下限：空着的下限不该拦保存
++  assert.deepEqual(validateRuleCore(rule({ lower_bound: null }),
++    (r, field) => r.kind === 'range' || field !== 'lower_bound'), { ok: true, text: '校验通过' })
++})
++
++test('持续时间与时间窗的边界值被拦下', () => {
++  const filled = (over) => rule({ lower_bound: 0, ...over })
++  assert.equal(validateRuleCore(filled({ duration_sec: -1 }), () => true).text, '持续时间不能为负')
++  assert.equal(validateRuleCore(filled({ window_sec: 0 }), () => true).text, '时间窗须大于 0')
++  assert.deepEqual(validateRuleCore(filled({}), () => true), { ok: true, text: '校验通过' })
++})
++
++test('预检未就绪时不给确认', () => {
++  assert.match(switchWarningText({ busy: true, check: { would_fire: [] } }), /预检结果未就绪/)
++  assert.match(switchWarningText({ busy: false, check: null }), /预检结果未就绪/)
++})
++
++test('有读数越限时必须警示联动，无越限不警示', () => {
++  assert.match(switchWarningText({ busy: false, check: { would_fire: [{ rule_id: 'r1' }] } }),
++    /保护立即联动/)
++  assert.equal(switchWarningText({ busy: false, check: { would_fire: [] } }), '')
++})
++
++test('越限文案区上下限并带上单位与持续时间', () => {
++  const metricLabel = (id) => (id === 'hood_temp' ? '排烟罩温度' : id)
++  const displayUnit = () => ' ℃'
++  assert.match(tierFireTextCore(
++    { metric: 'hood_temp', value: 292, upper_bound: 280, lower_bound: 0, duration_sec: null },
++    metricLabel, displayUnit), /当前 292 ℃，超该档上限 280 ℃$/)
++  assert.match(tierFireTextCore(
++    { metric: 'hood_temp', value: 60, upper_bound: 280, lower_bound: 100, duration_sec: 30 },
++    metricLabel, displayUnit), /超该档下限 100 ℃（需持续 30 秒才确认）/)
++})
++
++test('字段集与后端 PUT /api/params 一致', () => {
++  assert.deepEqual(EDIT_FIELDS,
++    ['lower_bound', 'upper_bound', 'duration_sec', 'window_sec', 'level', 'enabled'])
++})
+-- 
+2.47.3
+

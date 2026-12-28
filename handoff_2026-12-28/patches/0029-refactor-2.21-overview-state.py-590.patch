@@ -1,0 +1,113 @@
+From 2b197844aff733a26278a069c99fcf067862e592 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:36:37 +0800
+Subject: [PATCH 29/32] =?UTF-8?q?refactor(2.21):=20=E5=85=A8=E9=87=8F?=
+ =?UTF-8?q?=E7=8A=B6=E6=80=81=E5=BF=AB=E7=85=A7=E5=B9=B6=E5=85=A5=20overvi?=
+ =?UTF-8?q?ew=EF=BC=8Cstate.py=20=E6=94=B6=E5=9C=A8=20590=20=E8=A1=8C?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- api/overview.py 增补 build_snapshot：把各域 snapshot() 拼成一棵树
+- AppState.snapshot() 公开方法不变，_snapshot 保留同名转发
+- state.py 605 → 590 行（验收线 <600 达成）；README 规模 151 文件 / 46,869 行
+---
+ README.md                   |  2 +-
+ src/kitchen/api/overview.py | 29 ++++++++++++++++++++++++++++-
+ src/kitchen/api/state.py    | 19 ++-----------------
+ 3 files changed, 31 insertions(+), 19 deletions(-)
+
+diff --git a/README.md b/README.md
+index 9c8aa99..26d0b8e 100644
+--- a/README.md
++++ b/README.md
+@@ -68,7 +68,7 @@ flowchart TB
+ 
+ | 维度 | 数字 |
+ |---|---|
+-| 领域代码 | 151 个文件 / 46,857 行 Python（运行时零第三方依赖） |
++| 领域代码 | 151 个文件 / 46,869 行 Python（运行时零第三方依赖） |
+ | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+ | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
+ | 测试 | 3061 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+diff --git a/src/kitchen/api/overview.py b/src/kitchen/api/overview.py
+index 8c99d73..7eafa3b 100644
+--- a/src/kitchen/api/overview.py
++++ b/src/kitchen/api/overview.py
+@@ -16,7 +16,13 @@ from typing import TYPE_CHECKING, Any
+ if TYPE_CHECKING:  # 只用于类型标注，避免与 state 模块循环导入
+     from .state import AppState
+ 
+-__all__ = ["build_overview", "degrade_report", "disinfection_active", "metric_limits"]
++__all__ = [
++    "build_overview",
++    "build_snapshot",
++    "degrade_report",
++    "disinfection_active",
++    "metric_limits",
++]
+ 
+ 
+ def build_overview(state: AppState) -> dict[str, Any]:
+@@ -146,3 +152,24 @@ def degrade_report(state: AppState) -> dict[str, Any]:
+         queue_pending=len(state.queue),
+         wall_epoch=state.wall_epoch(),
+     ).to_payload()
++
++
++def build_snapshot(state: AppState) -> dict[str, Any]:
++    """全量运行时快照：把各域自己的 snapshot() 拼成一棵树（调试页/`/api/state`）。"""
++    return {
++        "config": {
++            "device_id": state.config.device_id,
++            "tick_interval": state.config.tick_interval,
++            "time_scale": state.config.time_scale,
++            "history_points": state.config.history_points,
++            "vision_online": state.vision_status()["online"],
++        },
++        "runtime": state.runtime.snapshot(),
++        "offline": state.offline.snapshot(now=state.monotonic()),
++        "queue": state.queue.snapshot() if hasattr(state.queue, "snapshot") else {},
++        "health": state.health.snapshot(now=state.monotonic()),
++        "audit": state.audit.snapshot(),
++        "ticks": state._ticks,
++        "online": state._online,
++        "demo": state.demo.snapshot(),
++    }
+diff --git a/src/kitchen/api/state.py b/src/kitchen/api/state.py
+index 46bcebd..2d14eff 100644
+--- a/src/kitchen/api/state.py
++++ b/src/kitchen/api/state.py
+@@ -98,6 +98,7 @@ from . import (
+ )
+ from .overview import (
+     build_overview,
++    build_snapshot,
+     degrade_report,
+     disinfection_active,
+     metric_limits,
+@@ -586,20 +587,4 @@ class AppState:
+             return self._snapshot()
+ 
+     def _snapshot(self) -> dict[str, Any]:
+-        return {
+-            "config": {
+-                "device_id": self.config.device_id,
+-                "tick_interval": self.config.tick_interval,
+-                "time_scale": self.config.time_scale,
+-                "history_points": self.config.history_points,
+-                "vision_online": self.vision_status()["online"],
+-            },
+-            "runtime": self.runtime.snapshot(),
+-            "offline": self.offline.snapshot(now=self.monotonic()),
+-            "queue": self.queue.snapshot() if hasattr(self.queue, "snapshot") else {},
+-            "health": self.health.snapshot(now=self.monotonic()),
+-            "audit": self.audit.snapshot(),
+-            "ticks": self._ticks,
+-            "online": self._online,
+-            "demo": self.demo.snapshot(),
+-        }
++        return build_snapshot(self)
+-- 
+2.47.3
+

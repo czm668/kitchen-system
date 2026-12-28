@@ -1,0 +1,529 @@
+From ca7496015d3f60afbbaed0a315ffdd5259c88af3 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:34:15 +0800
+Subject: [PATCH 28/32] =?UTF-8?q?test(2.20):=20=E4=B8=BA=E6=8B=86=E5=87=BA?=
+ =?UTF-8?q?=E7=9A=84=E5=8D=8F=E4=BD=9C=E8=80=85=E8=A1=A5=2020=20=E9=A1=B9?=
+ =?UTF-8?q?=E5=8D=95=E6=B5=8B=E5=B9=B6=E5=90=8C=E6=AD=A5=E7=94=A8=E4=BE=8B?=
+ =?UTF-8?q?=E5=9F=BA=E7=BA=BF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 tests/test_api_split_facades.py：归档合并方向/torn tail 忽略/追加前修复/
+  fsync 失败回滚、库事实合并的菜名回填与缺失分支、总览 metric_limits 保护阈值与
+  跳过停用规则、消毒无会话、视觉未装配/装配失败/覆盖度/下发 seq、数据源开关、
+  装配属性面与调度器默认关闭、门面与 builder 投影一致、孤儿规则源只清非人工源
+- docs/requirements.json pytest_cases 3041 → 3061，claim_guard 用例基线显式更新；
+  README 徽章/规模表/命令示例与部署 README 由 consistency_check --fix 同步
+---
+ README.md                                     |  10 +-
+ deploy/README.md                              |   2 +-
+ docs/claim_guard/test_baseline.json           |  24 +-
+ docs/requirements.json                        |   2 +-
+ ...01\346\215\256\347\237\251\351\230\265.md" |   2 +-
+ tests/test_api_split_facades.py               | 364 ++++++++++++++++++
+ 6 files changed, 394 insertions(+), 10 deletions(-)
+ create mode 100644 tests/test_api_split_facades.py
+
+diff --git a/README.md b/README.md
+index 8abfac0..9c8aa99 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
+ [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
+-[![tests](https://img.shields.io/badge/tests-3041-brightgreen)](tests)
++[![tests](https://img.shields.io/badge/tests-3061-brightgreen)](tests)
+ [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
+ 
+ > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
+@@ -71,7 +71,7 @@ flowchart TB
+ | 领域代码 | 151 个文件 / 46,857 行 Python（运行时零第三方依赖） |
+ | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+ | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
+-| 测试 | 3041 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
++| 测试 | 3061 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+ | 前端单测 | 36 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
+ | 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
+ | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
+@@ -101,7 +101,7 @@ flowchart TB
+ #    npm ci 按 web/package-lock.json 还原精确版本，不要用 pnpm（本仓库只认 npm 锁）
+ cd web && npm ci && npm run build && cd ..
+ 
+-# 1) 单测（3041 项，纯标准库，不装任何依赖）
++# 1) 单测（3061 项，纯标准库，不装任何依赖）
+ python -m pytest -q
+ 
+ # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
+@@ -341,7 +341,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开
+ │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
+ │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
+ │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
+-│       ├── tests/                     3041 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
++│       ├── tests/                     3061 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
+ │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
+ │       ├── tools/
+ │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
+@@ -404,7 +404,7 @@ web/
+ PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
+ cd "02_项目代码/kitchen"
+ 
+-# 跑全部单测（3041 条）
++# 跑全部单测（3061 条）
+ # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
+ "$PY" -m pytest -q
+ 
+diff --git a/deploy/README.md b/deploy/README.md
+index f2aaf29..1327a7a 100644
+--- a/deploy/README.md
++++ b/deploy/README.md
+@@ -91,7 +91,7 @@ compose 场景下 db_url 优先，SQLite 文件不再被写。若需裸机（无
+ 
+ 方言差异（占位符 `?`/`%s`、事务上下文、异常类型、表清单查询）收敛在
+ `backend.py`，`recorders.py` 的 SQL 只有一份，**SQLite 路径行为零变化**
+-（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 3041 项，
++（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 3061 项，
+   来源：`docs/requirements.json` 的 `scale.pytest_cases`。
+   裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
+ 
+diff --git a/docs/claim_guard/test_baseline.json b/docs/claim_guard/test_baseline.json
+index b28d3d0..5b4ab15 100644
+--- a/docs/claim_guard/test_baseline.json
++++ b/docs/claim_guard/test_baseline.json
+@@ -1,7 +1,7 @@
+ {
+  "schema": "claim-test-baseline-v1",
+- "generated_at": "2026-12-28T07:12:14+00:00",
+- "collected": 3041,
++ "generated_at": "2026-12-28T08:30:18+00:00",
++ "collected": 3061,
+  "ids": [
+   "tests/properties/test_determinism.py::test_实际属性生成器同种子三次输出一致",
+   "tests/properties/test_framework.py::test_同种子连跑三次样本完全一致",
+@@ -484,6 +484,26 @@
+   "tests/test_api_server.py::Test客户端断开::test_断开异常只记debug",
+   "tests/test_api_server.py::Test客户端断开::test_其他异常仍然打堆栈",
+   "tests/test_api_server.py::TestTicketCloseContract::test_空处置说明拒绝且非空说明进入备注和审计",
++  "tests/test_api_split_facades.py::test_merge_sources_prefers_newer_archived_order",
++  "tests/test_api_split_facades.py::test_merge_sources_prefers_newer_snapshot_order",
++  "tests/test_api_split_facades.py::test_load_archive_ignores_torn_tail",
++  "tests/test_api_split_facades.py::test_load_archive_missing_file_returns_empty",
++  "tests/test_api_split_facades.py::test_append_records_repairs_torn_tail_then_appends",
++  "tests/test_api_split_facades.py::test_append_records_rolls_back_when_fsync_fails",
++  "tests/test_api_split_facades.py::test_merge_db_order_runtime_without_dish_lookup_keeps_blank_name",
++  "tests/test_api_split_facades.py::test_merge_db_order_runtime_backfills_profile_and_snapshot_name",
++  "tests/test_api_split_facades.py::test_metric_limits_collects_bounds_and_protection_floor",
++  "tests/test_api_split_facades.py::test_metric_limits_skips_disabled_and_foreign_profile_rules",
++  "tests/test_api_split_facades.py::test_disinfection_active_returns_none_without_session",
++  "tests/test_api_split_facades.py::test_vision_status_unassembled_reports_missing_stations",
++  "tests/test_api_split_facades.py::test_vision_status_setup_error_is_surfaced",
++  "tests/test_api_split_facades.py::test_vision_status_coverage_requires_all_business_stations",
++  "tests/test_api_split_facades.py::test_vision_action_without_publisher_only_emits",
++  "tests/test_api_split_facades.py::test_vision_action_forwards_command_seq_to_publisher",
++  "tests/test_api_split_facades.py::test_tick_loop_demo_sampling_switch_roundtrip",
++  "tests/test_api_split_facades.py::test_assembly_installs_all_domains_and_keeps_scheduler_off_by_default",
++  "tests/test_api_split_facades.py::test_overview_facade_matches_builder_output",
++  "tests/test_api_split_facades.py::test_reconcile_rule_sources_skips_web_and_restart_unknown",
+   "tests/test_api_views_actions.py::TestViews::test_metrics只读快照匿名可取",
+   "tests/test_api_views_actions.py::TestViews::test_overview一次拿全",
+   "tests/test_api_views_actions.py::TestViews::test_遥测曲线定长",
+diff --git a/docs/requirements.json b/docs/requirements.json
+index 8d3edca..7fe93b6 100644
+--- a/docs/requirements.json
++++ b/docs/requirements.json
+@@ -11,7 +11,7 @@
+   "tables": 52,
+   "runtime_write_tables": 27,
+   "cloud_nonempty_tables": 21,
+-  "pytest_cases": 3041,
++  "pytest_cases": 3061,
+   "npm_unit_cases": 36,
+   "cloud_selfcheck": "10/10",
+   "miniapp_readonly": "16/16",
+diff --git "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md" "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+index 6563c08..1d0c545 100644
+--- "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
++++ "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+@@ -132,7 +132,7 @@
+ | 主路由 / 扩展路由 / 总接口 | 72 / 51 / 123 | `routes.py` + guest/finance/compliance/ai 四个扩展 API |
+ | 迁移 / 表 | 20 / 52 | `migrations/*.sql` |
+ | AI 场景（新增 4 + 既有 4） | 8 | `src/kitchen/ai/` + `guest`/`finance`/`compliance` |
+-| pytest 用例 | 3041 | `python -m pytest --collect-only -q` |
++| pytest 用例 | 3061 | `python -m pytest --collect-only -q` |
+ | npm 单测 | 36 | `cd web && npm test`（`node --test`，与 pytest 分列口径） |
+ | 云端自检 | 10/10 | `deploy/verify-cloud.sh` |
+ | 小程序云端验收 | 16/16 只读（写模式 24/24） | `tools/miniapp_cloud_check.py` |
+diff --git a/tests/test_api_split_facades.py b/tests/test_api_split_facades.py
+new file mode 100644
+index 0000000..7c2f1e3
+--- /dev/null
++++ b/tests/test_api_split_facades.py
+@@ -0,0 +1,364 @@
++# -*- coding: utf-8 -*-
++"""阶段 2 拆分出的协作者单测：直接测搬出去的那一层，而不是只测门面。
++
++`api/state.py` 拆成 assembly / runtime_clock / tick_loop / runtime_restore /
++runtime_persist / runtime_archive / overview / vision_state / channel_actions /
++telemetry_ring / demo_seed 之后，端到端用例仍然只证明「门面还能用」。这里补的是：
++
++- 纯函数与文件 IO 的**分支**（归档 torn tail、短写回滚、版本合并、菜品回填缺失）；
++- 聚合函数在**异常装配态**下的输出（视觉未装配、无生效规则、无消毒会话）；
++- 门面转发的**同名契约**（`AppState._overview()` == `overview.build_overview(state)`）。
++
++刻意不重复 tests/test_interlock_recovery.py 已覆盖的归档解析边界。
++"""
++from __future__ import annotations
++
++import json
++import threading
++from types import SimpleNamespace
++
++import pytest
++
++from kitchen.api import runtime_archive
++from kitchen.api.state import AppState, AppStateConfig
++
++
++# ------------------------------------------------------------------ 归档纯函数
++def test_merge_sources_prefers_newer_archived_order():
++    archived = {"orders": [{"id": 1, "version": 5, "updated_at": "2026-12-01T10:00:00"}],
++                "events": [{"order_id": 1, "seq": "archived"}],
++                "idem": [{"order_id": 1, "event_id": "a"}],
++                "event_seq": 9}
++    snapshot = {"orders": {"orders": [{"id": 1, "version": 2, "updated_at": "2026-12-01T09:00:00"}],
++                           "events": [{"order_id": 1, "seq": "snapshot"}],
++                           "idem": [{"order_id": 1, "event_id": "s"}]},
++                "event_seq": 4}
++    merged = runtime_archive.merge_sources(archived, snapshot)
++    assert merged["orders"]["orders"] == [{"id": 1, "version": 5, "updated_at": "2026-12-01T10:00:00"}]
++    assert [row["seq"] for row in merged["orders"]["events"]] == ["archived"]
++    assert merged["event_seq"] == 9
++
++
++def test_merge_sources_prefers_newer_snapshot_order():
++    archived = {"orders": [{"id": 1, "version": 2, "updated_at": "2026-12-01T09:00:00"}],
++                "events": [{"order_id": 1, "seq": "archived"}],
++                "idem": [], "event_seq": 3}
++    snapshot = {"orders": {"orders": [{"id": 1, "version": 7, "updated_at": "2026-12-01T11:00:00"}],
++                           "events": [{"order_id": 1, "seq": "snapshot"}],
++                           "idem": []},
++                "event_seq": 8}
++    merged = runtime_archive.merge_sources(archived, snapshot)
++    assert merged["orders"]["orders"][0]["version"] == 7
++    assert [row["seq"] for row in merged["orders"]["events"]] == ["snapshot"]
++
++
++def test_load_archive_ignores_torn_tail(tmp_path):
++    path = tmp_path / "runtime_orders_archive.jsonl"
++    good = {"order": {"id": 1}, "events": [], "idem": [], "event_seq": 2}
++    path.write_bytes((json.dumps(good) + "\n").encode("utf-8") + b'{"order": {"id": 2}')
++    payload, ids = runtime_archive.load_archive(path)
++    assert ids == {1}
++    assert [row["id"] for row in payload["orders"]] == [1]
++    assert payload["event_seq"] == 2
++
++
++def test_load_archive_missing_file_returns_empty(tmp_path):
++    payload, ids = runtime_archive.load_archive(tmp_path / "none.jsonl")
++    assert payload == {"orders": [], "events": [], "idem": [], "event_seq": 0}
++    assert ids == set()
++
++
++def test_append_records_repairs_torn_tail_then_appends(tmp_path):
++    path = tmp_path / "runtime_orders_archive.jsonl"
++    path.write_bytes(b'{"order": {"id": 9}, "events": [], "idem": [], "event_s')
++    record = {"order": {"id": 2}, "events": [], "idem": [], "event_seq": 1}
++    runtime_archive.append_records(path, [record])
++    _, ids = runtime_archive.load_archive(path)
++    assert ids == {2}
++    assert path.read_bytes().endswith(b"\n")
++
++
++def test_append_records_rolls_back_when_fsync_fails(tmp_path, monkeypatch):
++    path = tmp_path / "runtime_orders_archive.jsonl"
++    path.write_bytes(b"")
++
++    def boom(_path):
++        raise OSError("目录 fsync 失败")
++
++    monkeypatch.setattr(runtime_archive, "fsync_directory", boom)
++    record = {"order": {"id": 3}, "events": [], "idem": [], "event_seq": 1}
++    with pytest.raises(OSError):
++        runtime_archive.append_records(path, [record])
++    # 回滚到追加前长度：文件仍为空，坏记录不会留给下次启动
++    assert path.read_bytes() == b""
++
++
++# ------------------------------------------------------------ 库事实合并（恢复）
++def _db_payload():
++    return {
++        "orders": [{
++            "id": 1, "version": 2, "state": "created", "table_id": None,
++            "customer_ref": None, "guest_key": None,
++            "items": [{"id": 10, "dish_id": 7, "state": "created"}],
++        }],
++        "events": [
++            {"order_id": 1, "from_state": "", "to_state": "created", "actor": "web",
++             "channel": "web", "ts": "2026-12-01T10:00:00+08:00", "detail": {}},
++            {"order_id": 1, "from_state": "created", "to_state": "cooking", "actor": "web",
++             "channel": "web", "ts": "2026-12-01T10:01:00+08:00",
++             "detail": {"action": "place", "customer_key": "k" * 64,
++                        "customer_ref": "ref-1", "guest_key": "guest-1",
++                        "item_snapshots": [{"id": 10, "dish_name": "宫保鸡丁",
++                                            "unit_price": 28.0}]}},
++        ],
++        "idem": [], "next_order": 2, "next_item": 11,
++    }
++
++
++def test_merge_db_order_runtime_without_dish_lookup_keeps_blank_name():
++    from kitchen.api.runtime_restore import merge_db_order_runtime
++
++    payload = _db_payload()
++    for event in payload["events"]:
++        (event.get("detail") or {}).pop("item_snapshots", None)
++    merged = merge_db_order_runtime(payload, {})
++    item = merged["orders"]["orders"][0]["items"][0]
++    # 没有 dish_lookup 且快照没有 item_snapshots 时，只能留空而不是伪造菜名
++    assert item["dish_id"] == 7
++    assert item["dish_name"] == ""
++
++
++def test_merge_db_order_runtime_backfills_profile_and_snapshot_name():
++    from kitchen.api.runtime_restore import merge_db_order_runtime
++
++    merged = merge_db_order_runtime(
++        _db_payload(), {}, dish_lookup=None, profiles={"k" * 64: {"customer_ref": "ref-p"}},
++    )
++    order = merged["orders"]["orders"][0]
++    assert order["customer_ref"] == "ref-1"
++    assert order["guest_key"] == "guest-1"
++    assert order["items"][0]["dish_name"] == "宫保鸡丁"
++    assert order["items"][0]["unit_price"] == 28.0
++    assert merged["next_order"] == 2 and merged["next_item"] == 11
++
++
++# -------------------------------------------------------------- 总览聚合（stub）
++class _Rule:
++    def __init__(self, rid, metric, op, threshold=0.0, lower=0.0, upper=0.0,
++                 level=1, enabled=True, accepted=True):
++        self.id, self.metric, self.op = rid, metric, op
++        self.threshold, self.lower, self.upper = threshold, lower, upper
++        self.level, self.enabled, self._accepted = level, enabled, accepted
++
++    def accepts_profile(self, profile, dataset):
++        return self._accepted
++
++    def describe_bound(self):
++        return f"{self.metric} {self.op} {self.threshold}"
++
++
++class _Engine:
++    profile = "default"
++    dataset = "builtin"
++
++    def __init__(self, rules):
++        self._rules = rules
++
++    def get_rules(self):
++        return self._rules
++
++
++def _overview_stub(rules):
++    policy = SimpleNamespace(gas_metric="gas_level", gas_surge_abs=0.4,
++                             hood_metric="hood_temp", hood_overheat=240.0,
++                             sterilize_metric="sterilize_temp", sterilize_overheat=90.0)
++    return SimpleNamespace(
++        runtime=SimpleNamespace(engine=_Engine(rules)),
++        offline=SimpleNamespace(guards=SimpleNamespace(policy=policy)),
++    )
++
++
++def test_metric_limits_collects_bounds_and_protection_floor():
++    from kitchen.api.overview import metric_limits
++
++    stub = _overview_stub([
++        _Rule("R1", "gas_level", ">", threshold=0.4),
++        _Rule("R2", "hood_temp", "in", lower=0.0, upper=120.0),
++        _Rule("R3", "hood_temp", ">", threshold=80.0),
++    ])
++    limits = metric_limits(stub)
++    assert [row["id"] for row in limits["gas_level"]["rules"]] == ["R1"]
++    # 保护阈值独立于告警规则：即使没有规则也要给出
++    assert limits["gas_level"]["protection_max"] == pytest.approx(0.4)
++    # in 规则给出 0~120 区间后，"> 80" 把上限收紧到 80（取更严的一侧）
++    assert limits["hood_temp"]["min"] == 0.0 and limits["hood_temp"]["max"] == 80.0
++    assert limits["hood_temp"]["protection_max"] == pytest.approx(240.0)
++    assert "仅 0 A 不能判故障" in limits["sct_current"]["note"]
++
++
++def test_metric_limits_skips_disabled_and_foreign_profile_rules():
++    from kitchen.api.overview import metric_limits
++
++    stub = _overview_stub([
++        _Rule("R1", "gas_level", ">", threshold=0.4, enabled=False),
++        _Rule("R2", "hood_temp", ">", threshold=200.0, accepted=False),
++    ])
++    limits = metric_limits(stub)
++    assert "rules" not in limits.get("gas_level", {}) or limits["gas_level"]["rules"] == []
++    assert limits.get("hood_temp", {}).get("rules", []) == []
++    # 没有任何规则时仍然保留保护阈值与 sct 口径
++    assert limits["hood_temp"]["protection_max"] == pytest.approx(240.0)
++
++
++def test_disinfection_active_returns_none_without_session():
++    from kitchen.api.overview import disinfection_active
++
++    stub = SimpleNamespace(disinfection=SimpleNamespace(_active=lambda _clock: None))
++    assert disinfection_active(stub) is None
++
++
++# ------------------------------------------------------------- 视觉适配（stub）
++class _VisionRuntime:
++    def __init__(self, station_samples, flame_stations=()):
++        self.rois = [SimpleNamespace(station_id=sid) for sid in station_samples]
++        self._samples = dict(station_samples)
++        self._flame = list(flame_stations)
++
++    def snapshot(self):
++        return {"online": True, "frames": 3,
++                "station_samples": self._samples,
++                "flame_stations": self._flame,
++                "flame_linked": True, "disposal_linked": True}
++
++
++def _vision_stub(runtime=None, stations=(1, 2)):
++    return SimpleNamespace(
++        _lock=threading.RLock(),
++        _vision_runtime=runtime,
++        _vision_last=None,
++        _vision_setup_error="",
++        config=SimpleNamespace(vision_online=True),
++        repo=SimpleNamespace(stations=lambda: [SimpleNamespace(id=s) for s in stations]),
++        controller=SimpleNamespace(channel_state=lambda ch: "normal"),
++        _emit=lambda kind, body: {"seq": 7, **body},
++        _action_publisher=None,
++    )
++
++
++def test_vision_status_unassembled_reports_missing_stations():
++    from kitchen.api.vision_state import vision_status
++
++    status = vision_status(_vision_stub(None))
++    assert status["running"] is False and status["online"] is False
++    assert status["missing_stations"] == [1, 2]
++    assert status["coverage_complete"] is False
++    assert status["reason"] == "视觉运行时未装配"
++
++
++def test_vision_status_setup_error_is_surfaced():
++    from kitchen.api.vision_state import vision_status
++
++    stub = _vision_stub(None)
++    stub._vision_setup_error = "模型加载失败"
++    assert vision_status(stub)["reason"] == "模型加载失败"
++
++
++def test_vision_status_coverage_requires_all_business_stations():
++    from kitchen.api.vision_state import vision_status
++
++    full = vision_status(_vision_stub(_VisionRuntime({1: 5, 2: 4})))
++    assert full["coverage_complete"] is True
++    assert full["disposal_linked"] is True
++    # flame_stations 为空 = 单灶全画面接线，视为已接入
++    assert full["flame_linked"] is True
++
++    partial = vision_status(_vision_stub(_VisionRuntime({1: 5}, flame_stations=[1])))
++    assert partial["coverage_complete"] is False
++    # 多灶部署只接部分工位不得声称「已接入」
++    assert partial["flame_linked"] is False
++
++
++def test_vision_action_without_publisher_only_emits():
++    from kitchen.api.vision_state import vision_action
++
++    stub = _vision_stub(None)
++    vision_action(stub, "fan_off", "CH2")  # 不应抛错，也不应尝试下发
++
++
++def test_vision_action_forwards_command_seq_to_publisher():
++    from kitchen.api.vision_state import vision_action
++
++    sent = []
++    stub = _vision_stub(None)
++    stub._action_publisher = sent.append
++    vision_action(stub, "fan_off", "CH2")
++    assert sent and sent[0]["seq"] == 7 and sent[0]["channel"] == "CH2"
++
++
++# --------------------------------------------------------------- 采集循环开关
++def test_tick_loop_demo_sampling_switch_roundtrip():
++    from kitchen.api import tick_loop
++
++    state = SimpleNamespace(_lock=threading.RLock(),
++                            config=SimpleNamespace(tick_interval=1.0))
++    off = tick_loop.set_demo_sampling(state, False)
++    assert off == {"tick_interval": 3600.0, "mode": "mqtt"}
++    assert tick_loop.demo_sampling_enabled(state) is False
++    on = tick_loop.set_demo_sampling(state, True)
++    assert on == {"tick_interval": 1.0, "mode": "sim"}
++    assert tick_loop.demo_sampling_enabled(state) is True
++
++
++# ------------------------------------------------------------- 装配与门面契约
++def test_assembly_installs_all_domains_and_keeps_scheduler_off_by_default():
++    state = AppState(config=AppStateConfig())
++    try:
++        for name in ("repo", "staff_repo", "orders", "board", "cooking", "customer",
++                     "guest", "finance", "trace", "compliance", "duty", "runtime",
++                     "supervisor", "controller", "health", "rule_tickets", "queue",
++                     "offline", "telemetry", "audit", "order_dispatch", "ai", "demo"):
++            assert hasattr(state, name), name
++        assert state.scheduler is None
++        assert state.telemetry is not None and len(state.telemetry) == 0
++    finally:
++        state.stop()
++
++
++def test_overview_facade_matches_builder_output():
++    from kitchen.api.overview import build_overview
++
++    state = AppState(config=AppStateConfig())
++    try:
++        # 两次调用之间时钟在走（epoch/age_sec），只比对稳定投影
++        facade = state._overview()
++        direct = build_overview(state)
++        assert set(facade) == set(direct)
++        assert set(facade["channels"]) == set(direct["channels"])
++        assert set(facade["telemetry"]) == set(direct["telemetry"])
++        assert state.overview()["device_id"] == state.config.device_id
++    finally:
++        state.stop()
++
++
++def test_reconcile_rule_sources_skips_web_and_restart_unknown():
++    from kitchen.api.channel_actions import reconcile_rule_sources_locked
++
++    class _Controller:
++        def __init__(self):
++            self.recovered = []
++
++        def active_sources(self, channel):
++            return ["web:演示员", "restart_state_unknown", "1"]
++
++        def note_recovered(self, channel, source):
++            self.recovered.append(source)
++
++    controller = _Controller()
++    stub = SimpleNamespace(
++        runtime=SimpleNamespace(engine=SimpleNamespace(
++            state_store=SimpleNamespace(peek=lambda source: None))),
++        controller=controller,
++    )
++    reconcile_rule_sources_locked(stub)
++    # 只注销引擎已不认领的规则源；人工源与重启未知走各自入口
++    assert controller.recovered == ["1"] * 3  # CH1~CH3 各一个孤儿源
+-- 
+2.47.3
+

@@ -1,0 +1,138 @@
+From cd4485feec500d31ffd2fbc9115d932ca65a277a Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:37:37 +0800
+Subject: [PATCH 01/32] =?UTF-8?q?fix(0.1):=20=E8=B7=A8=E5=B9=B3=E5=8F=B0?=
+ =?UTF-8?q?=E5=85=BC=E5=AE=B9=E2=80=94=E2=80=94vision=20manifest=20?=
+ =?UTF-8?q?=E5=8E=BB=20Windows=20=E4=B8=93=E6=9C=89=E5=AD=97=E6=AE=B5?=
+ =?UTF-8?q?=EF=BC=8C=E6=B5=8B=E8=AF=95=E8=84=9A=E6=9C=AC=E8=A1=A5=E6=89=A7?=
+ =?UTF-8?q?=E8=A1=8C=E4=BD=8D/bash?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- src/kitchen/ai/vision_manifest.py: st_file_attributes 改 getattr 回落 0，
+  POSIX 走 S_ISLNK，修 38 项 vision 失败/报错
+- tools/space_budget.py: 只累计文件体积，不把目录元数据 st_size（Linux 4096）
+  算进扫描字节
+- tests/test_backup_sidecar.py: 假命令补 0o755，否则 POSIX 落到真实命令
+- tests/test_deploy_regressions.py: POSIX 优先 bash（脚本为 bash 语法），
+  拷贝整个 kitchen 包（api.__init__ 连带导入子模块）
+- tests/test_agent_text_contract.py: 无 03_设计文档 镜像时 SKIP
+
+验证: pytest 全量 2915 passed / 96 skipped / 0 failed / 0 error（收集 3011）
+---
+ src/kitchen/ai/vision_manifest.py |  8 ++++++--
+ tests/test_agent_text_contract.py |  5 ++++-
+ tests/test_backup_sidecar.py      |  5 ++++-
+ tests/test_deploy_regressions.py  | 12 ++++++------
+ tools/space_budget.py             |  5 ++++-
+ 5 files changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/src/kitchen/ai/vision_manifest.py b/src/kitchen/ai/vision_manifest.py
+index 83ed7e8..6712705 100644
+--- a/src/kitchen/ai/vision_manifest.py
++++ b/src/kitchen/ai/vision_manifest.py
+@@ -14,6 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
+ ACTIVE_MANIFEST_PATH = Path(__file__).with_name("active_vision_model.json")
+ SCHEMA = "active-vision-model-v1"
+ _HASH = re.compile(r"[0-9a-fA-F]{64}")
++# Windows 目录联接点标记；非 Windows 平台退化为 0，永不命中。
++_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+ _FROZEN_CRITERIA = {
+     "c1_orig4_ge_0.90": 0.90,
+     "c2_uniform_ge_0.60": 0.60,
+@@ -57,8 +59,10 @@ def _controlled_path(root: Path, value: object, label: str) -> Path:
+             info = candidate.lstat()
+         except FileNotFoundError:
+             continue
+-        if stat.S_ISLNK(info.st_mode) or bool(
+-                info.st_file_attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
++        # st_file_attributes 是 Windows 专有字段：POSIX 上 getattr 回落 0，
++        # 符号链接由 st_mode 的 S_ISLNK 判定，跨平台语义一致。
++        attributes = getattr(info, "st_file_attributes", 0)
++        if stat.S_ISLNK(info.st_mode) or bool(attributes & _REPARSE_POINT):
+             raise ValueError(f"活性 manifest {label} 包含符号链接或目录联接点：{candidate}")
+     resolved = target.resolve()
+     if not resolved.is_relative_to(root.resolve()):
+diff --git a/tests/test_agent_text_contract.py b/tests/test_agent_text_contract.py
+index f02dc28..555652d 100644
+--- a/tests/test_agent_text_contract.py
++++ b/tests/test_agent_text_contract.py
+@@ -47,7 +47,10 @@ def test_mirror_is_pointer_or_identical(doc: Path) -> None:
+ 
+ def test_design_readme_has_no_stale_threshold_claim() -> None:
+     """03_设计文档/README 不得再声称「判据只在文档里」——代码已落地 env_thresholds。"""
+-    readme = (DOC3 / "README.md").read_text(encoding="utf-8")
++    readme = DOC3 / "README.md"
++    if not readme.is_file():
++        pytest.skip("当前检出无 03_设计文档 镜像（独立克隆）")
++    readme = readme.read_text(encoding="utf-8")
+     assert "只在文档里" not in readme, (
+         "03_设计文档/README 的『判据类内容目前只在文档里』已过期："
+         "阈值已由 src/kitchen/rules/loader.py 从 env_thresholds 装载，请改回与代码一致")
+\ No newline at end of file
+diff --git a/tests/test_backup_sidecar.py b/tests/test_backup_sidecar.py
+index 24f2d78..2caf490 100644
+--- a/tests/test_backup_sidecar.py
++++ b/tests/test_backup_sidecar.py
+@@ -41,7 +41,10 @@ def _shell_path(path: Path) -> str:
+ 
+ 
+ def _fake_command(bin_dir: Path, name: str, body: str) -> None:
+-    (bin_dir / name).write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
++    path = bin_dir / name
++    path.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
++    # POSIX 下无执行位就落到 PATH 后续的真实命令，假命令调用记录会静默丢失。
++    path.chmod(0o755)
+ 
+ 
+ def _seed_old_backups(dest: Path) -> tuple[Path, Path]:
+diff --git a/tests/test_deploy_regressions.py b/tests/test_deploy_regressions.py
+index bb9abd6..b41e819 100644
+--- a/tests/test_deploy_regressions.py
++++ b/tests/test_deploy_regressions.py
+@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
+ 
+ def _shell() -> str | None:
+     if os.name != "nt":
+-        return shutil.which("sh") or shutil.which("bash")
++        # 部署脚本声明 #!/usr/bin/env bash，用 dash 会报 Bad substitution。
++        return shutil.which("bash") or shutil.which("sh")
+     git = shutil.which("git")
+     if git:
+         proc = subprocess.run([git, "--exec-path"], capture_output=True, text=True)
+@@ -57,11 +58,10 @@ def _run_gen_env(tmp_path: Path, existing: dict[str, str] | None = None):
+     deploy.mkdir()
+     script = deploy / "gen-env.sh"
+     _copy_script(Path("deploy/gen-env.sh"), script)
+-    # gen-env imports the real signer through ../src; copy that dependency only.
+-    for rel in ("kitchen/__init__.py", "kitchen/api/__init__.py", "kitchen/api/auth.py"):
+-        target = tmp_path / "src" / rel
+-        target.parent.mkdir(parents=True, exist_ok=True)
+-        shutil.copyfile(ROOT / "src" / rel, target)
++    # gen-env imports the real signer through ../src；kitchen.api.__init__ 会连带
++    # 导入 accounts/actions/routes 等子模块，只拷 auth.py 在独立检出下必缺模块。
++    shutil.copytree(ROOT / "src" / "kitchen", tmp_path / "src" / "kitchen",
++                    ignore=shutil.ignore_patterns("__pycache__"))
+     env_file = deploy / ".env"
+     if existing is not None:
+         env_file.write_text("".join(f"{key}={value}\n" for key, value in existing.items()),
+diff --git a/tools/space_budget.py b/tools/space_budget.py
+index 1ed875c..6a06abc 100644
+--- a/tools/space_budget.py
++++ b/tools/space_budget.py
+@@ -163,7 +163,10 @@ def _scan_tree(
+             except OSError as exc:
+                 errors.append({"code": "stat_error", "path": str(path), "message": str(exc)})
+                 continue
+-            total += info.st_size
++            # 目录项的 st_size 是平台相关的元数据（Linux 常见 4096，Windows 多为 0），
++            # 只累计文件体积，保证跨平台口径一致。
++            if not entry.is_dir(follow_symlinks=False):
++                total += info.st_size
+             if _is_reparse_point(path):
+                 reparse.append({"path": str(path), "bytes": info.st_size})
+                 continue
+-- 
+2.47.3
+

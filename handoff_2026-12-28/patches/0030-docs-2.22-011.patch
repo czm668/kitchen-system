@@ -1,0 +1,113 @@
+From 224a87c4c1c92538eb95d9b398bd83ea155657db Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:44:47 +0800
+Subject: [PATCH 30/32] =?UTF-8?q?docs(2.22):=20=E8=BF=81=E7=A7=BB=20011=20?=
+ =?UTF-8?q?=E5=AE=9A=E6=80=A7=E4=B8=BA=E8=87=AA=E5=8A=A8=E9=93=BE=E6=89=A7?=
+ =?UTF-8?q?=E8=A1=8C=E3=80=81=E6=9D=A1=E4=BB=B6=E5=B9=82=E7=AD=89=EF=BC=8C?=
+ =?UTF-8?q?=E5=88=A0=E6=8E=89=E3=80=8C=E8=8D=89=E6=A1=88=E6=9C=AA=E6=89=A7?=
+ =?UTF-8?q?=E8=A1=8C=E3=80=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 011 头注释改为：按文件名序随 migrations/ 自动执行（空卷 entrypoint 首启跑，
+  存量卷用 deploy/apply-migrations.sh 补跑），每表先查排序规则、已一致则 DO 0，
+  因此条件幂等、可重复执行；删除「评估草案，尚未执行 / kernel.db.migrate」旧说法
+- 补一条边界说明：本文件 2026-12-28 只订正头注释，SQL 语句未变；已应用旧 011 的库
+  若报校验和不一致按「仅注释变更」处理，不重跑 DDL
+- migrations/BASELINE.json 同步重算 011 的 sha256 与字节数（7666→8434），
+  note 与 README、docs/03 的「内容一字未改」改为「SQL 语句未改，头注释已订正」
+---
+ README.md                                           |  2 +-
+ ...\215\256\345\272\223\350\256\276\350\256\241.md" |  2 +-
+ migrations/011_collation_unify.sql                  | 13 +++++++++++--
+ migrations/BASELINE.json                            |  8 ++++----
+ 4 files changed, 17 insertions(+), 8 deletions(-)
+
+diff --git a/README.md b/README.md
+index 26d0b8e..5c168bd 100644
+--- a/README.md
++++ b/README.md
+@@ -329,7 +329,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开
+ │       │       └── frontend.py                MQ-2 / 火焰 / SCT-013 / HX711 → 契约量纲
+ │       ├── scenarios/kitchen.json     场景契约（12 遥测 + 9 动作）
+ │       ├── migrations/                数据库迁移 001–020（20 份迁移，共 52 表）
+-│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json，内容未改
++│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json（011 仅订正头注释）
+ │       │   ├── 014_kitchen_core.sql       本工程正式版（旧工程同名文件是草案）
+ │       │   └── BASELINE.json              基线校验和，防止回头改已执行的迁移
+ │       ├── assets/vision-v4/           可选本地受控分块包；大体积资产可外置（非当前发布依据）
+diff --git "a/docs/03_\346\225\260\346\215\256\345\272\223\350\256\276\350\256\241.md" "b/docs/03_\346\225\260\346\215\256\345\272\223\350\256\276\350\256\241.md"
+index 0631e93..72062ab 100644
+--- "a/docs/03_\346\225\260\346\215\256\345\272\223\350\256\276\350\256\241.md"
++++ "b/docs/03_\346\225\260\346\215\256\345\272\223\350\256\276\350\256\241.md"
+@@ -161,7 +161,7 @@
+ | 内容 | 位置 | 状态 |
+ |---|---|---|
+ | 12 项遥测 id、9 个动作、工位/技能定义 | `02_项目代码/kitchen/scenarios/kitchen.json` | ✅ 冻结 |
+-| DDL 001–013（平台底座 13 表） | `02_项目代码/kitchen/migrations/` | ✅ 取用自旧工程，sha256 记在 `BASELINE.json`，**内容一字未改** |
++| DDL 001–013（平台底座 13 表） | `02_项目代码/kitchen/migrations/` | ✅ 取用自旧工程，sha256 记在 `BASELINE.json`；**SQL 语句一字未改**（011 于 2026-12-28 仅订正头注释，哈希已重算） |
+ | DDL 014（29 张新表 + 扩字段） | `migrations/014_kitchen_core.sql` | ✅ 已转正（旧工程 `014` 是草案；本文件修正 COLLATE、逐条去重、外键与缺列四处） |
+ | 种子数据 | `fixtures/seed_kitchen.sql` | ✅ A/B 工位、菜品配方 SOP、员工工牌健康证、7 个监测点与阈值 |
+ | 校验链 | `python tools/migrate.py check` | ✅ 当前 20 份迁移 / 52 表 / 2 遍幂等；索引数按当次运行输出 |
+diff --git a/migrations/011_collation_unify.sql b/migrations/011_collation_unify.sql
+index 3b65781..9a4c3c9 100644
+--- a/migrations/011_collation_unify.sql
++++ b/migrations/011_collation_unify.sql
+@@ -1,5 +1,10 @@
+ -- 011_collation_unify.sql —— 把全库排序规则统一到 utf8mb4_unicode_ci
+--- 状态：评估草案，尚未执行；等确认后再 `python -m kernel.db.migrate`。
++-- 状态：已纳入自动迁移链，按文件名序与其余迁移一同执行
++--       （空数据卷由 MySQL entrypoint 首启执行 migrations/*.sql；
++--         已有数据卷用 `bash deploy/apply-migrations.sh` 补跑）。
++--       每张表先查 information_schema.TABLES 的当前排序规则，已是
++--       utf8mb4_unicode_ci 就执行 `DO 0` 跳过，因此本文件是**条件幂等**的：
++--       空库、存量库、已最新库都可重复执行，不会重建 75 万行的 sensor_readings。
+ --
+ -- 现状（2026-11-08 只读实测 mingchu）：
+ --   devices、sensor_readings 是库默认 utf8mb4_unicode_ci（早期 create_all 建的）；
+@@ -30,7 +35,11 @@
+ --     ...
+ --   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ --
+--- 不要回头修改 001~010：migrate.py 对已应用文件做 SHA-256 校验，改动即漂移。
++-- 不要回头修改 001~013 中已执行过的文件：migrate.py 对它们做 SHA-256 校验，
++-- 改动即漂移。本文件的**语句**自 2026-11-08 起未变，2026-12-28 只订正了本段
++-- 头注释（原写「草案未执行」与自动链事实矛盾），BASELINE.json 已同步重算；
++-- 已应用过旧 011 的库若报校验和不一致，按「仅注释变更」处理并刷新台账记录，
++-- 不要重跑 DDL。
+ 
+ -- alarm_events
+ SET @c = (SELECT COALESCE(TABLE_COLLATION, '') FROM information_schema.TABLES
+diff --git a/migrations/BASELINE.json b/migrations/BASELINE.json
+index e9c9c36..6175620 100644
+--- a/migrations/BASELINE.json
++++ b/migrations/BASELINE.json
+@@ -1,5 +1,5 @@
+ {
+-  "note": "001-013 取用自旧工程 readings-db 素材包，内容一字未改；014 起为本工程正式迁移。",
++  "note": "001-013 取用自旧工程 readings-db 素材包；014 起为本工程正式迁移。011 于 2026-12-28 仅订正头注释（SQL 语句未变），下方 sha256/字节数已按新文件重算。",
+   "source": "vendor/proj/migrations",
+   "files": [
+     {
+@@ -54,8 +54,8 @@
+     },
+     {
+       "file": "011_collation_unify.sql",
+-      "sha256": "77b3de9d8db911142a3153933bbf32165702a824c2688c826e78210d628ea410",
+-      "bytes": 7666
++      "sha256": "03351cd4e28b87917b0768b6aca25d991ed519734da888cd1f48c067b6e5b4a0",
++      "bytes": 8434
+     },
+     {
+       "file": "012_command_source.sql",
+@@ -68,4 +68,4 @@
+       "bytes": 500
+     }
+   ]
+-}
+\ No newline at end of file
++}
+-- 
+2.47.3
+

@@ -1,0 +1,494 @@
+From 60a66a9c5c0fc6261a33791e62ad19d9552237b0 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:31:53 +0800
+Subject: [PATCH 15/32] =?UTF-8?q?refactor(2.7):=20=E6=8B=86=E5=87=BA?=
+ =?UTF-8?q?=E3=80=8C=E5=AE=9E=E6=97=B6=E6=80=BB=E8=A7=88=E3=80=8D=E7=BB=84?=
+ =?UTF-8?q?=E4=BB=B6=20ControlOverview?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- components/control/ControlOverview.vue：三通道卡片 + 独立 GPIO 信号区，
+  含触发源、重启状态未知的人工核查入口、CH3 双通道复核与演示复核。
+  状态与命令仍来自 useControlChannels（经 vm 传入），组件不缓存第二份通道状态。
+- ControlView.vue：三通道段改为 <ControlOverview :vm="vm" />，1,071 → 917 行；
+  通道相关样式（.chan*/.chip/.review/.restart-unknown/.signal-row 共 14 条）
+  随模板迁入组件，视图保留其余规则。
+- 新增 vm = reactive({...control, ...channelCtl, ...dangerCtl})：refs 自动解包、
+  双向写穿透，作为三块子组件的唯一入参。
+
+模板标签与 class 未改，只有表达式加了 vm. 前缀；构建与 44 项契约测试通过。
+---
+ .../components/control/ControlOverview.vue    | 169 +++++++++++++++++
+ web/src/views/ControlView.vue                 | 176 ++----------------
+ 2 files changed, 180 insertions(+), 165 deletions(-)
+ create mode 100644 web/src/components/control/ControlOverview.vue
+
+diff --git a/web/src/components/control/ControlOverview.vue b/web/src/components/control/ControlOverview.vue
+new file mode 100644
+index 0000000..7cc8437
+--- /dev/null
++++ b/web/src/components/control/ControlOverview.vue
+@@ -0,0 +1,169 @@
++<script setup>
++/**
++ * 控制页「实时总览」：三通道 + 独立 GPIO 信号（A7-09）。
++ *
++ * 只负责呈现与触发：通道状态、动作清单、复核票数全部来自
++ * `composables/useControlChannels.js`（由 `ControlView` 组合后经 `vm` 传入），
++ * 本组件不缓存、不衍生第二份「通道是否正常」。
++ *
++ * 动作为什么要输动作名才给执行、CH3 为什么要双通道复核，见该 composable 头部。
++ */
++import CredibilityDot from '../CredibilityDot.vue'
++import Icon from '../Icon.vue'
++import InfoHint from '../InfoHint.vue'
++import { live } from '../../stores/live'
++
++const props = defineProps({ vm: { type: Object, required: true } })
++const vm = props.vm
++</script>
++
++<template>
++    <section class="panel">
++      <div class="panel-head">
++        <div>
++          <div class="panel-title">三通道远程控制</div>
++          <div class="panel-sub">
++            互锁裁决后下发 <InfoHint text="动作先经互锁层裁决再下发；恢复类动作需人工确认，CH3 另需双通道复核。" label="控制链路说明" />
++          </div>
++        </div>
++        <span class="row">
++          <CredibilityDot />
++          <span class="tag" :class="vm.online ? 'ok' : 'danger'">
++            <span class="dot" :class="{ pulse: !vm.online }"></span>
++            {{ vm.online ? '联网' : '断网（本地保护仍生效）' }}
++          </span>
++        </span>
++      </div>
++
++      <div class="panel-body grid grid-3">
++        <div v-for="row in vm.channelRows" :key="row.name" class="chan" :class="row.tone">
++          <div class="chan-head">
++            <Icon :name="row.icon" :size="16" />
++            <strong>{{ row.name }} · {{ row.label }}</strong>
++            <span class="tag" :class="row.tone">{{ row.stateLabel }}</span>
++          </div>
++          <p class="tiny muted">{{ row.hint }}</p>
++
++          <div class="chan-src tiny">
++            <span class="muted">触发源</span>
++            <span v-if="!row.sources.length" class="dim">无</span>
++            <span v-for="src in row.sources" :key="src" class="chip mono">{{ src }}</span>
++          </div>
++
++          <div v-if="row.sources.includes('restart_state_unknown')" class="restart-unknown">
++            <p class="tiny muted">重启后通道状态未知，已保守锁存。<InfoHint text="重启后无法证明通道状态，已保守锁存。仅经理可在现场核查后填写处置详情并确认。" label="重启锁存说明" /></p>
++            <button
++              type="button"
++              class="btn ghost sm"
++              :disabled="!!vm.busy || !vm.canRestore"
++              @click="vm.askRestartAcknowledgement(row.name)"
++            >
++              人工核查并确认
++            </button>
++          </div>
++
++          <div class="chan-acts">
++            <!-- 隔离动作给完整 34px 尺寸，恢复动作降为 sm：
++                 两者并排时，「关阀」必须比「复位」更容易点中，也更容易看见 -->
++            <button
++              v-for="act in vm.actionsOf(row.name)"
++              :key="act.action"
++              type="button"
++              class="btn"
++              :class="act.kind === 'restore' ? 'ghost sm' : 'danger'"
++              :disabled="!!vm.busy"
++              @click="vm.askAction(act.action, act.label)"
++            >
++              {{ act.label }}
++            </button>
++          </div>
++
++          <div v-if="row.name === 'CH3' && row.state !== 'normal'" class="review">
++            <div class="tiny">
++              复核票 <strong>{{ row.reviews }}/2</strong>
++              <span class="dim mono">（{{ row.reviewers.join(' + ') || '暂无' }}）</span>
++            </div>
++            <button
++              type="button"
++              class="btn ghost sm"
++              :disabled="!!vm.busy || !vm.canReview"
++              @click="vm.reviewChannel('CH3')"
++            >
++              登记本端复核
++            </button>
++            <button
++              v-if="vm.demoEnabled && row.reviews < 2"
++              type="button"
++              class="btn ghost sm"
++              :disabled="!!vm.busy || !vm.canReview"
++              @click="vm.reviewChannel('CH3', 'tft')"
++            >
++              模拟 TFT 复核（演示）
++            </button>
++          </div>
++        </div>
++      </div>
++
++      <div class="panel-body signal-row">
++        <span class="tiny muted">独立 GPIO（不受互锁）</span>
++        <button
++          v-for="act in vm.actionsOf('GPIO_SIGNAL', 'signal')"
++          :key="act.action"
++          type="button"
++          class="btn ghost sm"
++          :disabled="!!vm.busy"
++          @click="vm.askAction(act.action, act.label)"
++        >
++          {{ act.label }}
++        </button>
++        <span class="spacer"></span>
++        <span v-if="live.overview?.guards?.tripped?.length" class="tag danger">
++          保护触发中：{{ live.overview.guards.tripped.map((k) => vm.GUARD_LABEL[k] || k).join('、') }}
++        </span>
++      </div>
++    </section>
++</template>
++
++<style scoped>
++/* 契约 §10 T12：删全部 3px 色条，改「8px 语义圆点 + 组名文字标签」。
++   去卡片化：上发丝线分组 + surface-2 抬升，不用圆角卡片+阴影。 */
++.chan {
++  border-top: 1px solid var(--line);
++  border-radius: 0;
++  padding: var(--sp-3) 0;
++  background: none;
++  display: flex;
++  flex-direction: column;
++  gap: var(--sp-2);
++  min-width: 0;
++}
++/* 8px 语义圆点承载色彩，chan-head 已有 strong 组名 + tag 文字标签承载语义 */
++.chan-head::before {
++  content: ''; width: 8px; height: 8px; border-radius: 0;
++  flex: none; background: var(--muted);
++}
++.chan.danger .chan-head::before { background: var(--danger); }
++.chan.warn .chan-head::before { background: var(--warn); }
++.chan.ok .chan-head::before { background: var(--ok); }
++.chan-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2); }
++.chan-head strong { flex: 1; min-width: 0; font-size: var(--fs-2); }
++.chan-src { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
++.chip {
++  padding: 1px 6px;
++  border-radius: var(--radius-pill);
++  background: var(--surface-1);
++  border: 1px solid var(--line);
++  font-size: var(--fs-1);
++}
++.chan-acts { display: flex; flex-wrap: wrap; gap: 7px; }
++.review, .restart-unknown {
++  display: flex; align-items: center; justify-content: space-between; gap: 8px;
++  padding-top: 8px; border-top: 1px dashed var(--line);
++}
++.restart-unknown p { margin: 0; line-height: 1.6; }
++.restart-unknown .btn { flex: none; }
++.signal-row {
++  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
++  border-top: 1px solid var(--line);
++}
++</style>
+diff --git a/web/src/views/ControlView.vue b/web/src/views/ControlView.vue
+index 1caa964..ae403a7 100644
+--- a/web/src/views/ControlView.vue
++++ b/web/src/views/ControlView.vue
+@@ -16,8 +16,9 @@
+  * 三通道动作为什么要输动作名才给执行、阈值为什么只提交改过的行，见各模块头部
+  * 说明——口径随代码一起搬走，不在这里抄第二份。
+  */
+-import { onBeforeUnmount, onMounted, watch } from 'vue'
++import { onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+ import ConfirmDialog from '../components/ConfirmDialog.vue'
++import ControlOverview from '../components/control/ControlOverview.vue'
+ import CredibilityDot from '../components/CredibilityDot.vue'
+ import Icon from '../components/Icon.vue'
+ import InfoHint from '../components/InfoHint.vue'
+@@ -57,6 +58,9 @@ const {
+   askSwitchTier, tierFireText, runSwitchTier, restoreAuto, inject, INJECT_PRESETS,
+ } = dangerCtl
+ 
++/** 子组件的唯一入参：三块职责的状态与命令（refs 自动解包，双向写穿透）。 */
++const vm = reactive({ ...control, ...channelCtl, ...dangerCtl })
++
+ // 倍率观察值保留旧名字 lastScale：页面 watcher 与本页对外口径都按这个读数走
+ const lastScale = observedScale
+ 
+@@ -122,110 +126,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ 
+   <div v-else class="stack">
+     <!-- ---------------------------------------------------------- 三通道 -->
+-    <section class="panel">
+-      <div class="panel-head">
+-        <div>
+-          <div class="panel-title">三通道远程控制</div>
+-          <div class="panel-sub">
+-            互锁裁决后下发 <InfoHint text="动作先经互锁层裁决再下发；恢复类动作需人工确认，CH3 另需双通道复核。" label="控制链路说明" />
+-          </div>
+-        </div>
+-        <span class="row">
+-          <CredibilityDot />
+-          <span class="tag" :class="online ? 'ok' : 'danger'">
+-            <span class="dot" :class="{ pulse: !online }"></span>
+-            {{ online ? '联网' : '断网（本地保护仍生效）' }}
+-          </span>
+-        </span>
+-      </div>
+-
+-      <div class="panel-body grid grid-3">
+-        <div v-for="row in channelRows" :key="row.name" class="chan" :class="row.tone">
+-          <div class="chan-head">
+-            <Icon :name="row.icon" :size="16" />
+-            <strong>{{ row.name }} · {{ row.label }}</strong>
+-            <span class="tag" :class="row.tone">{{ row.stateLabel }}</span>
+-          </div>
+-          <p class="tiny muted">{{ row.hint }}</p>
+-
+-          <div class="chan-src tiny">
+-            <span class="muted">触发源</span>
+-            <span v-if="!row.sources.length" class="dim">无</span>
+-            <span v-for="src in row.sources" :key="src" class="chip mono">{{ src }}</span>
+-          </div>
+-
+-          <div v-if="row.sources.includes('restart_state_unknown')" class="restart-unknown">
+-            <p class="tiny muted">重启后通道状态未知，已保守锁存。<InfoHint text="重启后无法证明通道状态，已保守锁存。仅经理可在现场核查后填写处置详情并确认。" label="重启锁存说明" /></p>
+-            <button
+-              type="button"
+-              class="btn ghost sm"
+-              :disabled="!!busy || !canRestore"
+-              @click="askRestartAcknowledgement(row.name)"
+-            >
+-              人工核查并确认
+-            </button>
+-          </div>
+-
+-          <div class="chan-acts">
+-            <!-- 隔离动作给完整 34px 尺寸，恢复动作降为 sm：
+-                 两者并排时，「关阀」必须比「复位」更容易点中，也更容易看见 -->
+-            <button
+-              v-for="act in actionsOf(row.name)"
+-              :key="act.action"
+-              type="button"
+-              class="btn"
+-              :class="act.kind === 'restore' ? 'ghost sm' : 'danger'"
+-              :disabled="!!busy"
+-              @click="askAction(act.action, act.label)"
+-            >
+-              {{ act.label }}
+-            </button>
+-          </div>
+-
+-          <div v-if="row.name === 'CH3' && row.state !== 'normal'" class="review">
+-            <div class="tiny">
+-              复核票 <strong>{{ row.reviews }}/2</strong>
+-              <span class="dim mono">（{{ row.reviewers.join(' + ') || '暂无' }}）</span>
+-            </div>
+-            <button
+-              type="button"
+-              class="btn ghost sm"
+-              :disabled="!!busy || !canReview"
+-              @click="reviewChannel('CH3')"
+-            >
+-              登记本端复核
+-            </button>
+-            <button
+-              v-if="demoEnabled && row.reviews < 2"
+-              type="button"
+-              class="btn ghost sm"
+-              :disabled="!!busy || !canReview"
+-              @click="reviewChannel('CH3', 'tft')"
+-            >
+-              模拟 TFT 复核（演示）
+-            </button>
+-          </div>
+-        </div>
+-      </div>
+-
+-      <div class="panel-body signal-row">
+-        <span class="tiny muted">独立 GPIO（不受互锁）</span>
+-        <button
+-          v-for="act in actionsOf('GPIO_SIGNAL', 'signal')"
+-          :key="act.action"
+-          type="button"
+-          class="btn ghost sm"
+-          :disabled="!!busy"
+-          @click="askAction(act.action, act.label)"
+-        >
+-          {{ act.label }}
+-        </button>
+-        <span class="spacer"></span>
+-        <span v-if="live.overview?.guards?.tripped?.length" class="tag danger">
+-          保护触发中：{{ live.overview.guards.tripped.map((k) => GUARD_LABEL[k] || k).join('、') }}
+-        </span>
+-      </div>
+-    </section>
++    <!-- ------------------------------ 实时总览（三通道） -->
++    <ControlOverview :vm="vm" />
+ 
+     <!-- --------------------------------- 演示加速 / 网络（仅专家模式） -->
+     <details v-if="shownExpert" class="advanced">
+@@ -696,55 +598,9 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ 
+ <style scoped>
+ .stack { display: flex; flex-direction: column; gap: 14px; }
+-
+-/* 契约 §10 T12：删全部 3px 色条，改「8px 语义圆点 + 组名文字标签」。
+-   去卡片化：上发丝线分组 + surface-2 抬升，不用圆角卡片+阴影。 */
+-.chan {
+-  border-top: 1px solid var(--line);
+-  border-radius: 0;
+-  padding: var(--sp-3) 0;
+-  background: none;
+-  display: flex;
+-  flex-direction: column;
+-  gap: var(--sp-2);
+-  min-width: 0;
+-}
+-/* 8px 语义圆点承载色彩，chan-head 已有 strong 组名 + tag 文字标签承载语义 */
+-.chan-head::before {
+-  content: ''; width: 8px; height: 8px; border-radius: 0;
+-  flex: none; background: var(--muted);
+-}
+-.chan.danger .chan-head::before { background: var(--danger); }
+-.chan.warn .chan-head::before { background: var(--warn); }
+-.chan.ok .chan-head::before { background: var(--ok); }
+-
+-.chan-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2); }
+-.chan-head strong { flex: 1; min-width: 0; font-size: var(--fs-2); }
+-.chan-src { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+-.chip {
+-  padding: 1px 6px;
+-  border-radius: var(--radius-pill);
+-  background: var(--surface-1);
+-  border: 1px solid var(--line);
+-  font-size: var(--fs-1);
+-}
+-.chan-acts { display: flex; flex-wrap: wrap; gap: 7px; }
+-.review, .restart-unknown {
+-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+-  padding-top: 8px; border-top: 1px dashed var(--line);
+-}
+-.restart-unknown p { margin: 0; line-height: 1.6; }
+-.restart-unknown .btn { flex: none; }
+-
+-.signal-row {
+-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+-  border-top: 1px solid var(--line);
+-}
+-
+ /* ------------------------------------------------------------ 其它块 */
+ .scale-steps { display: flex; flex-wrap: wrap; gap: 6px; }
+ .warn-text { color: var(--warn); }
+-
+ .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+ /* 静默编辑输入观感见下方「判据卡与对比表共用」块 */
+ 
+@@ -771,7 +627,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ /* 停用的格子整体压暗：不用「消失」表达停用——配置还在、只是不参与判定 */
+ .rule-cell.off { opacity: 0.55; }
+ .rule-cell.off .badge.active { opacity: 1; }
+-
+ /* ---------------------------------------------------------- 值班视角
+    全局档位 Tab + 自然语言阈值 + 探头读数。一线视角没有徽标、没有变量名、
+    没有统计数字；结论写在组头（正常运行/接近上限/超限），阈值数值用 mono
+@@ -800,13 +655,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+     background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+ }
+ .tier-tab b { font-size: var(--fs-2); color: var(--text); }
+-.tier-tab .tag { position: absolute; top: 9px; right: 10px; }@media (hover: hover) {
++.tier-tab .tag { position: absolute; top: 9px; right: 10px; }
++@media (hover: hover) {
+   .tier-tab:hover { border-color: var(--line); color: var(--text); }
+ }
+ @media (pointer: coarse) {
+   .tier-tab:active { border-color: var(--line); color: var(--text); }
+ }
+-
+ .tier-tab.on {
+   border-color: var(--accent);
+   box-shadow: 0 0 0 1px var(--accent-line);
+@@ -859,7 +714,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ .op-now.warn { color: var(--warn-ink); }
+ .op-now.danger { color: var(--danger-ink); }
+ .op-now.plain { color: var(--muted); font-weight: 400; }
+-
+ /* --------------------------------------- 专家骨架：档位筛选 + 判据卡片
+    调试面板复用值班视角的骨架（tier-switch / op-group），只加编辑态。
+    输入框沿用「静默编辑」观感：默认纯数字，hover/focus 显边框。 */
+@@ -913,7 +767,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ .crit-reading .mono.warn { color: var(--warn-ink); }
+ .crit-reading .mono.danger { color: var(--danger-ink); }
+ .crit-reading .mono.plain { color: var(--muted); font-weight: 400; }
+-
+ /* 判据卡与对比表共用「静默编辑」输入观感 */
+ .crit-card .input.xs,
+ .threshold-table .input.xs {
+@@ -950,10 +803,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+   box-shadow: 0 0 0 3px var(--accent-soft);
+ }
+ .crit-card select.input.xs { cursor: pointer; }
+-
+ /* 代码内保护：锁定分组压暗一点，且不给任何可编辑控件 */
+ .op-group.locked { opacity: 0.85; }
+-
+ /* 保存前 diff */
+ .diff-box {
+   padding: 10px 14px;
+@@ -963,9 +814,7 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ }
+ .diff-box p { margin: 0 0 6px; }
+ .diff-box ul { margin: 0; padding: 0 0 0 18px; display: grid; gap: 3px; }
+-
+ .group-toggle.static { cursor: default; }
+-
+ /* 档位说明 + 切换动作行：文案压住宽度，按钮靠右成组 */
+ .tier-meta {
+   display: flex;
+@@ -995,7 +844,6 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+   .op-line { grid-template-columns: 1fr; gap: 2px; }
+   .op-now { justify-self: start; }
+ }
+-
+ /* ---------------------------------------------------------- 分组表
+    一级组头：判据域 + 一句话口径 + 档位徽标 + 待保存/停用计数。
+    整行可点；折叠的组不渲染子行，15 个判据行收敛成 5 个组头。 */
+@@ -1014,13 +862,13 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+   color: var(--text);
+   text-align: left;
+   transition: background var(--dur-1) var(--ease-out);
+-}@media (hover: hover) {
++}
++@media (hover: hover) {
+   .group-toggle:hover { background: var(--surface-2); }
+ }
+ @media (pointer: coarse) {
+   .group-toggle:active { background: var(--surface-2); }
+ }
+-
+ .caret {
+   flex: none;
+   color: var(--muted);
+@@ -1059,10 +907,8 @@ watch(() => dirtyRows.value.map((row) => row.id).join(','), (ids) => {
+ @media (max-width: 720px) {
+   .threshold-table { min-width: 0; }
+ }
+-
+ .audit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+ .audit li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+-
+ .row.wrap { flex-wrap: wrap; }
+ .advanced { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); }
+ .advanced > summary { cursor: pointer; font-size: var(--fs-2); font-weight: 600; list-style-position: inside; }
+-- 
+2.47.3
+
