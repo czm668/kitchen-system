@@ -88,6 +88,12 @@ from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
 from .audit_anchor import AuditAnchor
 from .customer import CustomerService
+from .overview import (
+    build_overview,
+    degrade_report,
+    disinfection_active,
+    metric_limits,
+)
 from .runtime_archive import (
     append_records,
     fsync_directory,
@@ -1242,119 +1248,15 @@ class AppState:
         with self._lock:
             return self._overview()
 
+    # 聚合快照的实现已搬到 `api/overview.py`（阶段 2）；公开签名保持不变。
     def _overview(self) -> dict[str, Any]:
-        # 必须走 supervisor：它保留已回落触发源，controller 的快照只有当前源。
-        channels = self.supervisor.channel_view()
-        degrade = self.degrade()
-        moment = self.wall_epoch()
-        recent_events = self.events(limit=200)
-        for name, row in channels.items():
-            sources = set(row.get("sources", {})) | set(row.get("last_sources", []))
-            related = [event for event in recent_events
-                       if event.get("rule_id") in sources
-                       or (event.get("kind") == "channel" and event.get("channel") == name)]
-            if related:
-                row["last_event"] = related[-1]
-        telemetry = self.telemetry.latest()
-        for row in telemetry.values():
-            row["age_sec"] = None if row["ts"] is None else round(max(0.0, moment - row["ts"]), 1)
-            row["stale"] = row["ts"] is None or row["age_sec"] > 10
-        return {
-            "device_id": self.config.device_id,
-            "server_time": self.to_datetime().isoformat(timespec="seconds"),
-            "epoch": round(self.wall_epoch(), 3),
-            "time_scale": self.config.time_scale,
-            "online": self._online,
-            "ticks": self._ticks,
-            "profile": self.runtime.engine.profile,
-            "channels": channels,
-            "degrade": degrade,
-            "telemetry": telemetry,
-            "recent_events": recent_events,
-            "pending_tickets": [
-                {**ticket.to_payload(), "id": f"rule-{ticket.id}"}
-                for ticket in self.rule_tickets.tickets(open_only=True)
-            ] + [
-                {**ticket.to_payload(), "source": "sensor"}
-                for ticket in self.health.tickets(open_only=True)
-            ] + [
-                {"id": f"dis-{record.id}", "state": record.state,
-                 "level": 2 if record.state == "failed" else 1,
-                 "message": record.describe(), "source": "disinfection"}
-                for record in self.disinfection.records if not record.passed
-            ] + [
-                {"id": f"rw-{ticket.id}", "state": ticket.state,
-                 "level": 2, "message": ticket.describe(), "source": "disinfection"}
-                for ticket in self.disinfection.tickets if ticket.state != "closed"
-            ],
-            "environment": {
-                "demo_enabled": self.demo_enabled,
-                "time_scale": self.config.time_scale,
-            },
-            "counts": {
-                "orders_open": len(self.orders.open_orders()),
-                "queue": len(self.queue),
-                "stations": len(self.repo.stations()),
-                "busy_stations": len(self.board.occupancies()),
-                "tickets_open": len([t for t in self.health.tickets(open_only=True)])
-                + self.rule_tickets.open_count(),
-                "guards": len(self.offline.guards.tripped()),
-            },
-            "guards": {
-                "tripped": list(self.offline.guards.tripped()),
-                "snapshot": self.offline.guards.snapshot(),
-            },
-            "metric_limits": self._metric_limits(),
-            "disinfection_active": self._disinfection_active(),
-            "event_seq": self._event_seq,
-        }
+        return build_overview(self)
 
-    def _metric_limits(self) -> dict[str, dict[str, Any]]:
-        """读数旁显示实际生效判据；没有范围规则的电流不伪造正常区间。"""
-        result: dict[str, dict[str, Any]] = {}
-        for rule in self.runtime.engine.get_rules():
-            if not rule.enabled or not rule.accepts_profile(
-                    self.runtime.engine.profile, self.runtime.engine.dataset):
-                continue
-            row = result.setdefault(rule.metric, {"rules": []})
-            row["rules"].append({
-                "id": rule.id, "op": rule.op, "threshold": rule.threshold,
-                "lower": rule.lower, "upper": rule.upper,
-                "level": rule.level, "bound_text": rule.describe_bound(),
-            })
-            if rule.op == ">":
-                row["max"] = rule.threshold if "max" not in row else min(row["max"], rule.threshold)
-            elif rule.op == "<":
-                row["min"] = rule.threshold if "min" not in row else max(row["min"], rule.threshold)
-            elif rule.op == "in":
-                row.update(min=rule.lower, max=rule.upper)
-        # 保护阈值是独立事实；states() 未采样时为空，也必须给出。
-        policy = self.offline.guards.policy
-        for metric, threshold in (
-            (policy.gas_metric, policy.gas_surge_abs),
-            (policy.hood_metric, policy.hood_overheat),
-            (policy.sterilize_metric, policy.sterilize_overheat),
-        ):
-            row = result.setdefault(metric, {"rules": []})
-            row["protection_max"] = min(row["protection_max"], threshold) if "protection_max" in row else threshold
-        result.setdefault("sct_current", {
-            "note": "仅 0 A 不能判故障：需结合排风指令与设备反馈核验",
-        })
-        return result
+    def _metric_limits(self) -> dict[str, Any]:
+        return metric_limits(self)
 
     def _disinfection_active(self) -> dict[str, Any] | None:
-        session = self.disinfection._active(None)
-        if session is None:
-            return None
-        record = session.record
-        return {
-            "id": record.id, "state": record.state,
-            "cumulative_sec": round(record.cumulative_sec, 1),
-            "remaining_sec": round(session.remaining_sec, 1),
-            "target_c": session.policy.target_c, "hold_c": session.policy.hold_c,
-            "note": (f"仅 {session.policy.target_c:g}~{session.policy.hold_c:g}℃ "
-                     "区间累计达标时长；当前温度不等于已达标"),
-        }
+        return disinfection_active(self)
 
     def vision_on_duty(self, station_id: int):
         """工位当前在岗人（违规处置用：本人不能复核自己的违规）。"""
@@ -1495,17 +1397,7 @@ class AppState:
             return self._degrade()
 
     def _degrade(self) -> dict[str, Any]:
-        """三端降级报告；视觉能力按实际装配与帧流健康计算。"""
-        from ..resilience.degrade import build_degrade
-
-        return build_degrade(
-            network_online=self._online,
-            vision=self.vision_status(),
-            sensor_faults=list(self.health.faulty()),
-            config_degraded=bool(self.runtime.config.degraded),
-            queue_pending=len(self.queue),
-            wall_epoch=self.wall_epoch(),
-        ).to_payload()
+        return degrade_report(self)
 
     def vision_latest_frame(self) -> tuple[bytes | None, dict | None]:
         """最近一帧画面与摘要（监控页/复核页）。未装配时返回 (None, None)。"""
