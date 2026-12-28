@@ -23,7 +23,7 @@
   "claim_guard_history_fix_commits": 60,
   "claim_guard_history_active_locks": 55,
   "claim_guard_history_retired": 5,
-  "claim_guard_skip_whitelist_sites": 23,
+  "claim_guard_skip_whitelist_sites": 24,
   "claim_guard_skip_runtime_baseline": 63
  },
  "extension_route_breakdown": {

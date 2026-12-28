@@ -1,6 +1,6 @@
 {
  "schema": "claim-test-baseline-v1",
- "generated_at": "2026-12-16T03:27:39+00:00",
+ "generated_at": "2026-12-28T06:43:11+00:00",
  "collected": 3011,
  "ids": [
   "tests/properties/test_determinism.py::test_实际属性生成器同种子三次输出一致",
@@ -1980,8 +1980,8 @@
   "tests/test_qr.py::test_roundtrip_decode[\\u9752\\u6912\\u8089\\u4e1d B-DEMO-001 \\u9c9c\\u4e30\\u8089\\u8054\\u5382]",
   "tests/test_qr.py::test_roundtrip_decode[A]",
   "tests/test_qr.py::test_roundtrip_decode[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
-  "tests/test_qr.py::test_roundtrip_decode[text6]",
-  "tests/test_qr.py::test_roundtrip_decode[text7]",
+  "tests/test_qr.py::test_roundtrip_decode[yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy]",
+  "tests/test_qr.py::test_roundtrip_decode[zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz]",
   "tests/test_qr.py::test_roundtrip_every_version[1]",
   "tests/test_qr.py::test_roundtrip_every_version[2]",
   "tests/test_qr.py::test_roundtrip_every_version[3]",
