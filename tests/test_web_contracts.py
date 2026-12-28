@@ -8,6 +8,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _control_sources() -> str:
+    """控制页源码组：视图 + 同名 composable + control 子组件。
+
+    控制页按「实时总览 / 参数编辑 / 危险操作」拆开之后，静态口径断言不能只读
+    `ControlView.vue`——口径本身随代码搬到了 composable 与子组件里，断言跟着
+    找同一组文件，检查的内容与严格程度不变。
+    """
+    paths = [ROOT / "web/src/views/ControlView.vue"]
+    paths += sorted((ROOT / "web/src/composables").glob("useControl*.js"))
+    paths += sorted((ROOT / "web/src/components/control").glob("*.vue"))
+    return "".join(path.read_text(encoding="utf-8") for path in paths if path.exists())
+
+
 def _node(source: str):
     result = subprocess.run(
         ["node", "--input-type=module", "-e", source],
@@ -23,6 +36,7 @@ def _node(source: str):
 
 _VUE_SETUP_HELPER = r"""
 import fs from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createRequestScope } from './src/utils/requestScope.js';
 import { snapshot } from './src/utils/dirtyDraft.js';
 const ref = (value) => ({ value });
@@ -35,17 +49,73 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+// 视图里只会剩下布局与组合，具体状态与命令在 composables/ 下。为了让契约测试
+// 继续按「视图 setup 的公开面」断言，这里按相对 import 把本地 composable 一起
+// 求值（同一套 bindings 注入），不改变任何断言语义。
+const vueDefaults = {
+  ref, computed, reactive: (value) => value, watch: noop,
+  nextTick: (fn) => (typeof fn === 'function' ? fn() : undefined),
+  onMounted: noop, onBeforeUnmount: noop,
+};
+const MODULE_IMPORT = /^import\s+\{([^}]*)\}\s+from\s+['"](\.{1,2}\/[^'"]+)['"];?[ \t]*$/gm;
+function stripModule(source) {
+  return source
+    .replace(/^import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?[ \t]*$/gm, '')
+    .replace(/^export\s+/gm, '');
+}
+function exportedNames(source) {
+  const names = [];
+  const re = /^export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)/gm;
+  let found;
+  while ((found = re.exec(source)) !== null) names.push(found[1]);
+  return names;
+}
+function topLevelNames(source) {
+  const names = new Set();
+  const re = /^(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
+  let found;
+  while ((found = re.exec(source)) !== null) names.add(found[1]);
+  return names;
+}
+function loadModule(filename, bindings) {
+  const raw = fs.readFileSync(filename, 'utf8');
+  const names = exportedNames(raw);
+  const source = stripModule(raw);
+  // 模块自己声明的同名符号优先（如 useToast 导出的 toastOk），不能再当参数注入，
+  // 否则 new Function 会报「Identifier has already been declared」。
+  const declared = topLevelNames(source);
+  const keys = Object.keys(bindings).filter((name) => !declared.has(name));
+  const run = new Function(...keys, source + '\nreturn {' + names.join(',') + '};');
+  return run(...keys.map((name) => bindings[name]));
+}
+function composableBindings(filename, bindings) {
+  const text = fs.readFileSync(filename, 'utf8');
+  const extra = {};
+  MODULE_IMPORT.lastIndex = 0;
+  let found;
+  while ((found = MODULE_IMPORT.exec(text)) !== null) {
+    if (!/(^|\/)composables\//.test(found[2])) continue;
+    let target = join(dirname(filename), found[2]);
+    if (!target.endsWith('.js')) target += '.js';
+    const raw = fs.readFileSync(target, 'utf8');
+    const exported = exportedNames(raw);
+    // 导出名已全部由 bindings 提供（如 useToast）说明调用方已注入同一套桩，不必再求值
+    if (exported.length && exported.every((name) => name in bindings)) continue;
+    Object.assign(extra, loadModule(target, { ...bindings, ...extra }));
+  }
+  return extra;
+}
 function loadSetup(filename, bindings, expose) {
+  const merged = { ...vueDefaults, ...bindings };
+  // 显式桩优先于自动求值的模块导出（否则真实现会盖掉测试注入的 spy）
+  const all = { ...composableBindings(filename, merged), ...merged };
   const file = fs.readFileSync(filename, 'utf8');
   const match = file.match(/<script setup>([\s\S]*?)<\/script>/);
   if (!match) throw new Error('缺少 script setup: ' + filename);
-  const source = match[1]
-    .replace(/import\.meta\.env/g, '({})')
-    .replace(
-      /^import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?[ \t]*$/gm, '');
-  const names = Object.keys(bindings);
+  const source = stripModule(match[1]).replace(/import\.meta\.env/g, '({})');
+  const names = Object.keys(all);
   const run = new Function(...names, source + '\nreturn {' + expose + '};');
-  return run(...names.map((name) => bindings[name]));
+  return run(...names.map((name) => all[name]));
 }
 """
 
@@ -1062,7 +1132,7 @@ async function probe(concurrentEdit) {
     toastOk: (message) => toasts.push(['ok', message]),
     toastWarn: (message) => toasts.push(['warn', message]),
     fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-  }, 'rows,scaleDraft,savedScale,dirtyDraft,busy,load,saveParams');
+  }, 'rows,scaleDraft,get savedScale() { return control.savedScaleValue(); },dirtyDraft,busy,load,saveParams');
   await vm.load();
   vm.rows.value[0].lower_bound = 20;
   const pending = vm.saveParams();
@@ -1225,7 +1295,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   toastOk: (message) => toasts.push(['ok', message]),
   toastWarn: (message) => toasts.push(['warn', message]),
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'params,scaleDraft,get savedScale() { return savedScale; },dirtyDraft,busy,load,applyScale');
+}, 'params,scaleDraft,get savedScale() { return control.savedScaleValue(); },dirtyDraft,busy,load,applyScale');
 await vm.load();
 vm.scaleDraft.value = 10;
 const pending = vm.applyScale();
@@ -1249,7 +1319,7 @@ console.log(JSON.stringify({ beforeReadback, toasts, posts, paramGets,
 
 def test_档位真切换四道保险_预检确认回滚播报():
     """POST /api/profile 前端侧合约：预检先行、失败回滚、结果双播报。"""
-    source = (ROOT / "web/src/views/ControlView.vue").read_text(encoding="utf-8")
+    source = _control_sources()
     # 预检没回来不给确认（ConfirmDialog busy 由 tierCheckBusy 驱动）
     assert "dry_run: true" in source
     assert "tierCheckBusy" in source and "runSwitchTier" in source
@@ -1464,7 +1534,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   toastError: (err) => toasts.push(['error', err.message]), toastOk: noop,
   toastWarn: (message) => toasts.push(['warn', message]),
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'rows,scaleDraft,get savedScale() { return savedScale; },dirtyDraft,discardAction,get lastScale() { return lastScale; },load,saveParams');
+}, 'rows,scaleDraft,get savedScale() { return control.savedScaleValue(); },dirtyDraft,discardAction,get lastScale() { return lastScale.value; },load,saveParams');
 await vm.load();
 failRead = true;
 live.overview = { time_scale: 2 };
@@ -1520,7 +1590,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   live: { overview: {} }, channels: { value: [] }, refresh: () => Promise.resolve(),
   toastError: (err) => { throw err; }, toastOk: noop, toastWarn: noop,
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'rows,scaleDraft,get savedScale() { return savedScale; },dirtyDraft,load,saveParams,discardDraft');
+}, 'rows,scaleDraft,get savedScale() { return control.savedScaleValue(); },dirtyDraft,load,saveParams,discardDraft');
 await vm.load();
 vm.scaleDraft.value = 10;
 vm.rows.value[0].lower_bound = 20;
@@ -1558,7 +1628,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   live: { overview: {} }, channels: { value: [] }, refresh: () => Promise.resolve(),
   toastError: (err) => toasts.push(err.message), toastOk: noop, toastWarn: noop,
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'rows,scaleDraft,get savedScale() { return savedScale; },dirtyDraft,dirtyRows,busy,load,applyScale');
+}, 'rows,scaleDraft,get savedScale() { return control.savedScaleValue(); },dirtyDraft,dirtyRows,busy,load,applyScale');
 await vm.load();
 const initial = vm.dirtyDraft.value;
 vm.rows.value[0].lower_bound = '';
@@ -1611,7 +1681,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   toastOk: (message) => toasts.push(['ok', message]),
   toastWarn: (message) => toasts.push(['warn', message]),
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'params,scaleDraft,get lastScale() { return lastScale; },dirtyDraft,busy,load,applyScale');
+}, 'params,scaleDraft,get lastScale() { return lastScale.value; },dirtyDraft,busy,load,applyScale');
 await vm.load();
 vm.scaleDraft.value = 10;
 await vm.applyScale();
@@ -1655,7 +1725,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   live: { overview: {} }, channels: { value: [] }, refresh: () => Promise.resolve(),
   toastError: (err) => { throw err; }, toastOk: noop, toastWarn: noop,
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'rows,scaleDraft,params,get savedScale() { return savedScale; },dirtyDraft,load,saveParams,discardDraft');
+}, 'rows,scaleDraft,params,get savedScale() { return control.savedScaleValue(); },dirtyDraft,load,saveParams,discardDraft');
 await vm.load();
 vm.scaleDraft.value = 10;
 vm.rows.value[0].lower_bound = 20;
@@ -1703,7 +1773,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   live, channels: { value: [] }, refresh: () => Promise.resolve(),
   toastError: (err) => { throw err; }, toastOk: noop, toastWarn: noop,
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'rows,scaleDraft,dirtyDraft,discardAction,get lastScale() { return lastScale; },load,applyScale');
+}, 'rows,scaleDraft,dirtyDraft,discardAction,get lastScale() { return lastScale.value; },load,applyScale');
 await vm.load();
 vm.rows.value[0].lower_bound = 20;
 vm.scaleDraft.value = 10;
@@ -1748,7 +1818,7 @@ const vm = loadSetup('./src/views/ControlView.vue', {
   live, channels: { value: [] }, refresh: () => Promise.resolve(),
   toastError: (err) => { throw err; }, toastOk: noop, toastWarn: noop,
   fmtDateTime: noop, fmtInt: noop, CHANNEL_STATE: {},
-}, 'params,scaleDraft,get lastScale() { return lastScale; },get queuedScale() { return queuedScale; }');
+}, 'params,scaleDraft,get lastScale() { return lastScale.value; },get queuedScale() { return queuedScale; }');
 vm.params.value = {};
 live.overview = { time_scale: 2 };
 watchers[0].callback(2);
