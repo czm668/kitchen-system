@@ -1,0 +1,223 @@
+From 18860363ad659550ab334aabff0cc5284b28b43b Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:44:51 +0800
+Subject: [PATCH 31/32] =?UTF-8?q?docs(2.23):=20clean=20v4=20=E6=AD=A3?=
+ =?UTF-8?q?=E5=BC=8F=E6=92=A4=E9=94=80=E4=B8=BA=E3=80=8C=E4=B8=8D=E5=86=8D?=
+ =?UTF-8?q?=E9=87=8D=E8=AE=AD=E3=80=8D=EF=BC=8C=E7=8E=B0=E5=BD=B9=E5=9B=BA?=
+ =?UTF-8?q?=E5=AE=9A=20kitchen-v1=20+=20phone=5Faux?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- active_vision_model.json：fallback.reason 订正为「仅 C3 phone AP50 0.1036<0.30
+  未通过，C1/C2 通过」；新增 fallback.decision（撤销且不再重训、阈值冻结、
+  不补标注续训、v4 数字只作问题证据、权重与裁决保留不删除）
+- tools/vision_phone_finetune.py 生成同一份 reason/decision，避免重跑发布脚本时文案回退
+- docs/vision_model_metrics.json：presentation_rule 补 2026-12-28 定性、
+  improvement_path 增「已停止」条目、v4_clean_finetune_eval.verdict 写明不再重训
+- README / 功能证据矩阵 / 真机与视觉验收清单 / 术语与边界 / docs/README 同步该口径
+  （矩阵的 pytest 规模行同时补 passed/skipped，见下一提交的数字收口）
+- 不删除任何 v4 权重或裁决文件
+---
+ README.md                                     |  3 ++-
+ docs/README.md                                |  2 +-
+ docs/vision_model_metrics.json                |  7 +++---
+ ...01\346\215\256\347\237\251\351\230\265.md" |  5 +++--
+ ...55\344\270\216\350\276\271\347\225\214.md" |  2 +-
+ ...14\346\224\266\346\270\205\345\215\225.md" |  9 +++++---
+ src/kitchen/ai/active_vision_model.json       | 21 +++++++++++++++++-
+ tools/vision_phone_finetune.py                | 22 ++++++++++++++++++-
+ 8 files changed, 58 insertions(+), 13 deletions(-)
+
+diff --git a/README.md b/README.md
+index 5c168bd..065711e 100644
+--- a/README.md
++++ b/README.md
+@@ -204,7 +204,8 @@ preflight 且成功才进入 `ONLINE_READY`、允许在线调用；不是有 key
+   其中 uniform/phone 为 0（非缺测），不作已验证能力；无真值实例的类别仍按 N/A 处理，
+   不引用 `docs/vision_model_metrics.json` 中 0.927/0.643 等旧 v1 训练日志历史基线冒充当前口径。
+   旧 v4 因 4621 对跨 split 同字节污染撤销；clean v4 的 phone AP50
+-  0.10359366706221573 < 0.30，未降阈值，按失败协议回退 kitchen-v1。
++  0.10359366706221573 < 0.30，未降阈值，按失败协议回退 kitchen-v1，**v4 不再重训**
++  （不降阈值、不补标注续训，v4 权重与裁决仅留作问题证据，不删除）。
+   **回退不等于视觉能力达标，OV3660 真机未验证**，明火/离人演示仍使用脚本注入检测结果。
+   当前权重与活性 manifest 随克隆交付；历史 v4 分块包只作为问题证据，不再作为当前发布依据。
+   受控验证集默认读取仓库内 `assets/vision-v4/` 与 `datasets/vcln/`；大体积资产可外置，
+diff --git a/docs/README.md b/docs/README.md
+index 73e4860..12713c3 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -28,7 +28,7 @@
+ | [`13_多融合AI中枢设计.md`](13_多融合AI中枢设计.md) | 八场景共用 provider + 护栏 + 审计；T1 核验建单可撤回、T2 双确认与目标域权限执行、T3 不可达；页面配置后 preflight 成功才在线，当前 `OFFLINE_RULE` | `src/kitchen/ai/` |
+ | [`14_菜单视觉与门店物料设计.md`](14_菜单视觉与门店物料设计.md) | 菜单首屏层级、主推位口径、菜品图与物料资产（提示词/换配/包体预算）、图片规范自定口径 | `miniapp/pages/menu/` + `tools/menu_assets.py` |
+ | [`功能证据矩阵.md`](功能证据矩阵.md) / [`requirements.json`](requirements.json) | 17 条功能的证据类型、AI 融合槽位、规模数字单一数据源 | 人读表 + 机器源 |
+-| [`vision_model_metrics.json`](vision_model_metrics.json) | YOLO 指标唯一数据源；当前 kitchen-v1 回退，旧 v4 已撤销、clean v4 未达标，OV3660 真机未验证 | 答辩 + 论文图表；`tools/vision_model_report.py` 生成报告 |
++| [`vision_model_metrics.json`](vision_model_metrics.json) | YOLO 指标唯一数据源；当前 kitchen-v1 + phone_aux，旧 v4 已撤销、clean v4 未达标且不再重训，OV3660 真机未验证 | 答辩 + 论文图表；`tools/vision_model_report.py` 生成报告 |
+ | [`术语与边界.md`](术语与边界.md) | "state 五义"、两条时间轴、AI 护栏、交付口径的用词约定 | 新人 + 答辩 |
+ 
+ > 10–13 是**扩展演示模块**，不计入申报方案的 17 条主线功能；各自独立成域，
+diff --git a/docs/vision_model_metrics.json b/docs/vision_model_metrics.json
+index a983f61..d626cbc 100644
+--- a/docs/vision_model_metrics.json
++++ b/docs/vision_model_metrics.json
+@@ -142,7 +142,7 @@
+       "phone"
+     ],
+     "reason": "【v1 历史基线口径】val 集这两类在 v1 训练时真值框为 0（nt_per_class[3]=0、nt_per_class[5]=0），ap_class_index 只含 4 类，无法计算 AP。属数据集拼装缺口，不是代码缺陷。2026-11-27 整改：旧 v4 使用受跨 split 同字节污染的数据，其六类 PASS 已撤销；clean val 重新保留 test > val > train 后的独立划分，当前活性模型和指标只认 active_vision_model.json。",
+-    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。 2026-12-07 v5 补充：phone 类能力由 phone_aux 提供（AP50=0.6494289795475157 PASS，独立判据 val 43 图/52 框），主模型 kitchen-v1 的 phone expected 仍为 0，两者不得混写；uniform 仍无独立验证样本，不得声称可用。",
++    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。 2026-12-07 v5 补充：phone 类能力由 phone_aux 提供（AP50=0.6494289795475157 PASS，独立判据 val 43 图/52 框），主模型 kitchen-v1 的 phone expected 仍为 0，两者不得混写；uniform 仍无独立验证样本，不得声称可用。 2026-12-28 定性：clean v4 已正式撤销且**不再重训**（不降 C3 阈值、不补标注续训 v4 变体），现役保持 kitchen-v1 + phone_aux，v4 权重与裁决文件只作问题证据保留、不删除。",
+     "improvement_path": [
+       "（已完成 2026-11-19）补 phone：train 59 框 + val 21 框，COCO 教师伪标注 + 人工逐框目检裁决",
+       "（未通过发布门禁 2026-11-19）kitchen-v2-phone：从 weights/kitchen.pt 微调（lr0=0.002，imgsz=416 不变），早停于第 6 轮、最佳第 1 轮；v2 口径 val（3484 图/21 phone 框）结果：原 4 类 mAP50=0.884/0.951/0.897/0.960（均值 0.923≥0.62 ✓）但 phone AP50=0.0<0.30 ✗——判据不通过，v1 保留为当时发布基线（现为历史基线），v2 留档 runs/vision/kitchen-v2-phone 不发布。根因：59 个 train phone 框摊在 21164 张图里类信号太弱，微调学不动一个几乎缺席的类；出路是更多 phone 标注或更高分辨率，不是再训几轮",
+@@ -150,7 +150,8 @@
+       "（**已撤销 2026-11-27**）kitchen-v4-phone：旧训练/val 存在 4621 组跨 split 同字节污染，phone AP50=0.33078、mAP50=0.78792 和 PASS 均不可信；保留 runs/vision/kitchen-v4-phone 作为问题证据，不得发布或引用为有效模型。整改改为 datasets/vcln 清分后从零重建 datasets/vpo，结果见 v4_clean_finetune_eval。",
+       "（待真机）OV3660 数据侧重标定：实拍建集 → zero-shot 基线 → ROI 重画 → 曝光锁定；v4 的 phone/uniform 真机表现以该步验证为准",
+       "重跑 tools/vision_train.py 生成的命令更新 var/train.log 与本文件",
+-      "（已通过 2026-12-07）v5 phone_aux：COCO train2017 cell phone 4801 图 + val2017 171 图训练单类 YOLOv8s(512)，判据 val（val2017 43 图/52 框）AP50=0.6494289795475157 ≥ 0.30 PASS；作为辅助模型与 kitchen-v1 组合（CompositeDetector 替换 phone 框），证据 runs/vision/phone-coco-v4/verdict.json + active_vision_model.json phone_aux。"
++      "（已通过 2026-12-07）v5 phone_aux：COCO train2017 cell phone 4801 图 + val2017 171 图训练单类 YOLOv8s(512)，判据 val（val2017 43 图/52 框）AP50=0.6494289795475157 ≥ 0.30 PASS；作为辅助模型与 kitchen-v1 组合（CompositeDetector 替换 phone 框），证据 runs/vision/phone-coco-v4/verdict.json + active_vision_model.json phone_aux。",
++      "（**已停止 2026-12-28**）clean v4 线关闭：仅 C3（phone AP50=0.10359366706221573 < 0.30）未通过，C1/C2 通过；决策为撤销且不再重训，phone 能力由已 PASS 的 phone_aux 承担。v4 权重/裁决留档作问题证据，不删除、不再发布。"
+     ],
+     "empirical_checks": {
+       "note": "2026-11-19 在 RTX 4060 Laptop(8GB) 训练环境(torch 2.6.0+cu124)实测；脚本 tools/vision_repro.py 可现场复跑。",
+@@ -238,7 +239,7 @@
+             "value": 0.10359366706221573
+           }
+         },
+-        "verdict": "FAIL：phone AP50 低于 0.30；clean run 留档，按失败协议回退 kitchen-v1，不得发布 clean v4",
++        "verdict": "FAIL：phone AP50 0.10359366706221573 < 0.30（C1/C2 通过）；按失败协议撤销 clean v4 且不再重训，现役保持 kitchen-v1 + phone_aux，不得发布 clean v4",
+         "evidence": "runs/vision/kitchen-v4-clean/verdict.json；活性回退见 src/kitchen/ai/active_vision_model.json"
+       },
+       "v4_finetune_eval": {
+diff --git "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md" "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+index 1d0c545..e3454bb 100644
+--- "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
++++ "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+@@ -55,7 +55,8 @@
+    cigarette 0.957 / phone 0，mAP50 0.6117），以 manifest 为准；uniform/phone 为 0
+    不作已验证能力，无真值实例的类别按 N/A 处理，不引用旧 v1 日志基线冒充当前口径。
+    旧 v4 因 4621 对跨 split 同字节污染撤销；clean v4 的 phone AP50
+-   0.10359366706221573 < 冻结阈值 0.30，未降阈值，按失败协议回退 kitchen-v1。
++   0.10359366706221573 < 冻结阈值 0.30，未降阈值，按失败协议回退 kitchen-v1，
++   **v4 不再重训**（不补标注续训），现役保持 kitchen-v1 + phone_aux。
+    **回退不等于视觉能力达标，OV3660 真机未验证**。
+    历史 v1 日志指标与当前活性 manifest 必须分层引用，不能混写；唯一数据源是
+    [`vision_model_metrics.json`](vision_model_metrics.json) 与
+@@ -132,7 +133,7 @@
+ | 主路由 / 扩展路由 / 总接口 | 72 / 51 / 123 | `routes.py` + guest/finance/compliance/ai 四个扩展 API |
+ | 迁移 / 表 | 20 / 52 | `migrations/*.sql` |
+ | AI 场景（新增 4 + 既有 4） | 8 | `src/kitchen/ai/` + `guest`/`finance`/`compliance` |
+-| pytest 用例 | 3061 | `python -m pytest --collect-only -q` |
++| pytest 用例 | 3061（2,965 passed / 96 skipped / 0 failed） | `python -m pytest --collect-only -q` 收集；`python -m pytest -q` 实跑 |
+ | npm 单测 | 36 | `cd web && npm test`（`node --test`，与 pytest 分列口径） |
+ | 云端自检 | 10/10 | `deploy/verify-cloud.sh` |
+ | 小程序云端验收 | 16/16 只读（写模式 24/24） | `tools/miniapp_cloud_check.py` |
+diff --git "a/docs/\346\234\257\350\257\255\344\270\216\350\276\271\347\225\214.md" "b/docs/\346\234\257\350\257\255\344\270\216\350\276\271\347\225\214.md"
+index d15fc0d..a0e2848 100644
+--- "a/docs/\346\234\257\350\257\255\344\270\216\350\276\271\347\225\214.md"
++++ "b/docs/\346\234\257\350\257\255\344\270\216\350\276\271\347\225\214.md"
+@@ -70,7 +70,7 @@
+ |---|---|---|
+ | "全链路闭环" | ⚠️ 要加限定 | 软件全链路闭环 + 硬件接口预留 |
+ | "生产级 MySQL" | ❌ | MySQL 8.4 单实例，1 GiB 单机调优、非高可用；订单恢复与备份已验证，桌台实时占用状态仍需现场核对 |
+-| "视觉模型已验证" | ⚠️ 仅限离线且需注明回退 | 当前 kitchen-v1 回退；旧 v4 已撤销、clean v4 phone AP50=0.10359 < 0.30，OV3660 真机未验证 |
++| "视觉模型已验证" | ⚠️ 仅限离线且需注明回退 | 当前 kitchen-v1 + phone_aux；旧 v4 已撤销、clean v4 phone AP50=0.10359 < 0.30 且不再重训，OV3660 真机未验证 |
+ | "真机验证" | ❌（完整半实物/整机真机 0 条） | T13–T20 有局部真实器件低压功能证据；整机装配、阀体动作与长跑待验证，不宣称系统真机闭环 |
+ | "正式小程序上线" | ❌ | 开发模式与真机预览可用，小程序未正式发布；正式版等备案域名 + HTTPS |
+ | "支付已接入" | ❌ | 支付未接入；客诉补偿只生成凭证与审批记录，不发生资金流 |
+diff --git "a/docs/\347\234\237\346\234\272\344\270\216\350\247\206\350\247\211\351\252\214\346\224\266\346\270\205\345\215\225.md" "b/docs/\347\234\237\346\234\272\344\270\216\350\247\206\350\247\211\351\252\214\346\224\266\346\270\205\345\215\225.md"
+index fdf86d2..8a80109 100644
+--- "a/docs/\347\234\237\346\234\272\344\270\216\350\247\206\350\247\211\351\252\214\346\224\266\346\270\205\345\215\225.md"
++++ "b/docs/\347\234\237\346\234\272\344\270\216\350\247\206\350\247\211\351\252\214\346\224\266\346\270\205\345\215\225.md"
+@@ -89,9 +89,12 @@ python -X utf8 tools/vision_model_report.py --check
+   mAP50 0.6117）；uniform/phone 为 0，不作已验证能力，无真值实例的类别按 N/A 处理。
+   `docs/vision_model_metrics.json` 中 P=0.904、R=0.877、mAP50=0.927、mAP50-95=0.643
+   是旧 v1 训练日志历史基线，不能冒充当前 clean 口径。
+-- **旧 v4 已撤销**：4621 对跨 split 同字节污染使其 `uniform=0.70691`、`phone=0.33078`
+-  和 PASS 失效；clean v4 的 phone AP50=0.10359366706221573 < 冻结阈值 0.30，未降阈值，
+-  按失败协议回退 kitchen-v1。**回退不等于视觉能力达标，也不得引用旧 v4 数字作为成果。**
++- **旧 v4 已撤销、clean v4 不再重训**：4621 对跨 split 同字节污染使旧 v4 的
++  `uniform=0.70691`、`phone=0.33078` 和 PASS 失效；clean v4 仅 C3 未通过
++  （phone AP50=0.10359366706221573 < 冻结阈值 0.30，C1/C2 通过），未降阈值，
++  按失败协议回退**并停止重训**（不补标注续训 v4）。现役保持 kitchen-v1 +
++  `phone_aux`（`phone-coco-v1`，AP50=0.6494）；v4 权重与裁决文件保留不删。
++  **回退不等于视觉能力达标，也不得引用旧 v4 数字作为成果。**
+ - 真机验收必须记录实际加载的权重／模型版本；训练集视频、Mixkit 素材、目录回放、脚本注入只能标“离线数据／仿真”，不能标“OV3660 实拍”。
+ 
+ ### VIS-01 在线真实帧最小验收（P1）
+diff --git a/src/kitchen/ai/active_vision_model.json b/src/kitchen/ai/active_vision_model.json
+index ebefcd5..c1f9855 100644
+--- a/src/kitchen/ai/active_vision_model.json
++++ b/src/kitchen/ai/active_vision_model.json
+@@ -52,7 +52,7 @@
+   "published_at": "2026-11-28T10:50:55.283377+00:00",
+   "pr_png": null,
+   "fallback": {
+-    "reason": "clean v4 未通过冻结判据 C1/C2/C3；污染 v4 已隔离，禁止作为活性模型",
++    "reason": "clean v4 仅 C3（phone AP50 0.10359366706221573 < 0.30）未通过，C1（原四类 0.92139≥0.90）与 C2（uniform 0.81217≥0.60）通过；按失败协议撤销 v4 且不再重训（不降阈值、不补标注续训），污染 v4 已隔离，现役保持 kitchen-v1 + phone_aux",
+     "failed_verdict": "FAIL",
+     "failed_criteria": {
+       "c1_orig4_ge_0.90": {
+@@ -73,6 +73,25 @@
+         "threshold": 0.3,
+         "interpretable": true
+       }
++    },
++    "decision": {
++      "decided_at": "2026-12-28",
++      "scope": "kitchen-v4-clean",
++      "outcome": "撤销，不再重训",
++      "failed_criterion": "c3_phone_ge_0.30",
++      "phone_AP50": 0.10359366706221573,
++      "threshold": 0.3,
++      "active_stack": [
++        "kitchen-v1",
++        "phone_aux:phone-coco-v1"
++      ],
++      "weights_retained": true,
++      "constraints": [
++        "C1/C2/C3 阈值冻结，不因演示需要下调",
++        "v4 不补标注续训、不再重跑 v4 变体",
++        "v4 数字只作问题证据，不得作为当前能力宣称",
++        "权重与裁决文件保留，不删除"
++      ]
+     }
+   },
+   "phone_aux": {
+diff --git a/tools/vision_phone_finetune.py b/tools/vision_phone_finetune.py
+index bab4c45..6c133fe 100644
+--- a/tools/vision_phone_finetune.py
++++ b/tools/vision_phone_finetune.py
+@@ -904,9 +904,29 @@ def _active_payload(*, model: str, weights: Path, dataset_yaml: Path,
+     }
+     if model == "kitchen-v1":
+         payload["fallback"] = {
+-            "reason": "clean v4 未通过冻结判据 C1/C2/C3；污染 v4 已隔离，禁止作为活性模型",
++            "reason": (
++                "clean v4 仅 C3（phone AP50 < 0.30）未通过，C1/C2 通过；按失败协议撤销 v4 "
++                "且不再重训（不降阈值、不补标注续训），污染 v4 已隔离，现役保持 kitchen-v1 + phone_aux"
++            ),
+             "failed_verdict": verdict["verdict"],
+             "failed_criteria": verdict["criteria"],
++            "decision": {
++                "decided_at": datetime.now(timezone.utc).date().isoformat(),
++                "scope": "kitchen-v4-clean",
++                "outcome": "撤销，不再重训",
++                "failed_criterion": "c3_phone_ge_0.30",
++                "phone_AP50": (verdict.get("criteria") or {}).get(
++                    "c3_phone_ge_0.30", {}).get("value"),
++                "threshold": CRITERIA["c3_phone_ap50_ge"],
++                "active_stack": ["kitchen-v1", "phone_aux:phone-coco-v1"],
++                "weights_retained": True,
++                "constraints": [
++                    "C1/C2/C3 阈值冻结，不因演示需要下调",
++                    "v4 不补标注续训、不再重跑 v4 变体",
++                    "v4 数字只作问题证据，不得作为当前能力宣称",
++                    "权重与裁决文件保留，不删除",
++                ],
++            },
+         }
+     if evaluation_text is not None:
+         payload["evaluation"] = _rel(_active_evaluation_path())
+-- 
+2.47.3
+

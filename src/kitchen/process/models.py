@@ -161,29 +161,6 @@ class Dish:
 
 
 @dataclass(frozen=True)
-class IngredientBatch:
-    """原料批次（`ingredient_batches`）：溯源真正要回答的「这批肉/菜哪来的」。
-
-    与 `dish_batches`（成品出餐批次，供留样/出库门禁）分开：菜品按配方用到
-    若干原料，每个原料按 `ingredient_name` 落到自己的到货批次与检疫报告。
-    `ingredient_name` 刻意与 `RecipeItem.ingredient` 同名——配方清单就是骨架。
-    """
-
-    id: int
-    batch_no: str
-    ingredient_name: str
-    supplier_id: int
-    received_at: datetime
-    expire_at: datetime
-    inspection: dict[str, object]
-    state: str = "received"
-
-    @property
-    def expired(self) -> bool:
-        return self.expire_at < datetime.now(CST)
-
-
-@dataclass(frozen=True)
 class RecipeItem:
     """#12 称重的判定基准（`dish_recipe_items`）。"""
 

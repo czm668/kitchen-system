@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 from ..guest.llm import PROMPT_VERSION
 from ..guest import service as _guest_service
+from .routes import view_handler
 
 __all__ = ["register_guest_routes", "CUSTOMER_GUEST_HANDLERS"]
 
@@ -252,18 +253,7 @@ def register_guest_routes(router) -> None:
     """由 `Router._register()` 末尾调用。权限点见 `application.permissions`。"""
 
     def _cust(name: str) -> Callable:
-        def handler(state, session, params, data):
-            merged = dict(data)
-            merged.update(params)
-            return CUSTOMER_GUEST_HANDLERS[name](state, merged)
-        return handler
-
-    def _view(func: Callable) -> Callable:
-        def handler(state, session, params, data):
-            merged = dict(data)
-            merged.update(params)
-            return func(state, merged)
-        return handler
+        return view_handler(CUSTOMER_GUEST_HANDLERS[name])
 
     def _act(name: str) -> Callable:
         def handler(state, session, params, data):
@@ -285,11 +275,11 @@ def register_guest_routes(router) -> None:
                _cust("feedback"), anonymous=True)
 
     # 管理端：登录即可看，写操作按权限点收口
-    router.add("GET", "/api/guest/overview", _view(guest_overview_view))
-    router.add("GET", "/api/guest/quality", _view(guest_quality_view))
-    router.add("GET", "/api/guest/complaints", _view(guest_complaint_view))
-    router.add("GET", "/api/guest/profiles/{guest_key}", _view(guest_profile_view))
-    router.add("GET", "/api/guest/llm-runs", _view(guest_llm_view))
+    router.add("GET", "/api/guest/overview", view_handler(guest_overview_view))
+    router.add("GET", "/api/guest/quality", view_handler(guest_quality_view))
+    router.add("GET", "/api/guest/complaints", view_handler(guest_complaint_view))
+    router.add("GET", "/api/guest/profiles/{guest_key}", view_handler(guest_profile_view))
+    router.add("GET", "/api/guest/llm-runs", view_handler(guest_llm_view))
     router.add("POST", "/api/guest/complaints/{complaint_id}/review",
                _act("review"), permission="guest.review")
     router.add("POST", "/api/guest/complaints/{complaint_id}/approve",

@@ -1,0 +1,585 @@
+From 1e10b8a70fddfa1f8a96dfcf63b128e77929b1e9 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:12:38 +0800
+Subject: [PATCH 13/32] =?UTF-8?q?test(2.5):=20=E4=B8=BA=E6=8B=86=E5=88=86?=
+ =?UTF-8?q?=E5=90=8E=E7=9A=84=E4=B8=89=E4=B8=AA=E6=9C=8D=E5=8A=A1=E8=A1=A5?=
+ =?UTF-8?q?=E6=9C=8D=E5=8A=A1=E7=BA=A7=E5=8D=95=E6=B5=8B=EF=BC=8C=E5=90=8C?=
+ =?UTF-8?q?=E6=AD=A5=E7=94=A8=E4=BE=8B=E6=95=B0=E5=8F=A3=E5=BE=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- tests/test_guest_services_split.py（30 项）：用最小假 state 直接构造门面实例，
+  逐项覆盖拆分前的原有分支——档案（标签白名单/画像缓存/统计聚合与时段口径/
+  LLM 审计定长）、客诉（时效倒序、时间戳缺失兜底、SLA 真实墙钟、证据类型与
+  条数上限、图片 url 校验、提交校验与幂等缓存、评分与回访前置条件、驳回原因码）、
+  补偿（建议矩阵、订单快照上限与回退、终审权限/证据前置/单人直通补证）、
+  结构（三服务各在自己模块 + 门面 MRO 与关键方法归属，防止职责回流）。
+- 用例数 3011 → 3041：docs/requirements.json（唯一事实源）、README 徽标/规模表/
+  快速开始/目录树、docs/功能证据矩阵.md、deploy/README.md 按 --fix 同步；
+  docs/claim_guard/test_baseline.json 按 --update-test-baseline 重建。
+- README 领域代码规模按实测 135 文件/46,032 行 → 140 文件/46,106 行。
+---
+ README.md                                     |  12 +-
+ deploy/README.md                              |   2 +-
+ docs/claim_guard/test_baseline.json           |  34 +-
+ docs/requirements.json                        |   2 +-
+ ...01\346\215\256\347\237\251\351\230\265.md" |   2 +-
+ tests/test_guest_services_split.py            | 402 ++++++++++++++++++
+ 6 files changed, 443 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_guest_services_split.py
+
+diff --git a/README.md b/README.md
+index 1b410ea..1a87bcc 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
+ [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
+-[![tests](https://img.shields.io/badge/tests-3011-brightgreen)](tests)
++[![tests](https://img.shields.io/badge/tests-3041-brightgreen)](tests)
+ [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
+ 
+ > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
+@@ -68,10 +68,10 @@ flowchart TB
+ 
+ | 维度 | 数字 |
+ |---|---|
+-| 领域代码 | 135 个文件 / 46,032 行 Python（运行时零第三方依赖） |
++| 领域代码 | 140 个文件 / 46,106 行 Python（运行时零第三方依赖） |
+ | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+ | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
+-| 测试 | 3011 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
++| 测试 | 3041 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+ | 前端单测 | 19 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
+ | 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
+ | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
+@@ -101,7 +101,7 @@ flowchart TB
+ #    npm ci 按 web/package-lock.json 还原精确版本，不要用 pnpm（本仓库只认 npm 锁）
+ cd web && npm ci && npm run build && cd ..
+ 
+-# 1) 单测（3011 项，纯标准库，不装任何依赖）
++# 1) 单测（3041 项，纯标准库，不装任何依赖）
+ python -m pytest -q
+ 
+ # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
+@@ -341,7 +341,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开
+ │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
+ │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
+ │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
+-│       ├── tests/                     3011 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
++│       ├── tests/                     3041 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
+ │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
+ │       ├── tools/
+ │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
+@@ -404,7 +404,7 @@ web/
+ PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
+ cd "02_项目代码/kitchen"
+ 
+-# 跑全部单测（3011 条）
++# 跑全部单测（3041 条）
+ # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
+ "$PY" -m pytest -q
+ 
+diff --git a/deploy/README.md b/deploy/README.md
+index a2b82a7..f2aaf29 100644
+--- a/deploy/README.md
++++ b/deploy/README.md
+@@ -91,7 +91,7 @@ compose 场景下 db_url 优先，SQLite 文件不再被写。若需裸机（无
+ 
+ 方言差异（占位符 `?`/`%s`、事务上下文、异常类型、表清单查询）收敛在
+ `backend.py`，`recorders.py` 的 SQL 只有一份，**SQLite 路径行为零变化**
+-（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 3011 项，
++（1376 例单测全绿；该数字为 A18 时点记录，当前 pytest 规模为 3041 项，
+   来源：`docs/requirements.json` 的 `scale.pytest_cases`。
+   裸机无 MySQL 时自动回退 SQLite 仍可运行）。`db.py` 未改动。
+ 
+diff --git a/docs/claim_guard/test_baseline.json b/docs/claim_guard/test_baseline.json
+index 75b50a3..b28d3d0 100644
+--- a/docs/claim_guard/test_baseline.json
++++ b/docs/claim_guard/test_baseline.json
+@@ -1,7 +1,7 @@
+ {
+  "schema": "claim-test-baseline-v1",
+- "generated_at": "2026-12-28T06:43:11+00:00",
+- "collected": 3011,
++ "generated_at": "2026-12-28T07:12:14+00:00",
++ "collected": 3041,
+  "ids": [
+   "tests/properties/test_determinism.py::test_实际属性生成器同种子三次输出一致",
+   "tests/properties/test_framework.py::test_同种子连跑三次样本完全一致",
+@@ -1170,6 +1170,36 @@
+   "tests/test_guest_service.py::TestIsolationAndReplay::test_客诉列表新单在前旧单在后",
+   "tests/test_guest_service.py::TestIsolationAndReplay::test_重启后带补偿工单仍可单人直通",
+   "tests/test_guest_service.py::TestIsolationAndReplay::test_AI调用审计对齐llm_runs列名",
++  "tests/test_guest_services_split.py::TestStructure::test_三个服务各自独立成模块",
++  "tests/test_guest_services_split.py::TestStructure::test_门面只做组合且方法落在对应服务",
++  "tests/test_guest_services_split.py::TestProfileService::test_guest_key_为空或超长被拒",
++  "tests/test_guest_services_split.py::TestProfileService::test_标签只收白名单且可累积",
++  "tests/test_guest_services_split.py::TestProfileService::test_未开桌查档案报不存在",
++  "tests/test_guest_services_split.py::TestProfileService::test_统计聚合_菜品按次数排序且只取前三",
++  "tests/test_guest_services_split.py::TestProfileService::test_时段口径_晚餐与平局",
++  "tests/test_guest_services_split.py::TestProfileService::test_画像先生成后走缓存并可强制刷新",
++  "tests/test_guest_services_split.py::TestProfileService::test_LLM调用审计定长两百",
++  "tests/test_guest_services_split.py::TestComplaintService::test_列表按提交时间倒序",
++  "tests/test_guest_services_split.py::TestComplaintService::test_时间戳缺失时排序不炸",
++  "tests/test_guest_services_split.py::TestComplaintService::test_按顾客过滤与待办计数",
++  "tests/test_guest_services_split.py::TestComplaintService::test_SLA超时用真实墙钟",
++  "tests/test_guest_services_split.py::TestComplaintService::test_证据类型白名单与条数上限",
++  "tests/test_guest_services_split.py::TestComplaintService::test_图片证据必须走本站地址且空内容跳过",
++  "tests/test_guest_services_split.py::TestComplaintService::test_提交_文本过短与补偿方式非法",
++  "tests/test_guest_services_split.py::TestComplaintService::test_补偿必须关联订单",
++  "tests/test_guest_services_split.py::TestComplaintService::test_订单不属于当前桌台被拒",
++  "tests/test_guest_services_split.py::TestComplaintService::test_幂等键命中返回同一响应且拒改内容",
++  "tests/test_guest_services_split.py::TestComplaintService::test_评分只收1到5且一单一次",
++  "tests/test_guest_services_split.py::TestComplaintService::test_未结案工单不能评价",
++  "tests/test_guest_services_split.py::TestComplaintService::test_没有待办回访任务不许回访",
++  "tests/test_guest_services_split.py::TestComplaintService::test_驳回必须填原因且原因码白名单",
++  "tests/test_guest_services_split.py::TestCompensationService::test_补偿建议读接管级别与订单快照",
++  "tests/test_guest_services_split.py::TestCompensationService::test_订单上限优先快照并回退金额",
++  "tests/test_guest_services_split.py::TestCompensationService::test_终审只有经理",
++  "tests/test_guest_services_split.py::TestCompensationService::test_证据未核实不能终审",
++  "tests/test_guest_services_split.py::TestCompensationService::test_核实后才能终审并出凭证",
++  "tests/test_guest_services_split.py::TestCompensationService::test_已结案不能重复处理",
++  "tests/test_guest_services_split.py::TestCompensationService::test_单人直通无证据时按订单快照补证",
+   "tests/test_hal_adc.py::test_attenuation_lsb_values",
+   "tests/test_hal_adc.py::test_attenuations_table_contains_all_defined",
+   "tests/test_hal_adc.py::test_linear_to_mv",
+diff --git a/docs/requirements.json b/docs/requirements.json
+index 7bd41cf..22cadaf 100644
+--- a/docs/requirements.json
++++ b/docs/requirements.json
+@@ -11,7 +11,7 @@
+   "tables": 52,
+   "runtime_write_tables": 27,
+   "cloud_nonempty_tables": 21,
+-  "pytest_cases": 3011,
++  "pytest_cases": 3041,
+   "npm_unit_cases": 19,
+   "cloud_selfcheck": "10/10",
+   "miniapp_readonly": "16/16",
+diff --git "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md" "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+index a988df0..d4e146f 100644
+--- "a/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
++++ "b/docs/\345\212\237\350\203\275\350\257\201\346\215\256\347\237\251\351\230\265.md"
+@@ -132,7 +132,7 @@
+ | 主路由 / 扩展路由 / 总接口 | 72 / 51 / 123 | `routes.py` + guest/finance/compliance/ai 四个扩展 API |
+ | 迁移 / 表 | 20 / 52 | `migrations/*.sql` |
+ | AI 场景（新增 4 + 既有 4） | 8 | `src/kitchen/ai/` + `guest`/`finance`/`compliance` |
+-| pytest 用例 | 3011 | `python -m pytest --collect-only -q` |
++| pytest 用例 | 3041 | `python -m pytest --collect-only -q` |
+ | npm 单测 | 19 | `cd web && npm test`（`node --test`，与 pytest 分列口径） |
+ | 云端自检 | 10/10 | `deploy/verify-cloud.sh` |
+ | 小程序云端验收 | 16/16 只读（写模式 24/24） | `tools/miniapp_cloud_check.py` |
+diff --git a/tests/test_guest_services_split.py b/tests/test_guest_services_split.py
+new file mode 100644
+index 0000000..b7855d3
+--- /dev/null
++++ b/tests/test_guest_services_split.py
+@@ -0,0 +1,402 @@
++# -*- coding: utf-8 -*-
++"""顾客域拆分后的服务级单测（档案 / 客诉 / 补偿）。
++
++拆 `guest/service.py`（1533 行）为三个服务后，HTTP 层测试只能证明「接口没变」，
++无法定位某个服务自己的分支。这里直接构造门面实例（`GuestService`），用最小
++假 state 逐条覆盖三个服务原有的判定分支：
++
++- 档案：标签白名单、画像缓存、统计聚合与时段口径
++- 客诉：时效排序、SLA 超时、证据校验、幂等缓存、评分与回访前置条件
++- 补偿：建议矩阵、订单快照上限、终审权限与证据前置
++- 结构：三个服务各自独立成模块，门面只做组合（防止方法被搬回门面）
++"""
++from __future__ import annotations
++
++from datetime import datetime, timedelta
++
++import pytest
++
++from kitchen.domain import CST, InvalidTransition, NotFoundError
++from kitchen.guest.complaint_service import ComplaintService
++from kitchen.guest.compensation_service import CompensationService
++from kitchen.guest.models import Complaint, ComplaintState, Evidence, GuestError
++from kitchen.guest.profile_service import ProfileService
++from kitchen.guest.service import GuestService
++from kitchen.guest.service_base import GuestServiceBase
++
++
++# ---------------------------------------------------------------- 最小假 state
++class _Item:
++    def __init__(self, id: int, dish_name: str, qty: int = 1,
++                 amount: float = 0.0, state: str = "cooking",
++                 urge_count: int = 0, finished: bool = False) -> None:
++        self.id = id
++        self.dish_name = dish_name
++        self.qty = qty
++        self.amount = amount
++        self.state = state
++        self.urge_count = urge_count
++        self.finished = finished
++
++
++class _Order:
++    def __init__(self, id: int, guest_key: str, amount: float,
++                 created_at: datetime, items: list[_Item],
++                 order_no: str = "") -> None:
++        self.id = id
++        self.guest_key = guest_key
++        self.amount = amount
++        self.created_at = created_at
++        self.items = items
++        self.order_no = order_no or f"O{id:03d}"
++
++
++class _Orders:
++    def __init__(self, orders: list[_Order] | None = None) -> None:
++        self._orders = list(orders or [])
++        self.urged: list[int] = []
++
++    def orders(self) -> list[_Order]:
++        return list(self._orders)
++
++    def order(self, order_id: int) -> _Order:
++        for order in self._orders:
++            if order.id == order_id:
++                return order
++        raise KeyError(order_id)
++
++    def urge(self, item_id: int, *, actor: str, now: datetime) -> None:
++        self.urged.append(item_id)
++        for order in self._orders:
++            for item in order.items:
++                if item.id == item_id:
++                    item.urge_count += 1
++
++
++class _Customer:
++    def __init__(self) -> None:
++        self.tokens: dict[str, dict] = {}
++
++    def issue(self, token: str, guest_key: str, *, order_ids: list[int] | None = None) -> None:
++        self.tokens[token] = {
++            "guest_key": guest_key, "customer_ref": f"ref-{guest_key}",
++            "table_id": 3, "order_ids": list(order_ids or []),
++        }
++
++    def require_guest(self, token: str, guest_key: str) -> dict:
++        found = self.tokens.get(str(token))
++        if found is None or found["guest_key"] != str(guest_key):
++            raise GuestError("桌台令牌无效或不属于该顾客")
++        return found
++
++    def order_ids_of(self, token: str) -> list[int]:
++        return list(self.tokens.get(str(token), {}).get("order_ids", []))
++
++
++class _Audit:
++    def __init__(self) -> None:
++        self.rows: list[dict] = []
++
++    def record(self, **kwargs) -> None:
++        self.rows.append(kwargs)
++
++
++class _State:
++    def __init__(self, orders: list[_Order] | None = None) -> None:
++        self.orders = _Orders(orders)
++        self.customer = _Customer()
++        self.audit = _Audit()
++        self.events: list[tuple[str, dict]] = []
++        self.now = datetime(2026, 12, 28, 12, 0, tzinfo=CST)
++
++    def to_datetime(self) -> datetime:
++        return self.now
++
++    def emit(self, topic: str, payload: dict) -> None:
++        self.events.append((topic, payload))
++
++
++@pytest.fixture()
++def state() -> _State:
++    return _State()
++
++
++@pytest.fixture()
++def guest(state: _State, tmp_path) -> GuestService:
++    return GuestService(state, journal_path=tmp_path / "guest.jsonl")
++
++
++def _complaint(**overrides) -> Complaint:
++    base = dict(
++        id=1, complaint_no="C1228-001", guest_key="g-1", customer_ref="ref-g-1",
++        table_id=3, order_id=None, item_id=None, category="温度",
++        text="菜凉了，麻烦看一下", wants_refund=False, amount=0.0,
++        order_snapshot_amount=0.0, method="none", state=ComplaintState.SUBMITTED,
++        version=1, created_at=datetime(2026, 12, 28, 12, 0, tzinfo=CST),
++        updated_at=datetime(2026, 12, 28, 12, 0, tzinfo=CST),
++    )
++    base.update(overrides)
++    return Complaint(**base)
++
++
++# ---------------------------------------------------------------- 结构
++class TestStructure:
++    def test_三个服务各自独立成模块(self):
++        for cls in (ComplaintService, CompensationService, ProfileService):
++            assert cls.__module__ in {
++                "kitchen.guest.complaint_service",
++                "kitchen.guest.compensation_service",
++                "kitchen.guest.profile_service",
++            }
++            assert issubclass(cls, GuestServiceBase)
++
++    def test_门面只做组合且方法落在对应服务(self):
++        assert GuestService.__mro__[1:5] == (
++            ComplaintService, CompensationService, ProfileService, GuestServiceBase)
++        # 关键方法必须仍由各自服务定义，避免后续改动把职责又搬回门面
++        assert GuestService._view.__qualname__.startswith("ComplaintService.")
++        assert GuestService.approve.__qualname__.startswith("CompensationService.")
++        assert GuestService.portrait.__qualname__.startswith("ProfileService.")
++        assert GuestService._persist.__qualname__.startswith("GuestServiceBase.")
++        # 门面自己不再实现业务方法
++        assert "__init__" not in GuestService.__dict__
++
++
++# ---------------------------------------------------------------- 档案
++class TestProfileService:
++    def test_guest_key_为空或超长被拒(self, guest):
++        with pytest.raises(GuestError):
++            guest.bind("")
++        with pytest.raises(GuestError):
++            guest.bind("k" * 65)
++
++    def test_标签只收白名单且可累积(self, guest):
++        guest.bind("g-1", ["忌辣", "编的标签"])
++        profile = guest.bind("g-1", ["免葱", "忌辣"])
++        assert profile.tags == sorted({"忌辣", "免葱"})
++
++    def test_未开桌查档案报不存在(self, guest):
++        with pytest.raises(NotFoundError):
++            guest.profile("g-none")
++
++    def test_统计聚合_菜品按次数排序且只取前三(self, state, guest):
++        state.orders._orders = [
++            _Order(1, "g-1", 58.0, datetime(2026, 12, 28, 12, 10, tzinfo=CST), [
++                _Item(11, "宫保鸡丁", qty=2, urge_count=1),
++                _Item(12, "米饭", qty=1),
++            ]),
++            _Order(2, "g-1", 32.5, datetime(2026, 12, 28, 12, 40, tzinfo=CST), [
++                _Item(21, "米饭", qty=2),
++                _Item(22, "酸梅汤", qty=1),
++                _Item(23, "拍黄瓜", qty=1),
++            ]),
++            _Order(3, "g-2", 99.0, datetime(2026, 12, 28, 12, 50, tzinfo=CST), [
++                _Item(31, "水煮鱼", qty=1),
++            ]),
++        ]
++        guest.bind("g-1", ["忌辣"])
++        facts = guest.stats_of("g-1")
++        assert facts["order_count"] == 2
++        assert facts["top_dishes"][0] == "米饭"
++        assert len(facts["top_dishes"]) == 3
++        assert facts["urge_total"] == 1
++        assert facts["total_amount"] == 90.5
++        assert facts["daypart"] == "午餐"
++        assert facts["tags"] == ["忌辣"]
++
++    def test_时段口径_晚餐与平局(self, state, guest):
++        state.orders._orders = [
++            _Order(1, "g-1", 10.0, datetime(2026, 12, 28, 18, 10, tzinfo=CST), []),
++        ]
++        assert guest.stats_of("g-1")["daypart"] == "晚餐"
++        state.orders._orders.append(
++            _Order(2, "g-1", 10.0, datetime(2026, 12, 28, 11, 10, tzinfo=CST), []))
++        assert guest.stats_of("g-1")["daypart"] == ""
++
++    def test_画像先生成后走缓存并可强制刷新(self, guest):
++        guest.bind("g-1")
++        first = guest.portrait("g-1")
++        assert first["cached"] is False and first["ai"]["mode"]
++        cached = guest.portrait("g-1")
++        assert cached["cached"] is True and "ai" not in cached
++        refreshed = guest.portrait("g-1", refresh=True)
++        assert refreshed["cached"] is False and refreshed["ai"]["mode"]
++
++    def test_LLM调用审计定长两百(self, guest):
++        guest.bind("g-1")
++        for _ in range(205):
++            guest.portrait("g-1", refresh=True)
++        assert len(guest._llm_runs) == 200
++        assert len(guest.llm_runs(10)) == 10
++
++
++# ---------------------------------------------------------------- 客诉
++class TestComplaintService:
++    def test_列表按提交时间倒序(self, guest):
++        early = _complaint(id=1, complaint_no="C1",
++                           created_at=datetime(2026, 12, 28, 9, 0, tzinfo=CST))
++        late = _complaint(id=2, complaint_no="C2", guest_key="g-2",
++                          created_at=datetime(2026, 12, 28, 11, 0, tzinfo=CST))
++        guest.save_complaint(early)
++        guest.save_complaint(late)
++        assert [c.complaint_no for c in guest.all_complaints()] == ["C2", "C1"]
++
++    def test_时间戳缺失时排序不炸(self):
++        broken = _complaint(id=1, created_at=None)
++        normal = _complaint(id=2, complaint_no="C2")
++        assert ComplaintService._timeliness_key(broken) == (0.0, -1)
++        assert ComplaintService._timeliness_key(normal)[1] == -2
++
++    def test_按顾客过滤与待办计数(self, guest):
++        guest.save_complaint(_complaint(id=1, guest_key="g-1"))
++        guest.save_complaint(_complaint(id=2, complaint_no="C2", guest_key="g-2",
++                                        state=ComplaintState.APPROVED))
++        assert [c.id for c in guest.complaints_of("g-1")] == [1]
++        assert guest.pending_count == 1
++        assert guest._unsettled_count("g-1") == 1
++        assert guest._unsettled_count("g-2") == 0
++
++    def test_SLA超时用真实墙钟(self, guest):
++        stale = _complaint(updated_at=datetime.now(CST) - timedelta(minutes=40))
++        fresh = _complaint(id=2, complaint_no="C2",
++                           updated_at=datetime.now(CST))
++        guest.save_complaint(stale)
++        guest.save_complaint(fresh)
++        assert guest.overdue() == ["C1228-001"]
++
++    def test_证据类型白名单与条数上限(self, guest):
++        with pytest.raises(GuestError):
++            guest._build_evidences([{"kind": "video", "content": "x"}])
++        rows = guest._build_evidences([
++            {"kind": "text", "content": f"证据{i}"} for i in range(8)
++        ])
++        assert len(rows) == 5
++        assert [r.id for r in rows] == [1, 2, 3, 4, 5]
++
++    def test_图片证据必须走本站地址且空内容跳过(self, guest):
++        with pytest.raises(GuestError):
++            guest._build_evidences([{"kind": "photo", "url": "http://evil/x.png"}])
++        skipped = guest._build_evidences([{"kind": "photo"}, {"kind": "text"}])
++        assert skipped == []
++        kept = guest._build_evidences([{"kind": "photo", "url": "/api/x.png"}])
++        assert kept[0].content == "[图片证据]"
++
++    def test_提交_文本过短与补偿方式非法(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        with pytest.raises(GuestError):
++            guest.submit(token="tk", guest_key="g-1", text="凉")
++        with pytest.raises(GuestError):
++            guest.submit(token="tk", guest_key="g-1", text="菜凉了麻烦看一下",
++                         wants_refund=True, method="cash")
++
++    def test_补偿必须关联订单(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        with pytest.raises(GuestError):
++            guest.submit(token="tk", guest_key="g-1", text="菜凉了麻烦看一下",
++                         wants_refund=True, method="redo")
++
++    def test_订单不属于当前桌台被拒(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        state.orders._orders = [_Order(9, "g-1", 20.0, state.now, [
++            _Item(91, "米饭")])]
++        with pytest.raises(NotFoundError):
++            guest.submit(token="tk", guest_key="g-1", text="菜凉了麻烦看一下",
++                         order_id=9)
++
++    def test_幂等键命中返回同一响应且拒改内容(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        first = guest.submit(token="tk", guest_key="g-1",
++                             text="等了很久还没上菜，请尽快处理",
++                             client_event_id="evt-1")
++        again = guest.submit(token="tk", guest_key="g-1",
++                             text="等了很久还没上菜，请尽快处理",
++                             client_event_id="evt-1")
++        assert again == first
++        with pytest.raises(GuestError):
++            guest.submit(token="tk", guest_key="g-1",
++                         text="换个说法再提交一次",
++                         client_event_id="evt-1")
++
++    def test_评分只收1到5且一单一次(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        guest.save_complaint(_complaint(state=ComplaintState.AUTO_CLOSED))
++        with pytest.raises(GuestError):
++            guest.feedback(1, token="tk", guest_key="g-1", score=9)
++        guest.feedback(1, token="tk", guest_key="g-1", score=5, comment="还行")
++        with pytest.raises(GuestError):
++            guest.feedback(1, token="tk", guest_key="g-1", score=4)
++
++    def test_未结案工单不能评价(self, state, guest):
++        state.customer.issue("tk", "g-1")
++        guest.save_complaint(_complaint())
++        with pytest.raises(InvalidTransition):
++            guest.feedback(1, token="tk", guest_key="g-1", score=5)
++
++    def test_没有待办回访任务不许回访(self, guest):
++        guest.save_complaint(_complaint(state=ComplaintState.APPROVED))
++        with pytest.raises(InvalidTransition):
++            guest.followup(1, actor="admin", role="manager", note="已电话联系")
++
++    def test_驳回必须填原因且原因码白名单(self, guest):
++        guest.save_complaint(_complaint())
++        with pytest.raises(GuestError):
++            guest.reject(1, actor="admin", role="manager", reason="  ")
++        with pytest.raises(GuestError):
++            guest.reject(1, actor="admin", role="manager", reason="不合格",
++                         reason_code="乱写")
++
++
++# ---------------------------------------------------------------- 补偿
++class TestCompensationService:
++    def test_补偿建议读接管级别与订单快照(self, guest):
++        plain = _complaint(state=ComplaintState.EVIDENCE_OK,
++                           order_snapshot_amount=58.0)
++        advice = guest.compensation_advice(plain)
++        assert advice["tier"] and "suggest" in advice
++        urgent = _complaint(
++            state=ComplaintState.EVIDENCE_OK, wants_refund=True, amount=58.0,
++            order_snapshot_amount=58.0,
++            ai_suggestion={"handling": {"escalation": {"level": "human_now"}}})
++        assert guest.compensation_advice(urgent)["tier"] != advice["tier"]
++
++    def test_订单上限优先快照并回退金额(self, guest):
++        assert guest._order_cap(_complaint(order_snapshot_amount=88.0)) == 88.0
++        assert guest._order_cap(
++            _complaint(order_snapshot_amount=0.0, amount=12.5)) == 12.5
++        assert guest._order_cap(
++            _complaint(order_snapshot_amount=0.0, amount=0.0)) == 0.0
++
++    def test_终审只有经理(self, guest):
++        guest.save_complaint(_complaint(state=ComplaintState.EVIDENCE_OK))
++        with pytest.raises(GuestError):
++            guest.approve(1, actor="lead01", role="lead")
++
++    def test_证据未核实不能终审(self, guest):
++        guest.save_complaint(_complaint(state=ComplaintState.SUBMITTED))
++        with pytest.raises(InvalidTransition):
++            guest.approve(1, actor="admin", role="manager")
++
++    def test_核实后才能终审并出凭证(self, guest):
++        guest.save_complaint(_complaint(
++            state=ComplaintState.EVIDENCE_OK,
++            evidences=[Evidence(id=1, kind="text", content="照片", verified=True,
++                                verified_by="lead01")],
++            order_snapshot_amount=58.0))
++        row = guest.approve(1, actor="admin", role="manager", method="redo")
++        assert row["state"] == ComplaintState.APPROVED
++        assert row["voucher_no"].startswith("V")
++
++    def test_已结案不能重复处理(self, guest):
++        guest.save_complaint(_complaint(state=ComplaintState.APPROVED))
++        with pytest.raises(InvalidTransition):
++            guest.resolve(1, actor="admin", role="manager")
++
++    def test_单人直通无证据时按订单快照补证(self, guest):
++        # 运行时订单读不到（KeyError）→ 必须退回工单快照，而不是卡在「没有证据」
++        guest.save_complaint(_complaint(
++            state=ComplaintState.SUBMITTED, order_id=77,
++            order_snapshot_amount=42.0))
++        row = guest.resolve(1, actor="admin", role="manager", method="waive")
++        assert row["state"] == ComplaintState.APPROVED
++        assert row["evidences"][0]["kind"] == "order_item"
++        assert "42.00" in row["evidences"][0]["content"]
+-- 
+2.47.3
+

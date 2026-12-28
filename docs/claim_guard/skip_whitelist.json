@@ -17,6 +17,12 @@
    "rationale": "03 设计侧只镜像编号文档，此类文档按设计无镜像"
   },
   {
+   "file": "tests/test_agent_text_contract.py",
+   "reason_contains": "当前检出无 03_设计文档 镜像（独立克隆）",
+   "category": "asset-absent",
+   "rationale": "03_设计文档 属治理仓库镜像，独立克隆不含；完整项目布局下会真跑"
+  },
+  {
    "file": "tests/test_backup_sidecar.py",
    "reason_contains": "需要 POSIX shell 运行真实备份脚本",
    "category": "platform",

@@ -1,0 +1,287 @@
+From 50eb78d1f06edfed6d5110be1c23f2e156d07a11 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:43:32 +0800
+Subject: [PATCH 02/32] =?UTF-8?q?fix(0.2):=20=E5=AE=88=E5=8D=AB=E5=8F=AF?=
+ =?UTF-8?q?=E7=A7=BB=E6=A4=8D=E2=80=94=E2=80=94=E9=A1=B9=E7=9B=AE=E6=A0=B9?=
+ =?UTF-8?q?=E6=8E=A2=E6=B5=8B=20+=20=E7=8B=AC=E7=AB=8B=E5=85=8B=E9=9A=86?=
+ =?UTF-8?q?=20SKIP=EF=BC=8C=E6=89=AB=E9=9D=A2=E9=99=90=E5=88=B6=E5=9C=A8?=
+ =?UTF-8?q?=E4=BB=93=E5=BA=93=E6=A0=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- tools/consistency_check.py: 新增 _project_root()（KITCHEN_PROJECT_ROOT 优先，
+  其次父级布局探测），L0 缺失时打印 SKIP 而不是 FAIL；pytest 计数改用
+  sys.executable，避免 PATH 里非当前解释器导致收集数漂移
+- tools/claim_guard.py: PROJECT 不再固定 ROOT.parent.parent（独立克隆会退化为 /，
+  rglob 触发 PermissionError: /proc/1/cwd）；独立克隆下文档外部引用、零命中例外
+  规则、L0/全量断言口径改记 SKIP 并留原因
+- docs/claim_guard/skip_whitelist.json: 新增独立克隆 skip 站点白名单（含理由）
+- docs/claim_guard/test_baseline.json: 同步 test_qr 两条参数 id（text6/text7 →
+  实参字面量），收集数仍 3011
+- docs/requirements.json: guards.claim_guard_skip_whitelist_sites 23→24
+
+验证: consistency_check OK（123 接口/3011 例/治理=SKIP）；
+claim_guard 10,333 条断言 / 0 失败
+---
+ docs/claim_guard/skip_whitelist.json |  6 +++
+ docs/claim_guard/test_baseline.json  |  6 +--
+ docs/requirements.json               |  2 +-
+ tools/claim_guard.py                 | 57 ++++++++++++++++++++++++----
+ tools/consistency_check.py           | 39 +++++++++++++++++--
+ 5 files changed, 95 insertions(+), 15 deletions(-)
+
+diff --git a/docs/claim_guard/skip_whitelist.json b/docs/claim_guard/skip_whitelist.json
+index cfffab6..ce89c41 100644
+--- a/docs/claim_guard/skip_whitelist.json
++++ b/docs/claim_guard/skip_whitelist.json
+@@ -16,6 +16,12 @@
+    "category": "design-scope",
+    "rationale": "03 设计侧只镜像编号文档，此类文档按设计无镜像"
+   },
++  {
++   "file": "tests/test_agent_text_contract.py",
++   "reason_contains": "当前检出无 03_设计文档 镜像（独立克隆）",
++   "category": "asset-absent",
++   "rationale": "03_设计文档 属治理仓库镜像，独立克隆不含；完整项目布局下会真跑"
++  },
+   {
+    "file": "tests/test_backup_sidecar.py",
+    "reason_contains": "需要 POSIX shell 运行真实备份脚本",
+diff --git a/docs/claim_guard/test_baseline.json b/docs/claim_guard/test_baseline.json
+index 42c4773..75b50a3 100644
+--- a/docs/claim_guard/test_baseline.json
++++ b/docs/claim_guard/test_baseline.json
+@@ -1,6 +1,6 @@
+ {
+  "schema": "claim-test-baseline-v1",
+- "generated_at": "2026-12-16T03:27:39+00:00",
++ "generated_at": "2026-12-28T06:43:11+00:00",
+  "collected": 3011,
+  "ids": [
+   "tests/properties/test_determinism.py::test_实际属性生成器同种子三次输出一致",
+@@ -1980,8 +1980,8 @@
+   "tests/test_qr.py::test_roundtrip_decode[\\u9752\\u6912\\u8089\\u4e1d B-DEMO-001 \\u9c9c\\u4e30\\u8089\\u8054\\u5382]",
+   "tests/test_qr.py::test_roundtrip_decode[A]",
+   "tests/test_qr.py::test_roundtrip_decode[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+-  "tests/test_qr.py::test_roundtrip_decode[text6]",
+-  "tests/test_qr.py::test_roundtrip_decode[text7]",
++  "tests/test_qr.py::test_roundtrip_decode[yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy]",
++  "tests/test_qr.py::test_roundtrip_decode[zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz]",
+   "tests/test_qr.py::test_roundtrip_every_version[1]",
+   "tests/test_qr.py::test_roundtrip_every_version[2]",
+   "tests/test_qr.py::test_roundtrip_every_version[3]",
+diff --git a/docs/requirements.json b/docs/requirements.json
+index 8681133..7bd41cf 100644
+--- a/docs/requirements.json
++++ b/docs/requirements.json
+@@ -23,7 +23,7 @@
+   "claim_guard_history_fix_commits": 60,
+   "claim_guard_history_active_locks": 55,
+   "claim_guard_history_retired": 5,
+-  "claim_guard_skip_whitelist_sites": 23,
++  "claim_guard_skip_whitelist_sites": 24,
+   "claim_guard_skip_runtime_baseline": 63
+  },
+  "extension_route_breakdown": {
+diff --git a/tools/claim_guard.py b/tools/claim_guard.py
+index 6688fdf..80d79fb 100644
+--- a/tools/claim_guard.py
++++ b/tools/claim_guard.py
+@@ -46,6 +46,7 @@ import argparse
+ import ast
+ import hashlib
+ import json
++import os
+ import re
+ import shutil
+ import sqlite3
+@@ -65,8 +66,26 @@ if str(_TOOLS_DIR) not in sys.path:
+     sys.path.insert(0, str(_TOOLS_DIR))
+ import migrate as _migrate  # noqa: E402
+ 
+-ROOT = _TOOLS_DIR.parent          # 02_项目代码/kitchen（代码仓根）
+-PROJECT = ROOT.parent.parent      # kitchen-system（项目根）
++ROOT = _TOOLS_DIR.parent          # 本仓库根（独立克隆时为 kitchen 代码仓）
++L0_NAME = "00_当前状态.md"
++
++
++def _project_root() -> Path:
++    """定位项目根：可显式给 KITCHEN_PROJECT_ROOT，否则按父级布局探测。
++
++    独立克隆下仓库根之外没有 ``02_项目代码/kitchen`` 布局，此时必须退回仓库根，
++    否则 ``PROJECT`` 会退化成 ``/``，rglob 扫到 /proc 直接 PermissionError。
++    """
++    env = os.environ.get("KITCHEN_PROJECT_ROOT", "").strip()
++    if env:
++        return Path(env).expanduser().resolve()
++    candidate = ROOT.parent.parent
++    if (candidate / "02_项目代码").is_dir() or (candidate / L0_NAME).is_file():
++        return candidate
++    return ROOT
++
++
++PROJECT = _project_root()          # kitchen-system（项目根；独立克隆时 = ROOT）
+ 
+ DATA_DIR = Path("docs") / "claim_guard"
+ MIN_TOTAL_CLAIMS = 10000
+@@ -96,6 +115,11 @@ class Layout:
+     proj: Path
+     kitchen: Path
+ 
++    @property
++    def independent(self) -> bool:
++        """独立克隆：项目根就是本仓库（没有 02_项目代码/kitchen 的父级布局）。"""
++        return self.proj == self.kitchen
++
+     @classmethod
+     def current(cls) -> "Layout":
+         return cls(proj=PROJECT, kitchen=ROOT)
+@@ -238,14 +262,26 @@ def check_doc_paths(layout: Layout, rep: Report, index: dict[str, list[Path]] |
+                     compiled[idx] = (rule, ref_re, doc_re, hits + 1)
+                     break
+             if matched is None:
+-                rep.fail("doc.path_ref", f"{doc_rel} 引用不存在的路径 {ref}"
+-                                        + (f":{line}" if line else ""))
++                if layout.independent:
++                    # 独立克隆里项目级文件（L0 / 03_设计文档 / 本机未入库的 secrets.h 等）
++                    # 天然不可解析；没有项目根就无法区分「外部文件」与「笔误」，
++                    # 记 SKIP 而不是伪造 PASS 或误报失败。
++                    key = "doc_path_ref_external_skipped"
++                    rep.notes[key] = rep.notes.get(key, 0) + 1
++                else:
++                    rep.fail("doc.path_ref", f"{doc_rel} 引用不存在的路径 {ref}"
++                                            + (f":{line}" if line else ""))
+             else:
+                 rep.notes.setdefault("doc_exception_hits", 0)
+                 rep.notes["doc_exception_hits"] += 1
+-    # 过期例外（命中 0 次）也算失败：白名单不许留僵尸规则
+-    for rule, _ref_re, _doc_re, hits in compiled:
+-        if hits == 0:
++    # 过期例外（命中 0 次）也算失败：白名单不许留僵尸规则。
++    # 独立克隆只扫描本仓文档，项目级/归档文档里的旧路径不会出现，规则天然零命中，
++    # 因此这里只记 SKIP，避免把「缺项目根」误判成「凑数规则」。
++    stale = [rule for rule, _ref_re, _doc_re, hits in compiled if hits == 0]
++    if stale and layout.independent:
++        rep.notes["doc_exception_unmatched_skipped"] = len(stale)
++    else:
++        for rule in stale:
+             rep.fail("doc.exception",
+                      f"例外规则未命中任何宣称（过期/凑数）：{rule.get('ref')}（{rule.get('reason', '')}）")
+     rep.claim("doc.exception", len(compiled))
+@@ -1026,6 +1062,13 @@ def check_meta_declared(layout: Layout, rep: Report,
+             else:
+                 rep.claim("meta.declared")
+ 
++    if layout.independent:
++        # L0 与全量断言总数都是「完整项目布局」口径：独立克隆没有 L0，扫描面也
++        # 只剩本仓，直接把 11,768 判成漂移会永久红灯。这里记 SKIP 并留原因。
++        rep.notes["meta_declared_skipped"] = (
++            "独立克隆无 L0/项目级文档，claim_guard_claims 总数口径不适用")
++        return
++
+     # 7) L0 引用的断言总数必须等于声明值（防 L0 手写数字漂移）
+     declared = _need("claim_guard_claims")
+     l0_path = layout.proj / "00_当前状态.md"
+diff --git a/tools/consistency_check.py b/tools/consistency_check.py
+index 91903bd..a7c4565 100644
+--- a/tools/consistency_check.py
++++ b/tools/consistency_check.py
+@@ -38,8 +38,10 @@ from __future__ import annotations
+ 
+ import argparse
+ import json
++import os
+ import re
+ import subprocess
++import sys
+ from datetime import date
+ from pathlib import Path
+ from typing import Any
+@@ -85,8 +87,10 @@ def _pytest_count() -> int:
+         # 显式 UTF-8 + replace：Windows 中文环境的默认 GBK 解码会在读取线程里
+         # 抛 UnicodeDecodeError（pytest 输出含中文用例名），stdout 变成 None，
+         # 随后 re.search 直接 TypeError——数字守卫自己先崩，等于没有守卫。
++        # 用当前解释器而不是 PATH 里的 "python"：独立克隆/虚拟环境里两者可能不是
++        # 同一个（缺 numpy 等可选依赖时会少收集用例，守卫数字随之漂移）。
+         proc = subprocess.run(
+-            ["python", "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", "tests/"],
++            [sys.executable, "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", "tests/"],
+             cwd=ROOT, capture_output=True, text=True,
+             encoding="utf-8", errors="replace",
+             check=False, timeout=120,
+@@ -445,6 +449,25 @@ L0_NAME = "00_当前状态.md"
+ L0_MAX_AGE_DAYS = 14
+ _SUPERSEDED_ENTRIES = ("00_从这里开始.md", "00_总索引.md")
+ 
++#: 治理守卫跳过原因（空 = 已实际执行）。独立克隆没有项目根时输出 SKIP 而不是 FAIL。
++GOVERNANCE_SKIP = ""
++
++
++def _project_root() -> Path | None:
++    """定位 L0 所在的项目根。
++
++    优先显式 ``KITCHEN_PROJECT_ROOT``；否则按 ``02_项目代码/kitchen`` 的父级布局探测。
++    探测不到（独立克隆仓库）返回 None，由调用方输出 SKIP——不再假设仓库外一定有
++    平行布局，也不会把「本仓库没纳管 L0」误判成现状漂移。
++    """
++    env = os.environ.get("KITCHEN_PROJECT_ROOT", "").strip()
++    if env:
++        return Path(env).expanduser().resolve()
++    for candidate in (PROJECT_ROOT, ROOT.parent, ROOT):
++        if (candidate / L0_NAME).is_file():
++            return candidate
++    return None
++
+ 
+ def _front_matter(path: Path) -> tuple[dict[str, str], bool]:
+     """读取 md 文件的 YAML-ish front-matter；无 front-matter 时返回 ({}, False)。"""
+@@ -462,11 +485,17 @@ def _front_matter(path: Path) -> tuple[dict[str, str], bool]:
+ 
+ def check_governance(src: dict[str, Any]) -> list[str]:
+     """治理守卫：L0 唯一且未过期；旧入口必须 SUPERSEDED 指向 L0；L0 叙述数字必须等于数据源。"""
++    global GOVERNANCE_SKIP
+     issues: list[str] = []
+     expected_pytest = int(src["scale"]["pytest_cases"])
+     expected_endpoints = int(src["scale"]["total_endpoints"])
+ 
+-    l0_candidates = sorted(PROJECT_ROOT.glob(L0_NAME))
++    project_root = _project_root()
++    if project_root is None:
++        GOVERNANCE_SKIP = f"未找到 {L0_NAME}（可用 KITCHEN_PROJECT_ROOT 指向项目根）"
++        return issues
++
++    l0_candidates = sorted(project_root.glob(L0_NAME))
+     if not l0_candidates:
+         issues.append("治理：L0 缺失（项目根无 00_当前状态.md），拒绝推断现状")
+     else:
+@@ -498,7 +527,7 @@ def check_governance(src: dict[str, Any]) -> list[str]:
+                 issues.append(f"治理：L0 总接口写 {m.group(1)}，应为 {expected_endpoints}")
+ 
+     for name in _SUPERSEDED_ENTRIES:
+-        p = PROJECT_ROOT / name
++        p = project_root / name
+         if not p.is_file():
+             continue
+         fm, has_fm = _front_matter(p)
+@@ -524,6 +553,8 @@ def check(fix: bool = False) -> int:
+     doc_issues = check_docs_vs_source(src, readme, matrix)
+     doc_issues.extend(check_deploy_vs_source(src, deploy_readme, compose))
+     governance_issues = check_governance(src)
++    if GOVERNANCE_SKIP:
++        print(f"consistency: SKIP 治理守卫——{GOVERNANCE_SKIP}")
+ 
+     if not source_issues and not doc_issues and not governance_issues:
+         s = src["scale"]
+@@ -531,7 +562,7 @@ def check(fix: bool = False) -> int:
+               f"总接口={s['total_endpoints']}, 迁移={s['migrations']:03d}, "
+               f"pytest={s['pytest_cases']}, npm={s.get('npm_unit_cases', '-')}, "
+               f"AI场景={src['ai']['total_scenarios']}, "
+-              f"治理=L0 OK)")
++              f"治理={'SKIP' if GOVERNANCE_SKIP else 'L0 OK'})")
+         return 0
+ 
+     if source_issues:
+-- 
+2.47.3
+

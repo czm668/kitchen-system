@@ -41,7 +41,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 log = logging.getLogger("kitchen.coldchain")
@@ -366,8 +366,3 @@ class ColdChainGuard:
         body["metrics_covered"] = list(self.metrics)
         body["holding"] = self.filter.holding_metrics()
         return body
-
-
-def describe_events(events: Iterable[FilterEvent]) -> list[str]:
-    """给 demo / 日志用的一行行中文描述。"""
-    return [f"{item.metric} {item.kind}：{item.reason}" for item in events]

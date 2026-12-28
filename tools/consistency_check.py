@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -85,8 +87,10 @@ def _pytest_count() -> int:
         # 显式 UTF-8 + replace：Windows 中文环境的默认 GBK 解码会在读取线程里
         # 抛 UnicodeDecodeError（pytest 输出含中文用例名），stdout 变成 None，
         # 随后 re.search 直接 TypeError——数字守卫自己先崩，等于没有守卫。
+        # 用当前解释器而不是 PATH 里的 "python"：独立克隆/虚拟环境里两者可能不是
+        # 同一个（缺 numpy 等可选依赖时会少收集用例，守卫数字随之漂移）。
         proc = subprocess.run(
-            ["python", "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", "tests/"],
+            [sys.executable, "-m", "pytest", "-o", "addopts=", "--collect-only", "-q", "tests/"],
             cwd=ROOT, capture_output=True, text=True,
             encoding="utf-8", errors="replace",
             check=False, timeout=120,
@@ -445,6 +449,25 @@ L0_NAME = "00_当前状态.md"
 L0_MAX_AGE_DAYS = 14
 _SUPERSEDED_ENTRIES = ("00_从这里开始.md", "00_总索引.md")
 
+#: 治理守卫跳过原因（空 = 已实际执行）。独立克隆没有项目根时输出 SKIP 而不是 FAIL。
+GOVERNANCE_SKIP = ""
+
+
+def _project_root() -> Path | None:
+    """定位 L0 所在的项目根。
+
+    优先显式 ``KITCHEN_PROJECT_ROOT``；否则按 ``02_项目代码/kitchen`` 的父级布局探测。
+    探测不到（独立克隆仓库）返回 None，由调用方输出 SKIP——不再假设仓库外一定有
+    平行布局，也不会把「本仓库没纳管 L0」误判成现状漂移。
+    """
+    env = os.environ.get("KITCHEN_PROJECT_ROOT", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    for candidate in (PROJECT_ROOT, ROOT.parent, ROOT):
+        if (candidate / L0_NAME).is_file():
+            return candidate
+    return None
+
 
 def _front_matter(path: Path) -> tuple[dict[str, str], bool]:
     """读取 md 文件的 YAML-ish front-matter；无 front-matter 时返回 ({}, False)。"""
@@ -462,11 +485,17 @@ def _front_matter(path: Path) -> tuple[dict[str, str], bool]:
 
 def check_governance(src: dict[str, Any]) -> list[str]:
     """治理守卫：L0 唯一且未过期；旧入口必须 SUPERSEDED 指向 L0；L0 叙述数字必须等于数据源。"""
+    global GOVERNANCE_SKIP
     issues: list[str] = []
     expected_pytest = int(src["scale"]["pytest_cases"])
     expected_endpoints = int(src["scale"]["total_endpoints"])
 
-    l0_candidates = sorted(PROJECT_ROOT.glob(L0_NAME))
+    project_root = _project_root()
+    if project_root is None:
+        GOVERNANCE_SKIP = f"未找到 {L0_NAME}（可用 KITCHEN_PROJECT_ROOT 指向项目根）"
+        return issues
+
+    l0_candidates = sorted(project_root.glob(L0_NAME))
     if not l0_candidates:
         issues.append("治理：L0 缺失（项目根无 00_当前状态.md），拒绝推断现状")
     else:
@@ -498,7 +527,7 @@ def check_governance(src: dict[str, Any]) -> list[str]:
                 issues.append(f"治理：L0 总接口写 {m.group(1)}，应为 {expected_endpoints}")
 
     for name in _SUPERSEDED_ENTRIES:
-        p = PROJECT_ROOT / name
+        p = project_root / name
         if not p.is_file():
             continue
         fm, has_fm = _front_matter(p)
@@ -524,6 +553,8 @@ def check(fix: bool = False) -> int:
     doc_issues = check_docs_vs_source(src, readme, matrix)
     doc_issues.extend(check_deploy_vs_source(src, deploy_readme, compose))
     governance_issues = check_governance(src)
+    if GOVERNANCE_SKIP:
+        print(f"consistency: SKIP 治理守卫——{GOVERNANCE_SKIP}")
 
     if not source_issues and not doc_issues and not governance_issues:
         s = src["scale"]
@@ -531,7 +562,7 @@ def check(fix: bool = False) -> int:
               f"总接口={s['total_endpoints']}, 迁移={s['migrations']:03d}, "
               f"pytest={s['pytest_cases']}, npm={s.get('npm_unit_cases', '-')}, "
               f"AI场景={src['ai']['total_scenarios']}, "
-              f"治理=L0 OK)")
+              f"治理={'SKIP' if GOVERNANCE_SKIP else 'L0 OK'})")
         return 0
 
     if source_issues:

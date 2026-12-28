@@ -46,7 +46,6 @@ IHDR 读真实尺寸并覆盖猜测值；`strict_size=True` 时尺寸不符直�
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -603,9 +602,3 @@ def build_replay(paths: Iterable[Path | str], *, device_id: str = "esp32cam-01",
         else:
             pixels[uri] = _ONE_PX_PNG
     return MemoryFrameSource(frames=frames, pixels=pixels, device_id=device_id)
-
-
-def ensure_dir(path: Path | str) -> Path:
-    root = Path(path)
-    os.makedirs(root, exist_ok=True)
-    return root

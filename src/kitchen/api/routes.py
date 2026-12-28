@@ -45,9 +45,26 @@ from .customer import (
 
 log = logging.getLogger("kitchen.api.routes")
 
-__all__ = ["NotFound", "Route", "Router", "http_status"]
+__all__ = ["NotFound", "Route", "Router", "http_status", "view_handler"]
 
 _PARAM = re.compile(r"^\{([a-zA-Z_][a-zA-Z0-9_]*)\}$")
+
+
+def view_handler(func: Callable[..., Any]) -> Callable[[Any, Session, dict, dict], Any]:
+    """只读视图的统一包装：路径参数合并进 `data` 后调用 `func(state, merged)`。
+
+    **合并方向是硬的**：先 `data` 再 `params`，同名时路径参数赢——`/api/cooking/12`
+    的 `item_id` 必须盖掉请求体里可能带的值，否则前端传错就等于改错单。
+
+    合规 / 经营 / AI / 顾客四个扩展模块原先各抄了一份一模一样的闭包，收敛到这里，
+    行为不变；新增只读路由一律走它，别再复制第五份。
+    """
+    def handler(state, session, params, data):
+        merged = dict(data)
+        merged.update(params)
+        return func(state, merged)
+
+    return handler
 
 
 class NotFound(LookupError):
@@ -140,14 +157,7 @@ class Router:
         ))
 
     def _view(self, name: str) -> Callable:
-        func = getattr(views, name)
-
-        def handler(state, session, params, data):
-            merged = dict(data)
-            merged.update(params)
-            return func(state, merged)
-
-        return handler
+        return view_handler(getattr(views, name))
 
     def _action(self, name: str) -> Callable:
         func = ACTIONS[name]
@@ -160,13 +170,7 @@ class Router:
     def _customer(self, name: str) -> Callable:
         """顾客通道的 handler 包装。**不套 Session**（顾客不在四角色体系里），
         但写动作的审计 actor 固定为 `customer`，留痕可追。"""
-
-        def handler(state, session, params, data):
-            merged = dict(data)
-            merged.update(params)
-            return CUSTOMER_HANDLERS[name](state, merged)
-
-        return handler
+        return view_handler(CUSTOMER_HANDLERS[name])
 
     def _register(self) -> None:
         # ---------------- 鉴权

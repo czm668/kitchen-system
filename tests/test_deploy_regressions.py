@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _shell() -> str | None:
     if os.name != "nt":
-        return shutil.which("sh") or shutil.which("bash")
+        # 部署脚本声明 #!/usr/bin/env bash，用 dash 会报 Bad substitution。
+        return shutil.which("bash") or shutil.which("sh")
     git = shutil.which("git")
     if git:
         proc = subprocess.run([git, "--exec-path"], capture_output=True, text=True)
@@ -57,11 +58,10 @@ def _run_gen_env(tmp_path: Path, existing: dict[str, str] | None = None):
     deploy.mkdir()
     script = deploy / "gen-env.sh"
     _copy_script(Path("deploy/gen-env.sh"), script)
-    # gen-env imports the real signer through ../src; copy that dependency only.
-    for rel in ("kitchen/__init__.py", "kitchen/api/__init__.py", "kitchen/api/auth.py"):
-        target = tmp_path / "src" / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "src" / rel, target)
+    # gen-env imports the real signer through ../src；kitchen.api.__init__ 会连带
+    # 导入 accounts/actions/routes 等子模块，只拷 auth.py 在独立检出下必缺模块。
+    shutil.copytree(ROOT / "src" / "kitchen", tmp_path / "src" / "kitchen",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     env_file = deploy / ".env"
     if existing is not None:
         env_file.write_text("".join(f"{key}={value}\n" for key, value in existing.items()),

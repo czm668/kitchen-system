@@ -25,16 +25,9 @@ from ..ai import ai_overview, ai_runs, scene_act, burden, set_burden_baseline
 from ..ai.service import rollback_t1
 from ..ai.config import (apply_config, config_path, config_view, preview_config,
                          rollback_config, reset_provider, test_config_connection)
+from .routes import view_handler
 
 __all__ = ["register_ai_routes"]
-
-
-def _view(func: Callable) -> Callable:
-    def handler(state, session, params, data):
-        merged = dict(data)
-        merged.update(params)
-        return func(state, merged)
-    return handler
 
 
 def ai_overview_view(state, q: dict[str, Any]) -> dict[str, Any]:
@@ -83,14 +76,14 @@ def register_ai_routes(router) -> None:
     """由 `Router._register()` 末尾调用。删这一行即可整体摘掉扩展。"""
     read, write = "ai.read", "ai.advise"
 
-    router.add("GET", "/api/ai/overview", _view(ai_overview_view), permission=read)
-    router.add("GET", "/api/ai/runs", _view(ai_runs_view), permission=read)
+    router.add("GET", "/api/ai/overview", view_handler(ai_overview_view), permission=read)
+    router.add("GET", "/api/ai/runs", view_handler(ai_runs_view), permission=read)
     router.add("GET", "/api/ai/burden", _burden_view, permission=read)
     router.add("PUT", "/api/ai/burden/baseline", _burden_baseline_save,
                permission="ai.config")
     router.add("GET", "/api/ai/audit/export", _audit_export,
                permission="ai.audit.export")
-    router.add("GET", "/api/ai/config", _view(_ai_config_view), permission="ai.config")
+    router.add("GET", "/api/ai/config", view_handler(_ai_config_view), permission="ai.config")
     router.add("POST", "/api/ai/config", _ai_config_save, permission="ai.config")
     router.add("POST", "/api/ai/config/preview", _config_preview, permission="ai.config")
     router.add("POST", "/api/ai/config/test", _config_test, permission="ai.config")

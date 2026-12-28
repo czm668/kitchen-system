@@ -142,7 +142,7 @@
       "phone"
     ],
     "reason": "【v1 历史基线口径】val 集这两类在 v1 训练时真值框为 0（nt_per_class[3]=0、nt_per_class[5]=0），ap_class_index 只含 4 类，无法计算 AP。属数据集拼装缺口，不是代码缺陷。2026-11-27 整改：旧 v4 使用受跨 split 同字节污染的数据，其六类 PASS 已撤销；clean val 重新保留 test > val > train 后的独立划分，当前活性模型和指标只认 active_vision_model.json。",
-    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。 2026-12-07 v5 补充：phone 类能力由 phone_aux 提供（AP50=0.6494289795475157 PASS，独立判据 val 43 图/52 框），主模型 kitchen-v1 的 phone expected 仍为 0，两者不得混写；uniform 仍无独立验证样本，不得声称可用。",
+    "presentation_rule": "当前活性模型按 src/kitchen/ai/active_vision_model.json：kitchen-v1 回退，其 expected 指标已按干净口径复算并恢复为实测值（person 0.8483298251407131 / hat 0.9566981687577389 / mask 0.9078281519024156 / uniform 0 / cigarette 0.9572122172937961 / phone 0，expected_mAP50=0.6116780605157773），以 manifest 为准；uniform/phone 为 0 不作已验证能力。旧 v4 的 phone 0.331 与总体 mAP50 0.788 已撤销；clean v4 phone AP50=0.10359366706221573<0.30，未通过冻结判据，未降阈值。provenance/overall/per_class 的 0.927/0.643 是旧 v1 训练日志历史基线，不得冒充 clean 口径或当前现场表现。无真值实例的类别 AP 必须写 N/A，不得把 Ultralytics 的 0 占位当测量值；OV3660 真机仍待验证。 2026-12-07 v5 补充：phone 类能力由 phone_aux 提供（AP50=0.6494289795475157 PASS，独立判据 val 43 图/52 框），主模型 kitchen-v1 的 phone expected 仍为 0，两者不得混写；uniform 仍无独立验证样本，不得声称可用。 2026-12-28 定性：clean v4 已正式撤销且**不再重训**（不降 C3 阈值、不补标注续训 v4 变体），现役保持 kitchen-v1 + phone_aux，v4 权重与裁决文件只作问题证据保留、不删除。",
     "improvement_path": [
       "（已完成 2026-11-19）补 phone：train 59 框 + val 21 框，COCO 教师伪标注 + 人工逐框目检裁决",
       "（未通过发布门禁 2026-11-19）kitchen-v2-phone：从 weights/kitchen.pt 微调（lr0=0.002，imgsz=416 不变），早停于第 6 轮、最佳第 1 轮；v2 口径 val（3484 图/21 phone 框）结果：原 4 类 mAP50=0.884/0.951/0.897/0.960（均值 0.923≥0.62 ✓）但 phone AP50=0.0<0.30 ✗——判据不通过，v1 保留为当时发布基线（现为历史基线），v2 留档 runs/vision/kitchen-v2-phone 不发布。根因：59 个 train phone 框摊在 21164 张图里类信号太弱，微调学不动一个几乎缺席的类；出路是更多 phone 标注或更高分辨率，不是再训几轮",
@@ -150,7 +150,8 @@
       "（**已撤销 2026-11-27**）kitchen-v4-phone：旧训练/val 存在 4621 组跨 split 同字节污染，phone AP50=0.33078、mAP50=0.78792 和 PASS 均不可信；保留 runs/vision/kitchen-v4-phone 作为问题证据，不得发布或引用为有效模型。整改改为 datasets/vcln 清分后从零重建 datasets/vpo，结果见 v4_clean_finetune_eval。",
       "（待真机）OV3660 数据侧重标定：实拍建集 → zero-shot 基线 → ROI 重画 → 曝光锁定；v4 的 phone/uniform 真机表现以该步验证为准",
       "重跑 tools/vision_train.py 生成的命令更新 var/train.log 与本文件",
-      "（已通过 2026-12-07）v5 phone_aux：COCO train2017 cell phone 4801 图 + val2017 171 图训练单类 YOLOv8s(512)，判据 val（val2017 43 图/52 框）AP50=0.6494289795475157 ≥ 0.30 PASS；作为辅助模型与 kitchen-v1 组合（CompositeDetector 替换 phone 框），证据 runs/vision/phone-coco-v4/verdict.json + active_vision_model.json phone_aux。"
+      "（已通过 2026-12-07）v5 phone_aux：COCO train2017 cell phone 4801 图 + val2017 171 图训练单类 YOLOv8s(512)，判据 val（val2017 43 图/52 框）AP50=0.6494289795475157 ≥ 0.30 PASS；作为辅助模型与 kitchen-v1 组合（CompositeDetector 替换 phone 框），证据 runs/vision/phone-coco-v4/verdict.json + active_vision_model.json phone_aux。",
+      "（**已停止 2026-12-28**）clean v4 线关闭：仅 C3（phone AP50=0.10359366706221573 < 0.30）未通过，C1/C2 通过；决策为撤销且不再重训，phone 能力由已 PASS 的 phone_aux 承担。v4 权重/裁决留档作问题证据，不删除、不再发布。"
     ],
     "empirical_checks": {
       "note": "2026-11-19 在 RTX 4060 Laptop(8GB) 训练环境(torch 2.6.0+cu124)实测；脚本 tools/vision_repro.py 可现场复跑。",
@@ -238,7 +239,7 @@
             "value": 0.10359366706221573
           }
         },
-        "verdict": "FAIL：phone AP50 低于 0.30；clean run 留档，按失败协议回退 kitchen-v1，不得发布 clean v4",
+        "verdict": "FAIL：phone AP50 0.10359366706221573 < 0.30（C1/C2 通过）；按失败协议撤销 clean v4 且不再重训，现役保持 kitchen-v1 + phone_aux，不得发布 clean v4",
         "evidence": "runs/vision/kitchen-v4-clean/verdict.json；活性回退见 src/kitchen/ai/active_vision_model.json"
       },
       "v4_finetune_eval": {

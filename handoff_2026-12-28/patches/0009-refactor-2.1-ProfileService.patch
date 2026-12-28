@@ -1,0 +1,1132 @@
+From 0c2508a38f1262b8b6e38537eee9555c9556efc0 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:08:18 +0800
+Subject: [PATCH 09/32] =?UTF-8?q?refactor(2.1):=20=E9=A1=BE=E5=AE=A2?=
+ =?UTF-8?q?=E5=9F=9F=E6=8B=86=E5=87=BA=E6=A1=A3=E6=A1=88/=E7=94=BB?=
+ =?UTF-8?q?=E5=83=8F=E6=9C=8D=E5=8A=A1=EF=BC=88ProfileService=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+guest/service.py 1533 行按职责拆分，第一步先立共享层并搬走档案域：
+
+- guest/models.py：领域模型与口径（GuestError / ComplaintState / Evidence /
+  Complaint / GuestProfile、REJECT_CODES、SLA_SEC、证据类型、幂等条带），
+  三者共依赖且无行为，单独成模块避免服务互相 import。
+- guest/service_base.py：GuestServiceBase —— state/provider/journal 持有、
+  _replay 重放、save_profile/save_complaint、_guard_version 与 _record 轨迹。
+- guest/profile_service.py：ProfileService —— bind / profile / stats_of /
+  portrait / llm_runs / profile_view（原 431-515、1528-1533 行逐字搬移）。
+- guest/service.py：门面（仍为 GuestService），本步只继承 ProfileService，
+  客诉与补偿方法暂留原地，保证该提交自身可运行。
+
+方法体零改动：AST 逐方法比对（43 个方法 / 全部常量）源码段完全一致。
+客诉域 233 项测试全过。
+---
+ src/kitchen/guest/models.py          | 282 +++++++++++++++
+ src/kitchen/guest/profile_service.py | 119 +++++++
+ src/kitchen/guest/service.py         | 497 +--------------------------
+ src/kitchen/guest/service_base.py    | 139 ++++++++
+ 4 files changed, 557 insertions(+), 480 deletions(-)
+ create mode 100644 src/kitchen/guest/models.py
+ create mode 100644 src/kitchen/guest/profile_service.py
+ create mode 100644 src/kitchen/guest/service_base.py
+
+diff --git a/src/kitchen/guest/models.py b/src/kitchen/guest/models.py
+new file mode 100644
+index 0000000..e261b2d
+--- /dev/null
++++ b/src/kitchen/guest/models.py
+@@ -0,0 +1,282 @@
++# -*- coding: utf-8 -*-
++"""顾客域的领域模型与共享口径（原 `guest/service.py` 头部）。
++
++从 `service.py` 原样切出：数据类、状态常量、SLA 与证据类型口径。拆成三个服务
++（档案 / 客诉 / 补偿）后这些是三者共同依赖，且**没有任何行为**，所以单独成模块，
++避免服务之间互相 import。域的整体说明（状态机、资金边界、持久化策略）见
++`guest/service.py` 的门面文档。
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any, Mapping
++
++from kitchen.domain import DomainError
++
++__all__ = ["GuestError", "ComplaintState", "Evidence", "Complaint",
++           "GuestProfile", "REJECT_CODES", "REJECT_SUPPLEMENT_DAYS", "SLA_SEC",
++           "AUTO_CLOSE_CATEGORIES", "EVIDENCE_KINDS"]
++
++#: 驳回原因码 → (对客说明模板, 顾客下一步该做什么)。
++#: `{days}` 由 `REJECT_SUPPLEMENT_DAYS` 填。**内部口径一概不进模板**：
++#: 金额上限、双人复核、审计留痕这些只写进 `reject_reason` 给管理端看。
++#: 驳回原因码 → (对客说明模板, 顾客下一步该做什么)。
++#: `{days}` 由 `REJECT_SUPPLEMENT_DAYS` 填。**内部口径一概不进模板**：
++#: 金额上限、双人复核、审计留痕这些只写进 `reject_reason` 给管理端看。
++REJECT_CODES: dict[str, dict[str, str]] = {
++    "evidence_missing": {
++        "label": "缺少证据",
++        "customer": "这条反馈还需要一点现场凭证才能核实。麻烦您拍一张菜品或小票照片，"
++                    "在 {days} 天内从「我的工单」补充提交，我会接着跟。",
++        "next": "补充现场照片或小票",
++    },
++    "evidence_unclear": {
++        "label": "证据无法辨认",
++        "customer": "您上传的照片我这边看不清关键细节。方便重新拍一张吗？"
++                    "把出问题的菜拍全，{days} 天内补上就行。",
++        "next": "重拍清晰照片",
++    },
++    "amount_exceeded": {
++        "label": "诉求金额超出本单范围",
++        "customer": "您提的补偿金额超出了这一单的实际消费。我按本单金额重新给您申请一版方案，"
++                    "您看是否接受；有疑问可以直接回复我。",
++        "next": "确认按订单金额调整方案",
++    },
++    "duplicate": {
++        "label": "重复提交",
++        "customer": "这个问题您之前已经反馈过，工单还在处理中，我先不重复开单，"
++                    "避免耽误您的时间。进度可以在「我的工单」看到。",
++        "next": "查看已有工单进度",
++    },
++    "not_eligible": {
++        "label": "不符合补偿条件",
++        "customer": "这条反馈我们核实后，暂时不满足补偿条件。具体原因我请值班同事"
++                    "当面跟您说明，您也可以继续回复我。",
++        "next": "等待门店当面说明",
++    },
++    "other": {
++        "label": "其他",
++        "customer": "这条反馈需要再核实一下，我请值班同事跟进，{days} 天内给您答复。",
++        "next": "等待门店跟进",
++    },
++}
++
++#: 驳回后允许补证的天数（对客承诺口径，不是系统硬限制）。
++#: 驳回后允许补证的天数（对客承诺口径，不是系统硬限制）。
++REJECT_SUPPLEMENT_DAYS = 7
++
++#: 客诉 SLA（真实秒，不受演示 time_scale 影响——演示加速不该让工单瞬间超时）
++#: 客诉 SLA（真实秒，不受演示 time_scale 影响——演示加速不该让工单瞬间超时）
++SLA_SEC = 30 * 60
++#: 自动结案允许的分类：涉及食安/异物/服务态度一律转人工
++#: 自动结案允许的分类：涉及食安/异物/服务态度一律转人工
++AUTO_CLOSE_CATEGORIES = ("上菜慢", "温度", "其他")
++EVIDENCE_KINDS = ("photo", "text", "order_item", "log")
++#: 客诉提交按幂等键分条串行；固定条带避免为每个事件号永久保留锁对象。
++
++#: 客诉提交按幂等键分条串行；固定条带避免为每个事件号永久保留锁对象。
++_SUBMIT_LOCK_STRIPES = 64
++
++
++class GuestError(DomainError):
++    """顾客服务域的可预期拒绝（400）。"""
++
++
++class ComplaintState:
++    SUBMITTED = "submitted"
++    EVIDENCE_OK = "evidence_ok"
++    APPROVED = "approved"
++    REJECTED = "rejected"
++    AUTO_CLOSED = "auto_closed"
++    TERMINAL = frozenset({APPROVED, AUTO_CLOSED})
++
++
++@dataclass
++class Evidence:
++    id: int
++    kind: str
++    content: str
++    url: str = ""
++    verified: bool = False
++    verified_by: str = ""
++    verified_at: str = ""
++    note: str = ""
++
++    def to_dict(self) -> dict[str, Any]:
++        return dict(id=self.id, kind=self.kind, content=self.content,
++                    url=self.url, verified=self.verified,
++                    verified_by=self.verified_by, verified_at=self.verified_at,
++                    note=self.note)
++
++    @classmethod
++    def from_dict(cls, row: Mapping[str, Any]) -> "Evidence":
++        return cls(id=int(row["id"]), kind=str(row["kind"]),
++                   content=str(row.get("content") or ""),
++                   url=str(row.get("url") or ""),
++                   verified=bool(row.get("verified")),
++                   verified_by=str(row.get("verified_by") or ""),
++                   verified_at=str(row.get("verified_at") or ""),
++                   note=str(row.get("note") or ""))
++
++
++@dataclass
++class Complaint:
++    id: int
++    complaint_no: str
++    guest_key: str
++    customer_ref: str
++    table_id: int | None
++    order_id: int | None
++    item_id: int | None
++    category: str
++    text: str
++    wants_refund: bool
++    amount: float
++    #: 下单时的订单/子项价格快照，随工单一起落盘。资金护栏以此为准，
++    #: 绝不读运行时 OrderService——订单只写库、启动不回读，服务重启后查不到，
++    #: 旧实现把「查不到」兜底成 cap=0，导致每笔带补偿的工单都被判「超额」。
++    order_snapshot_amount: float
++    method: str
++    state: str
++    version: int
++    created_at: datetime
++    updated_at: datetime
++    evidences: list[Evidence] = field(default_factory=list)
++    ai_suggestion: dict[str, Any] = field(default_factory=dict)
++    reviewer: str = ""
++    approver: str = ""
++    reviewed_at: str = ""
++    decided_at: str = ""
++    reject_reason: str = ""
++    #: 驳回原因码（见 `REJECT_CODES`），用于对客话术与统计，不直接给顾客看。
++    reject_code: str = ""
++    #: 对客可见的驳回说明。**内部口径（金额上限/双人复核/审计）绝不出现在这里。**
++    customer_reason: str = ""
++    voucher_no: str = ""
++    #: 结案回访（CSAT）：score 1–5，0 表示未评价。一单只评一次。
++    feedback_score: int = 0
++    feedback_comment: str = ""
++    feedback_at: str = ""
++    #: 低分当日回访闭环：1–2 分自动建 pending 任务，店长/经理记 who/when/note 后 done。
++    #: 空串表示无需回访（高分或未评），`pending`/`done` 见 followup.FOLLOWUP_STATES。
++    followup_state: str = ""
++    followup_due: str = ""          # 当日 23:59:59 截止（ISO 秒串）
++    followup_by: str = ""
++    followup_at: str = ""
++    followup_note: str = ""
++    #: 超时后才完成的回访。S-2：late 此前只进 history/事件/审计，
++    #: 看板看不到「补做」的比例，故落库为字段供及时率口径统计。
++    followup_late: bool = False
++    history: list[dict[str, Any]] = field(default_factory=list)
++
++    @property
++    def terminal(self) -> bool:
++        return self.state in ComplaintState.TERMINAL
++
++    @property
++    def verified_count(self) -> int:
++        return sum(1 for row in self.evidences if row.verified)
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "id": self.id, "complaint_no": self.complaint_no,
++            "guest_key": self.guest_key, "customer_ref": self.customer_ref,
++            "table_id": self.table_id, "order_id": self.order_id,
++            "item_id": self.item_id, "category": self.category,
++            "text": self.text, "wants_refund": self.wants_refund,
++            "amount": self.amount,
++            "order_snapshot_amount": self.order_snapshot_amount,
++            "method": self.method, "state": self.state,
++            "version": self.version,
++            "created_at": self.created_at.isoformat(timespec="seconds"),
++            "updated_at": self.updated_at.isoformat(timespec="seconds"),
++            "evidences": [row.to_dict() for row in self.evidences],
++            "ai_suggestion": dict(self.ai_suggestion),
++            "reviewer": self.reviewer, "approver": self.approver,
++            "reviewed_at": self.reviewed_at, "decided_at": self.decided_at,
++            "reject_reason": self.reject_reason,
++            "reject_code": self.reject_code,
++            "customer_reason": self.customer_reason,
++            "voucher_no": self.voucher_no,
++            "feedback_score": self.feedback_score,
++            "feedback_comment": self.feedback_comment,
++            "feedback_at": self.feedback_at,
++            "followup_state": self.followup_state,
++            "followup_due": self.followup_due,
++            "followup_by": self.followup_by,
++            "followup_at": self.followup_at,
++            "followup_note": self.followup_note,
++            "followup_late": self.followup_late,
++            "history": list(self.history),
++        }
++
++    @classmethod
++    def from_dict(cls, row: Mapping[str, Any]) -> "Complaint":
++        return cls(
++            id=int(row["id"]), complaint_no=str(row["complaint_no"]),
++            guest_key=str(row["guest_key"]),
++            customer_ref=str(row.get("customer_ref") or ""),
++            table_id=row.get("table_id"), order_id=row.get("order_id"),
++            item_id=row.get("item_id"), category=str(row["category"]),
++            text=str(row["text"]), wants_refund=bool(row["wants_refund"]),
++            amount=float(row.get("amount") or 0),
++            # 兼容改造前落盘的旧工单：那时没有独立快照字段，amount 本身就是快照
++            order_snapshot_amount=float(
++                row.get("order_snapshot_amount")
++                if row.get("order_snapshot_amount") is not None
++                else (row.get("amount") or 0)),
++            method=str(row.get("method") or "none"), state=str(row["state"]),
++            version=int(row.get("version") or 0),
++            created_at=datetime.fromisoformat(row["created_at"]),
++            updated_at=datetime.fromisoformat(row["updated_at"]),
++            evidences=[Evidence.from_dict(x) for x in row.get("evidences") or ()],
++            ai_suggestion=dict(row.get("ai_suggestion") or {}),
++            reviewer=str(row.get("reviewer") or ""),
++            approver=str(row.get("approver") or ""),
++            reviewed_at=str(row.get("reviewed_at") or ""),
++            decided_at=str(row.get("decided_at") or ""),
++            reject_reason=str(row.get("reject_reason") or ""),
++            reject_code=str(row.get("reject_code") or ""),
++            customer_reason=str(row.get("customer_reason") or ""),
++            voucher_no=str(row.get("voucher_no") or ""),
++            feedback_score=int(row.get("feedback_score") or 0),
++            feedback_comment=str(row.get("feedback_comment") or ""),
++            feedback_at=str(row.get("feedback_at") or ""),
++            # 兼容改造前落盘的工单：那时没有回访字段，旧低分单不当成欠回访
++            followup_state=str(row.get("followup_state") or ""),
++            followup_due=str(row.get("followup_due") or ""),
++            followup_by=str(row.get("followup_by") or ""),
++            followup_at=str(row.get("followup_at") or ""),
++            followup_note=str(row.get("followup_note") or ""),
++            # 兼容改造前落盘的工单：那时没有 late 字段
++            followup_late=bool(row.get("followup_late") or False),
++            history=[dict(x) for x in row.get("history") or ()],
++        )
++
++
++@dataclass
++class GuestProfile:
++    guest_key: str
++    tags: list[str] = field(default_factory=list)
++    openid: str | None = None          # 生产接微信登录后由服务端绑定
++    created_at: str = ""
++    portrait: str = ""
++    portrait_mode: str = ""
++    portrait_updated_at: str = ""
++
++    def to_dict(self) -> dict[str, Any]:
++        return dict(guest_key=self.guest_key, tags=list(self.tags),
++                    openid=self.openid, created_at=self.created_at,
++                    portrait=self.portrait, portrait_mode=self.portrait_mode,
++                    portrait_updated_at=self.portrait_updated_at)
++
++    @classmethod
++    def from_dict(cls, row: Mapping[str, Any]) -> "GuestProfile":
++        return cls(guest_key=str(row["guest_key"]),
++                   tags=[str(t) for t in row.get("tags") or ()],
++                   openid=row.get("openid"),
++                   created_at=str(row.get("created_at") or ""),
++                   portrait=str(row.get("portrait") or ""),
++                   portrait_mode=str(row.get("portrait_mode") or ""),
++                   portrait_updated_at=str(row.get("portrait_updated_at") or ""))
+diff --git a/src/kitchen/guest/profile_service.py b/src/kitchen/guest/profile_service.py
+new file mode 100644
+index 0000000..d5b9100
+--- /dev/null
++++ b/src/kitchen/guest/profile_service.py
+@@ -0,0 +1,119 @@
++# -*- coding: utf-8 -*-
++"""顾客档案 / 画像服务（A11 扩展模块）。
++
++职责：匿名档案绑定（标签走白名单）、订单事实聚合、画像生成与 LLM 调用审计。
++**只出统计，不出身份**——画像事实全部来自订单域的派生量，不自己存一份价格或
++姓名/手机号。写操作一律经 `save_profile()` 落 journal。
++
++本类由 `GuestService` 组合使用，与客诉 / 补偿服务共享同一实例状态。
++"""
++from __future__ import annotations
++
++import logging
++from typing import Any, Iterable
++
++from kitchen.domain import NotFoundError
++
++from .llm import TAGS, llm_run_row, run_guarded
++from .models import GuestError, GuestProfile
++from .service_base import GuestServiceBase
++
++log = logging.getLogger("kitchen.guest")
++
++
++class ProfileService(GuestServiceBase):
++    """档案与画像。挂在 `AppState.guest`，由 `GuestService` 组合。"""
++
++    # ------------------------------------------------------------ 档案 / 画像
++    def bind(self, guest_key: str, tags: Iterable[str] = ()) -> GuestProfile:
++        """开桌时绑定档案。`tags` 只收白名单（忌口/过敏标签不能让前端乱传）。"""
++        key = str(guest_key or "").strip()
++        if not key or len(key) > 64:
++            raise GuestError("guest_key 缺失或过长")
++        profile = self._profiles.get(key)
++        if profile is None:
++            profile = GuestProfile(
++                guest_key=key,
++                created_at=self.state.to_datetime().isoformat(timespec="seconds"),
++            )
++        cleaned = [t for t in {str(x).strip() for x in tags} if t in TAGS]
++        if cleaned:
++            profile.tags = sorted(set(profile.tags) | set(cleaned))
++        self.save_profile(profile)
++        return profile
++
++    def profile(self, guest_key: str) -> GuestProfile:
++        found = self._profiles.get(str(guest_key or ""))
++        if found is None:
++            raise NotFoundError("没有该顾客档案，请先开桌")
++        return found
++
++    def stats_of(self, guest_key: str) -> dict[str, Any]:
++        """从订单聚合画像事实。**只出统计，不出身份**。"""
++        orders = [o for o in self.state.orders.orders()
++                  if o.guest_key == str(guest_key)]
++        counter: dict[str, int] = {}
++        hours: list[int] = []
++        urge_total = 0
++        amount = 0.0
++        for order in orders:
++            amount += order.amount
++            if order.created_at:
++                hours.append(order.created_at.hour)
++            for item in order.items:
++                counter[item.dish_name] = counter.get(item.dish_name, 0) + item.qty
++                urge_total += item.urge_count
++        top = [name for name, _ in sorted(counter.items(),
++                                          key=lambda kv: (-kv[1], kv[0]))[:3]]
++        lunch = sum(1 for h in hours if 10 <= h < 15)
++        dinner = sum(1 for h in hours if 17 <= h < 22)
++        daypart = "午餐" if lunch > dinner else ("晚餐" if dinner > lunch else "")
++        return {
++            "order_count": len(orders), "top_dishes": top, "daypart": daypart,
++            "urge_total": urge_total,
++            "complaint_count": self._complaint_count(guest_key),
++            "total_amount": round(amount, 2),
++            "tags": list(self._profiles.get(str(guest_key), GuestProfile("")).tags),
++            "text": "",
++        }
++
++    def _complaint_count(self, guest_key: str) -> int:
++        return sum(1 for c in self._complaints.values()
++                   if c.guest_key == str(guest_key))
++
++    def portrait(self, guest_key: str, *, refresh: bool = False) -> dict[str, Any]:
++        """生成/读缓存画像。样本不足时 AI 层会明确输出「样本不足」。"""
++        profile = self.profile(guest_key)
++        stats = self.stats_of(guest_key)
++        if profile.portrait and not refresh:
++            return {"portrait": profile.portrait, "mode": profile.portrait_mode,
++                    "updated_at": profile.portrait_updated_at,
++                    "facts": stats, "cached": True}
++        result = run_guarded(self.provider, "profile", stats)
++        self._record_llm_run(result, "ok")
++        profile.portrait = result.summary
++        profile.portrait_mode = result.mode
++        profile.portrait_updated_at = self.state.to_datetime().isoformat(timespec="seconds")
++        self.save_profile(profile)
++        return {"portrait": result.summary, "mode": result.mode,
++                "updated_at": profile.portrait_updated_at,
++                "facts": stats, "cached": False,
++                "ai": result.to_dict()}
++
++    def _record_llm_run(self, result, status: str, error: str = "") -> None:
++        self._llm_runs.append({
++            **llm_run_row(result, status=status, error=error),
++            "ts": self.state.to_datetime().isoformat(timespec="seconds"),
++        })
++        if len(self._llm_runs) > 200:      # 定长，防止长跑内存无界增长
++            del self._llm_runs[:-200]
++
++    def llm_runs(self, limit: int = 50) -> list[dict[str, Any]]:
++        return list(self._llm_runs[-max(1, int(limit)):])
++
++    def profile_view(self, guest_key: str, *, refresh: bool = False) -> dict[str, Any]:
++        profile = self.profile(guest_key)
++        return {"profile": profile.to_dict(),
++                "portrait": self.portrait(guest_key, refresh=refresh),
++                "complaints": [self._view(c) for c in self.complaints_of(guest_key)],
++                "privacy_note": "本机匿名档案，仅聚合订单统计，不含姓名/手机号/openid"}
+diff --git a/src/kitchen/guest/service.py b/src/kitchen/guest/service.py
+index c149673..d060f84 100644
+--- a/src/kitchen/guest/service.py
++++ b/src/kitchen/guest/service.py
+@@ -38,481 +38,41 @@
+ 选快照而不是操作序列，是为了重放时**不重新调用 AI**（AI 结果已存进快照，
+ 重新生成既慢又可能和当时不一样）。`var_dir=None`（纯内存测试）自动跳过。
+ """
++
+ from __future__ import annotations
+ 
+ import json
+ import logging
+-import threading
+-from dataclasses import dataclass, field, replace as dc_replace
+-from datetime import datetime, timedelta
+-from pathlib import Path
+-from typing import Any, Iterable, Mapping
+-
+-from kitchen.domain import (
+-    DomainError, InvalidTransition, NotFoundError, StaleVersionError,
+-)
+-from kitchen.process.journal import append_journal
++from dataclasses import replace as dc_replace
++from datetime import datetime
++from typing import Any
++
++from kitchen.domain import InvalidTransition, NotFoundError
+ 
+-from .handler import analyze, compose_reply, urgent_actions
+ from . import compensation, followup, guard, handoff, quality
+-from .llm import (
+-    COMPENSATIONS, COMPENSATION_LABELS, TAGS, LLMProvider, RuleProvider,
+-    llm_run_row, run_guarded, sanitize_user_text,
++from .handler import analyze, compose_reply, urgent_actions
++from .llm import COMPENSATIONS, COMPENSATION_LABELS, run_guarded, sanitize_user_text
++from .models import (
++    AUTO_CLOSE_CATEGORIES, EVIDENCE_KINDS, REJECT_CODES, REJECT_SUPPLEMENT_DAYS,
++    SLA_SEC, Complaint, ComplaintState, Evidence, GuestError, GuestProfile,
++    _SUBMIT_LOCK_STRIPES,
+ )
++from .profile_service import ProfileService
+ 
+ log = logging.getLogger("kitchen.guest")
+ 
+-__all__ = ["GuestError", "ComplaintState", "Evidence", "Complaint",
+-           "GuestProfile", "GuestService", "REJECT_CODES"]
+-
+-#: 驳回原因码 → (对客说明模板, 顾客下一步该做什么)。
+-#: `{days}` 由 `REJECT_SUPPLEMENT_DAYS` 填。**内部口径一概不进模板**：
+-#: 金额上限、双人复核、审计留痕这些只写进 `reject_reason` 给管理端看。
+-REJECT_CODES: dict[str, dict[str, str]] = {
+-    "evidence_missing": {
+-        "label": "缺少证据",
+-        "customer": "这条反馈还需要一点现场凭证才能核实。麻烦您拍一张菜品或小票照片，"
+-                    "在 {days} 天内从「我的工单」补充提交，我会接着跟。",
+-        "next": "补充现场照片或小票",
+-    },
+-    "evidence_unclear": {
+-        "label": "证据无法辨认",
+-        "customer": "您上传的照片我这边看不清关键细节。方便重新拍一张吗？"
+-                    "把出问题的菜拍全，{days} 天内补上就行。",
+-        "next": "重拍清晰照片",
+-    },
+-    "amount_exceeded": {
+-        "label": "诉求金额超出本单范围",
+-        "customer": "您提的补偿金额超出了这一单的实际消费。我按本单金额重新给您申请一版方案，"
+-                    "您看是否接受；有疑问可以直接回复我。",
+-        "next": "确认按订单金额调整方案",
+-    },
+-    "duplicate": {
+-        "label": "重复提交",
+-        "customer": "这个问题您之前已经反馈过，工单还在处理中，我先不重复开单，"
+-                    "避免耽误您的时间。进度可以在「我的工单」看到。",
+-        "next": "查看已有工单进度",
+-    },
+-    "not_eligible": {
+-        "label": "不符合补偿条件",
+-        "customer": "这条反馈我们核实后，暂时不满足补偿条件。具体原因我请值班同事"
+-                    "当面跟您说明，您也可以继续回复我。",
+-        "next": "等待门店当面说明",
+-    },
+-    "other": {
+-        "label": "其他",
+-        "customer": "这条反馈需要再核实一下，我请值班同事跟进，{days} 天内给您答复。",
+-        "next": "等待门店跟进",
+-    },
+-}
+-
+-#: 驳回后允许补证的天数（对客承诺口径，不是系统硬限制）。
+-REJECT_SUPPLEMENT_DAYS = 7
+-
+-#: 客诉 SLA（真实秒，不受演示 time_scale 影响——演示加速不该让工单瞬间超时）
+-SLA_SEC = 30 * 60
+-#: 自动结案允许的分类：涉及食安/异物/服务态度一律转人工
+-AUTO_CLOSE_CATEGORIES = ("上菜慢", "温度", "其他")
+-EVIDENCE_KINDS = ("photo", "text", "order_item", "log")
+ #: 双人复核开关。默认关闭——管理员可单人核实+终审（单人直通 resolve）。
+ #: 生产场景可设 KITCHEN_DUAL_REVIEW=1 恢复「核实人≠终审人」的强约束。
+ DUAL_REVIEW = str(__import__("os").environ.get(
+     "KITCHEN_DUAL_REVIEW", "")).strip().lower() in ("1", "true", "yes", "on")
+ 
++__all__ = ["GuestError", "ComplaintState", "Evidence", "Complaint",
++           "GuestProfile", "GuestService", "REJECT_CODES"]
+ 
+-#: 客诉提交按幂等键分条串行；固定条带避免为每个事件号永久保留锁对象。
+-_SUBMIT_LOCK_STRIPES = 64
+-
+-
+-class GuestError(DomainError):
+-    """顾客服务域的可预期拒绝（400）。"""
+-
+-
+-class ComplaintState:
+-    SUBMITTED = "submitted"
+-    EVIDENCE_OK = "evidence_ok"
+-    APPROVED = "approved"
+-    REJECTED = "rejected"
+-    AUTO_CLOSED = "auto_closed"
+-    TERMINAL = frozenset({APPROVED, AUTO_CLOSED})
+-
+-
+-@dataclass
+-class Evidence:
+-    id: int
+-    kind: str
+-    content: str
+-    url: str = ""
+-    verified: bool = False
+-    verified_by: str = ""
+-    verified_at: str = ""
+-    note: str = ""
+-
+-    def to_dict(self) -> dict[str, Any]:
+-        return dict(id=self.id, kind=self.kind, content=self.content,
+-                    url=self.url, verified=self.verified,
+-                    verified_by=self.verified_by, verified_at=self.verified_at,
+-                    note=self.note)
+-
+-    @classmethod
+-    def from_dict(cls, row: Mapping[str, Any]) -> "Evidence":
+-        return cls(id=int(row["id"]), kind=str(row["kind"]),
+-                   content=str(row.get("content") or ""),
+-                   url=str(row.get("url") or ""),
+-                   verified=bool(row.get("verified")),
+-                   verified_by=str(row.get("verified_by") or ""),
+-                   verified_at=str(row.get("verified_at") or ""),
+-                   note=str(row.get("note") or ""))
+-
+-
+-@dataclass
+-class Complaint:
+-    id: int
+-    complaint_no: str
+-    guest_key: str
+-    customer_ref: str
+-    table_id: int | None
+-    order_id: int | None
+-    item_id: int | None
+-    category: str
+-    text: str
+-    wants_refund: bool
+-    amount: float
+-    #: 下单时的订单/子项价格快照，随工单一起落盘。资金护栏以此为准，
+-    #: 绝不读运行时 OrderService——订单只写库、启动不回读，服务重启后查不到，
+-    #: 旧实现把「查不到」兜底成 cap=0，导致每笔带补偿的工单都被判「超额」。
+-    order_snapshot_amount: float
+-    method: str
+-    state: str
+-    version: int
+-    created_at: datetime
+-    updated_at: datetime
+-    evidences: list[Evidence] = field(default_factory=list)
+-    ai_suggestion: dict[str, Any] = field(default_factory=dict)
+-    reviewer: str = ""
+-    approver: str = ""
+-    reviewed_at: str = ""
+-    decided_at: str = ""
+-    reject_reason: str = ""
+-    #: 驳回原因码（见 `REJECT_CODES`），用于对客话术与统计，不直接给顾客看。
+-    reject_code: str = ""
+-    #: 对客可见的驳回说明。**内部口径（金额上限/双人复核/审计）绝不出现在这里。**
+-    customer_reason: str = ""
+-    voucher_no: str = ""
+-    #: 结案回访（CSAT）：score 1–5，0 表示未评价。一单只评一次。
+-    feedback_score: int = 0
+-    feedback_comment: str = ""
+-    feedback_at: str = ""
+-    #: 低分当日回访闭环：1–2 分自动建 pending 任务，店长/经理记 who/when/note 后 done。
+-    #: 空串表示无需回访（高分或未评），`pending`/`done` 见 followup.FOLLOWUP_STATES。
+-    followup_state: str = ""
+-    followup_due: str = ""          # 当日 23:59:59 截止（ISO 秒串）
+-    followup_by: str = ""
+-    followup_at: str = ""
+-    followup_note: str = ""
+-    #: 超时后才完成的回访。S-2：late 此前只进 history/事件/审计，
+-    #: 看板看不到「补做」的比例，故落库为字段供及时率口径统计。
+-    followup_late: bool = False
+-    history: list[dict[str, Any]] = field(default_factory=list)
+-
+-    @property
+-    def terminal(self) -> bool:
+-        return self.state in ComplaintState.TERMINAL
+-
+-    @property
+-    def verified_count(self) -> int:
+-        return sum(1 for row in self.evidences if row.verified)
+-
+-    def to_dict(self) -> dict[str, Any]:
+-        return {
+-            "id": self.id, "complaint_no": self.complaint_no,
+-            "guest_key": self.guest_key, "customer_ref": self.customer_ref,
+-            "table_id": self.table_id, "order_id": self.order_id,
+-            "item_id": self.item_id, "category": self.category,
+-            "text": self.text, "wants_refund": self.wants_refund,
+-            "amount": self.amount,
+-            "order_snapshot_amount": self.order_snapshot_amount,
+-            "method": self.method, "state": self.state,
+-            "version": self.version,
+-            "created_at": self.created_at.isoformat(timespec="seconds"),
+-            "updated_at": self.updated_at.isoformat(timespec="seconds"),
+-            "evidences": [row.to_dict() for row in self.evidences],
+-            "ai_suggestion": dict(self.ai_suggestion),
+-            "reviewer": self.reviewer, "approver": self.approver,
+-            "reviewed_at": self.reviewed_at, "decided_at": self.decided_at,
+-            "reject_reason": self.reject_reason,
+-            "reject_code": self.reject_code,
+-            "customer_reason": self.customer_reason,
+-            "voucher_no": self.voucher_no,
+-            "feedback_score": self.feedback_score,
+-            "feedback_comment": self.feedback_comment,
+-            "feedback_at": self.feedback_at,
+-            "followup_state": self.followup_state,
+-            "followup_due": self.followup_due,
+-            "followup_by": self.followup_by,
+-            "followup_at": self.followup_at,
+-            "followup_note": self.followup_note,
+-            "followup_late": self.followup_late,
+-            "history": list(self.history),
+-        }
+-
+-    @classmethod
+-    def from_dict(cls, row: Mapping[str, Any]) -> "Complaint":
+-        return cls(
+-            id=int(row["id"]), complaint_no=str(row["complaint_no"]),
+-            guest_key=str(row["guest_key"]),
+-            customer_ref=str(row.get("customer_ref") or ""),
+-            table_id=row.get("table_id"), order_id=row.get("order_id"),
+-            item_id=row.get("item_id"), category=str(row["category"]),
+-            text=str(row["text"]), wants_refund=bool(row["wants_refund"]),
+-            amount=float(row.get("amount") or 0),
+-            # 兼容改造前落盘的旧工单：那时没有独立快照字段，amount 本身就是快照
+-            order_snapshot_amount=float(
+-                row.get("order_snapshot_amount")
+-                if row.get("order_snapshot_amount") is not None
+-                else (row.get("amount") or 0)),
+-            method=str(row.get("method") or "none"), state=str(row["state"]),
+-            version=int(row.get("version") or 0),
+-            created_at=datetime.fromisoformat(row["created_at"]),
+-            updated_at=datetime.fromisoformat(row["updated_at"]),
+-            evidences=[Evidence.from_dict(x) for x in row.get("evidences") or ()],
+-            ai_suggestion=dict(row.get("ai_suggestion") or {}),
+-            reviewer=str(row.get("reviewer") or ""),
+-            approver=str(row.get("approver") or ""),
+-            reviewed_at=str(row.get("reviewed_at") or ""),
+-            decided_at=str(row.get("decided_at") or ""),
+-            reject_reason=str(row.get("reject_reason") or ""),
+-            reject_code=str(row.get("reject_code") or ""),
+-            customer_reason=str(row.get("customer_reason") or ""),
+-            voucher_no=str(row.get("voucher_no") or ""),
+-            feedback_score=int(row.get("feedback_score") or 0),
+-            feedback_comment=str(row.get("feedback_comment") or ""),
+-            feedback_at=str(row.get("feedback_at") or ""),
+-            # 兼容改造前落盘的工单：那时没有回访字段，旧低分单不当成欠回访
+-            followup_state=str(row.get("followup_state") or ""),
+-            followup_due=str(row.get("followup_due") or ""),
+-            followup_by=str(row.get("followup_by") or ""),
+-            followup_at=str(row.get("followup_at") or ""),
+-            followup_note=str(row.get("followup_note") or ""),
+-            # 兼容改造前落盘的工单：那时没有 late 字段
+-            followup_late=bool(row.get("followup_late") or False),
+-            history=[dict(x) for x in row.get("history") or ()],
+-        )
+-
+-
+-@dataclass
+-class GuestProfile:
+-    guest_key: str
+-    tags: list[str] = field(default_factory=list)
+-    openid: str | None = None          # 生产接微信登录后由服务端绑定
+-    created_at: str = ""
+-    portrait: str = ""
+-    portrait_mode: str = ""
+-    portrait_updated_at: str = ""
+-
+-    def to_dict(self) -> dict[str, Any]:
+-        return dict(guest_key=self.guest_key, tags=list(self.tags),
+-                    openid=self.openid, created_at=self.created_at,
+-                    portrait=self.portrait, portrait_mode=self.portrait_mode,
+-                    portrait_updated_at=self.portrait_updated_at)
+-
+-    @classmethod
+-    def from_dict(cls, row: Mapping[str, Any]) -> "GuestProfile":
+-        return cls(guest_key=str(row["guest_key"]),
+-                   tags=[str(t) for t in row.get("tags") or ()],
+-                   openid=row.get("openid"),
+-                   created_at=str(row.get("created_at") or ""),
+-                   portrait=str(row.get("portrait") or ""),
+-                   portrait_mode=str(row.get("portrait_mode") or ""),
+-                   portrait_updated_at=str(row.get("portrait_updated_at") or ""))
+-
+-
+-class GuestService:
+-    """挂在 `AppState.guest`，单实例。所有写操作都过 `_persist()`。"""
+-
+-    def __init__(self, state, *, provider: LLMProvider | None = None,
+-                 journal_path: Path | None = None) -> None:
+-        self.state = state
+-        self.provider: LLMProvider = provider or RuleProvider()
+-        self._journal_path = journal_path
+-        self._profiles: dict[str, GuestProfile] = {}
+-        self._complaints: dict[int, Complaint] = {}
+-        self._llm_runs: list[dict[str, Any]] = []
+-        self._next_id = 1
+-        self._next_evidence = 1
+-        # (guest_key, client_event_id) → (请求快照, 原始响应)，随工单 journal 重放。
+-        self._idem: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+-        # 锁覆盖缓存 claim → AI/动作 → ID 分配 → journal/事件/审计 → 写回缓存。
+-        self._submit_locks = tuple(threading.Lock()
+-                                   for _ in range(_SUBMIT_LOCK_STRIPES))
+-        self._applied, self._skipped = self._replay()
+-        # 对话式客服引擎：能直接办的（催菜/查单/问菜单）当场办，真投诉才建单
+-        from .chat import ChatService
+-        self.chat = ChatService(self)
+-
+-    # ------------------------------------------------------------ 持久化
+-    def _persist(self, op: str, data: dict[str, Any]) -> bool:
+-        ok = append_journal(self._journal_path, {"op": op, "data": data})
+-        if not ok:
+-            log.warning("guest journal 写入失败：%s（内存态已生效）", op)
+-        return ok
+-
+-    def save_profile(self, profile: GuestProfile) -> None:
+-        self._profiles[profile.guest_key] = profile
+-        self._persist("profile", profile.to_dict())
+-
+-    def save_complaint(self, complaint: Complaint, *,
+-                        client_event_id: str = "",
+-                        request_snapshot: str = "",
+-                        submit_payload: dict[str, Any] | None = None) -> None:
+-        self._complaints[complaint.id] = complaint
+-        row = complaint.to_dict()
+-        # 幂等元数据与工单同条落盘，避免“工单已恢复但事件号丢失”的半持久化。
+-        if client_event_id:
+-            row.update(client_event_id=client_event_id,
+-                       request_snapshot=request_snapshot,
+-                       submit_payload=dict(submit_payload or {}))
+-        self._persist("complaint", row)
+-
+-    def _replay(self) -> tuple[int, int]:
+-        """整单快照按序覆盖：后写覆盖先写，天然幂等，不重放 AI 调用。"""
+-        if self._journal_path is None or not self._journal_path.exists():
+-            return (0, 0)
+-        applied = skipped = 0
+-        by_no: dict[str, dict[str, Any]] = {}
+-        profiles: dict[str, dict[str, Any]] = {}
+-        idem_rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+-        for line in self._journal_path.read_text(encoding="utf-8").splitlines():
+-            if not line.strip():
+-                continue
+-            try:
+-                record = json.loads(line)
+-                op, data = record.get("op"), record.get("data")
+-                if not isinstance(data, dict):
+-                    raise ValueError("data 不是对象")
+-                if op == "complaint":
+-                    by_no[str(data["complaint_no"])] = data
+-                    event_id = str(data.get("client_event_id") or "").strip()
+-                    request_snapshot = data.get("request_snapshot")
+-                    submit_payload = data.get("submit_payload")
+-                    if (event_id and isinstance(request_snapshot, str)
+-                            and isinstance(submit_payload, dict)):
+-                        idem_rows[(str(data["guest_key"]), event_id)] = (
+-                            request_snapshot, dict(submit_payload))
+-                elif op == "profile":
+-                    profiles[str(data["guest_key"])] = data
+-                else:
+-                    raise ValueError(f"未知 op {op}")
+-                applied += 1
+-            except (ValueError, KeyError, TypeError, OSError):
+-                skipped += 1
+-        for key, row in profiles.items():
+-            try:
+-                self._profiles[key] = GuestProfile.from_dict(row)
+-            except (ValueError, KeyError, TypeError):
+-                skipped += 1
+-        for row in by_no.values():
+-            try:
+-                item = Complaint.from_dict(row)
+-                self._complaints[item.id] = item
+-                self._next_id = max(self._next_id, item.id + 1)
+-                for ev in item.evidences:
+-                    self._next_evidence = max(self._next_evidence, ev.id + 1)
+-            except (ValueError, KeyError, TypeError):
+-                skipped += 1
+-        self._idem.update(idem_rows)
+-        return (applied, skipped)
+-
+-    @property
+-    def journal_stats(self) -> dict[str, int]:
+-        return {"applied": self._applied, "skipped": self._skipped}
+-
+-    # ------------------------------------------------------------ 档案 / 画像
+-    def bind(self, guest_key: str, tags: Iterable[str] = ()) -> GuestProfile:
+-        """开桌时绑定档案。`tags` 只收白名单（忌口/过敏标签不能让前端乱传）。"""
+-        key = str(guest_key or "").strip()
+-        if not key or len(key) > 64:
+-            raise GuestError("guest_key 缺失或过长")
+-        profile = self._profiles.get(key)
+-        if profile is None:
+-            profile = GuestProfile(
+-                guest_key=key,
+-                created_at=self.state.to_datetime().isoformat(timespec="seconds"),
+-            )
+-        cleaned = [t for t in {str(x).strip() for x in tags} if t in TAGS]
+-        if cleaned:
+-            profile.tags = sorted(set(profile.tags) | set(cleaned))
+-        self.save_profile(profile)
+-        return profile
+-
+-    def profile(self, guest_key: str) -> GuestProfile:
+-        found = self._profiles.get(str(guest_key or ""))
+-        if found is None:
+-            raise NotFoundError("没有该顾客档案，请先开桌")
+-        return found
+-
+-    def stats_of(self, guest_key: str) -> dict[str, Any]:
+-        """从订单聚合画像事实。**只出统计，不出身份**。"""
+-        orders = [o for o in self.state.orders.orders()
+-                  if o.guest_key == str(guest_key)]
+-        counter: dict[str, int] = {}
+-        hours: list[int] = []
+-        urge_total = 0
+-        amount = 0.0
+-        for order in orders:
+-            amount += order.amount
+-            if order.created_at:
+-                hours.append(order.created_at.hour)
+-            for item in order.items:
+-                counter[item.dish_name] = counter.get(item.dish_name, 0) + item.qty
+-                urge_total += item.urge_count
+-        top = [name for name, _ in sorted(counter.items(),
+-                                          key=lambda kv: (-kv[1], kv[0]))[:3]]
+-        lunch = sum(1 for h in hours if 10 <= h < 15)
+-        dinner = sum(1 for h in hours if 17 <= h < 22)
+-        daypart = "午餐" if lunch > dinner else ("晚餐" if dinner > lunch else "")
+-        return {
+-            "order_count": len(orders), "top_dishes": top, "daypart": daypart,
+-            "urge_total": urge_total,
+-            "complaint_count": self._complaint_count(guest_key),
+-            "total_amount": round(amount, 2),
+-            "tags": list(self._profiles.get(str(guest_key), GuestProfile("")).tags),
+-            "text": "",
+-        }
+ 
+-    def _complaint_count(self, guest_key: str) -> int:
+-        return sum(1 for c in self._complaints.values()
+-                   if c.guest_key == str(guest_key))
+-
+-    def portrait(self, guest_key: str, *, refresh: bool = False) -> dict[str, Any]:
+-        """生成/读缓存画像。样本不足时 AI 层会明确输出「样本不足」。"""
+-        profile = self.profile(guest_key)
+-        stats = self.stats_of(guest_key)
+-        if profile.portrait and not refresh:
+-            return {"portrait": profile.portrait, "mode": profile.portrait_mode,
+-                    "updated_at": profile.portrait_updated_at,
+-                    "facts": stats, "cached": True}
+-        result = run_guarded(self.provider, "profile", stats)
+-        self._record_llm_run(result, "ok")
+-        profile.portrait = result.summary
+-        profile.portrait_mode = result.mode
+-        profile.portrait_updated_at = self.state.to_datetime().isoformat(timespec="seconds")
+-        self.save_profile(profile)
+-        return {"portrait": result.summary, "mode": result.mode,
+-                "updated_at": profile.portrait_updated_at,
+-                "facts": stats, "cached": False,
+-                "ai": result.to_dict()}
+-
+-    def _record_llm_run(self, result, status: str, error: str = "") -> None:
+-        self._llm_runs.append({
+-            **llm_run_row(result, status=status, error=error),
+-            "ts": self.state.to_datetime().isoformat(timespec="seconds"),
+-        })
+-        if len(self._llm_runs) > 200:      # 定长，防止长跑内存无界增长
+-            del self._llm_runs[:-200]
++class GuestService(ProfileService):
++    """顾客域门面（阶段一：档案/画像已拆出为 `ProfileService`）。"""
+ 
+-    def llm_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+-        return list(self._llm_runs[-max(1, int(limit)):])
+ 
+     # ------------------------------------------------------------ 读
+     def complaint(self, complaint_id: int) -> Complaint:
+@@ -884,22 +444,6 @@ class GuestService:
+             })
+         return actions
+ 
+-    # ------------------------------------------------------------ 写：审批
+-    def _guard_version(self, complaint: Complaint,
+-                       expected_version: int | None) -> None:
+-        if expected_version is not None and int(expected_version) != complaint.version:
+-            raise StaleVersionError(
+-                f"客诉 {complaint.complaint_no} 已被修改（本地 v{expected_version}，"
+-                f"当前 v{complaint.version}），请刷新后重试")
+-
+-    def _record(self, complaint: Complaint, action: str, *, actor: str,
+-                detail: dict[str, Any] | None = None) -> None:
+-        complaint.history.append({
+-            "action": action, "actor": actor, "version": complaint.version,
+-            "time": self.state.to_datetime().isoformat(timespec="seconds"),
+-            "state": complaint.state, **(detail or {}),
+-        })
+-
+     def review_evidence(self, complaint_id: int, *, actor: str,
+                         evidence_ids: list[Any],
+                         expected_version: int | None = None,
+@@ -1524,10 +1068,3 @@ class GuestService:
+         return {"total": len(rows), "pending": self.pending_count,
+                 "overdue": self.overdue(),
+                 "complaints": [self._view(c) for c in rows]}
+-
+-    def profile_view(self, guest_key: str, *, refresh: bool = False) -> dict[str, Any]:
+-        profile = self.profile(guest_key)
+-        return {"profile": profile.to_dict(),
+-                "portrait": self.portrait(guest_key, refresh=refresh),
+-                "complaints": [self._view(c) for c in self.complaints_of(guest_key)],
+-                "privacy_note": "本机匿名档案，仅聚合订单统计，不含姓名/手机号/openid"}
+diff --git a/src/kitchen/guest/service_base.py b/src/kitchen/guest/service_base.py
+new file mode 100644
+index 0000000..e05bd24
+--- /dev/null
++++ b/src/kitchen/guest/service_base.py
+@@ -0,0 +1,139 @@
++# -*- coding: utf-8 -*-
++"""三个顾客服务的共享底座：状态持有、journal 持久化/重放、乐观锁与轨迹。
++
++**组合方式**：`GuestService`（`guest/service.py`）同时继承档案 / 客诉 / 补偿三个
++服务，三者共用同一个实例与同一份内存态（`_profiles` / `_complaints` / `_idem`），
++所以服务之间可以直接 `self.xxx()` 互调。**不要单独实例化某一个服务**：它拿不到
++兄弟服务的方法，跨域调用会在运行时 AttributeError。
++"""
++from __future__ import annotations
++
++import json
++import logging
++import threading
++from pathlib import Path
++from typing import Any
++
++from kitchen.domain import StaleVersionError
++from kitchen.process.journal import append_journal
++
++from .llm import LLMProvider
++from .models import _SUBMIT_LOCK_STRIPES, Complaint, GuestProfile
++
++log = logging.getLogger("kitchen.guest")
++
++
++class GuestServiceBase:
++    """挂在 `AppState.guest`，单实例。所有写操作都过 `_persist()`。"""
++
++    def __init__(self, state, *, provider: LLMProvider | None = None,
++                 journal_path: Path | None = None) -> None:
++        self.state = state
++        self.provider: LLMProvider = provider or RuleProvider()
++        self._journal_path = journal_path
++        self._profiles: dict[str, GuestProfile] = {}
++        self._complaints: dict[int, Complaint] = {}
++        self._llm_runs: list[dict[str, Any]] = []
++        self._next_id = 1
++        self._next_evidence = 1
++        # (guest_key, client_event_id) → (请求快照, 原始响应)，随工单 journal 重放。
++        self._idem: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
++        # 锁覆盖缓存 claim → AI/动作 → ID 分配 → journal/事件/审计 → 写回缓存。
++        self._submit_locks = tuple(threading.Lock()
++                                   for _ in range(_SUBMIT_LOCK_STRIPES))
++        self._applied, self._skipped = self._replay()
++        # 对话式客服引擎：能直接办的（催菜/查单/问菜单）当场办，真投诉才建单
++        from .chat import ChatService
++        self.chat = ChatService(self)
++
++    # ------------------------------------------------------------ 持久化
++    def _persist(self, op: str, data: dict[str, Any]) -> bool:
++        ok = append_journal(self._journal_path, {"op": op, "data": data})
++        if not ok:
++            log.warning("guest journal 写入失败：%s（内存态已生效）", op)
++        return ok
++
++    def save_profile(self, profile: GuestProfile) -> None:
++        self._profiles[profile.guest_key] = profile
++        self._persist("profile", profile.to_dict())
++
++    def save_complaint(self, complaint: Complaint, *,
++                        client_event_id: str = "",
++                        request_snapshot: str = "",
++                        submit_payload: dict[str, Any] | None = None) -> None:
++        self._complaints[complaint.id] = complaint
++        row = complaint.to_dict()
++        # 幂等元数据与工单同条落盘，避免“工单已恢复但事件号丢失”的半持久化。
++        if client_event_id:
++            row.update(client_event_id=client_event_id,
++                       request_snapshot=request_snapshot,
++                       submit_payload=dict(submit_payload or {}))
++        self._persist("complaint", row)
++
++    def _replay(self) -> tuple[int, int]:
++        """整单快照按序覆盖：后写覆盖先写，天然幂等，不重放 AI 调用。"""
++        if self._journal_path is None or not self._journal_path.exists():
++            return (0, 0)
++        applied = skipped = 0
++        by_no: dict[str, dict[str, Any]] = {}
++        profiles: dict[str, dict[str, Any]] = {}
++        idem_rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
++        for line in self._journal_path.read_text(encoding="utf-8").splitlines():
++            if not line.strip():
++                continue
++            try:
++                record = json.loads(line)
++                op, data = record.get("op"), record.get("data")
++                if not isinstance(data, dict):
++                    raise ValueError("data 不是对象")
++                if op == "complaint":
++                    by_no[str(data["complaint_no"])] = data
++                    event_id = str(data.get("client_event_id") or "").strip()
++                    request_snapshot = data.get("request_snapshot")
++                    submit_payload = data.get("submit_payload")
++                    if (event_id and isinstance(request_snapshot, str)
++                            and isinstance(submit_payload, dict)):
++                        idem_rows[(str(data["guest_key"]), event_id)] = (
++                            request_snapshot, dict(submit_payload))
++                elif op == "profile":
++                    profiles[str(data["guest_key"])] = data
++                else:
++                    raise ValueError(f"未知 op {op}")
++                applied += 1
++            except (ValueError, KeyError, TypeError, OSError):
++                skipped += 1
++        for key, row in profiles.items():
++            try:
++                self._profiles[key] = GuestProfile.from_dict(row)
++            except (ValueError, KeyError, TypeError):
++                skipped += 1
++        for row in by_no.values():
++            try:
++                item = Complaint.from_dict(row)
++                self._complaints[item.id] = item
++                self._next_id = max(self._next_id, item.id + 1)
++                for ev in item.evidences:
++                    self._next_evidence = max(self._next_evidence, ev.id + 1)
++            except (ValueError, KeyError, TypeError):
++                skipped += 1
++        self._idem.update(idem_rows)
++        return (applied, skipped)
++
++    @property
++    def journal_stats(self) -> dict[str, int]:
++        return {"applied": self._applied, "skipped": self._skipped}
++
++    def _guard_version(self, complaint: Complaint,
++                       expected_version: int | None) -> None:
++        if expected_version is not None and int(expected_version) != complaint.version:
++            raise StaleVersionError(
++                f"客诉 {complaint.complaint_no} 已被修改（本地 v{expected_version}，"
++                f"当前 v{complaint.version}），请刷新后重试")
++
++    def _record(self, complaint: Complaint, action: str, *, actor: str,
++                detail: dict[str, Any] | None = None) -> None:
++        complaint.history.append({
++            "action": action, "actor": actor, "version": complaint.version,
++            "time": self.state.to_datetime().isoformat(timespec="seconds"),
++            "state": complaint.state, **(detail or {}),
++        })
+-- 
+2.47.3
+

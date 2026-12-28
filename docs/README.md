@@ -19,7 +19,7 @@
 
 | 文件 | 回答什么问题 | 代码落点 |
 |---|---|---|
-| [`07_管理端Web与接口契约.md`](07_管理端Web与接口契约.md) | 管理端 12 个业务页（另登录页）的数据来源、写接口契约、断网降级标记 | `src/kitchen/api/` + `web/` |
+| [`07_管理端Web与接口契约.md`](07_管理端Web与接口契约.md) | 管理端 13 个业务页（另登录页）的数据来源、写接口契约、断网降级标记 | `src/kitchen/api/` + `web/` |
 | [`08_后厨TFT终端设计.md`](08_后厨TFT终端设计.md) | 终端九段全链路（上线→新单→刷卡→工序→断网→恢复→出餐） | `src/kitchen/tft/` |
 | [`09_顾客端小程序设计.md`](09_顾客端小程序设计.md) | 顾客端 9 页、17 条顾客通道、令牌摘要持久化边界、轮询口径与未发布状态 | `miniapp/` |
 | [`10_顾客画像与AI客服扩展设计.md`](10_顾客画像与AI客服扩展设计.md) | 意图分流、能办事就不建工单、补偿审批的双人复核 | `src/kitchen/guest/` |
@@ -28,7 +28,7 @@
 | [`13_多融合AI中枢设计.md`](13_多融合AI中枢设计.md) | 八场景共用 provider + 护栏 + 审计；T1 核验建单可撤回、T2 双确认与目标域权限执行、T3 不可达；页面配置后 preflight 成功才在线，当前 `OFFLINE_RULE` | `src/kitchen/ai/` |
 | [`14_菜单视觉与门店物料设计.md`](14_菜单视觉与门店物料设计.md) | 菜单首屏层级、主推位口径、菜品图与物料资产（提示词/换配/包体预算）、图片规范自定口径 | `miniapp/pages/menu/` + `tools/menu_assets.py` |
 | [`功能证据矩阵.md`](功能证据矩阵.md) / [`requirements.json`](requirements.json) | 17 条功能的证据类型、AI 融合槽位、规模数字单一数据源 | 人读表 + 机器源 |
-| [`vision_model_metrics.json`](vision_model_metrics.json) | YOLO 指标唯一数据源；当前 kitchen-v1 回退，旧 v4 已撤销、clean v4 未达标，OV3660 真机未验证 | 答辩 + 论文图表；`tools/vision_model_report.py` 生成报告 |
+| [`vision_model_metrics.json`](vision_model_metrics.json) | YOLO 指标唯一数据源；当前 kitchen-v1 + phone_aux，旧 v4 已撤销、clean v4 未达标且不再重训，OV3660 真机未验证 | 答辩 + 论文图表；`tools/vision_model_report.py` 生成报告 |
 | [`术语与边界.md`](术语与边界.md) | "state 五义"、两条时间轴、AI 护栏、交付口径的用词约定 | 新人 + 答辩 |
 
 > 10–13 是**扩展演示模块**，不计入申报方案的 17 条主线功能；各自独立成域，

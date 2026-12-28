@@ -11,8 +11,10 @@
   "tables": 52,
   "runtime_write_tables": 27,
   "cloud_nonempty_tables": 21,
-  "pytest_cases": 3011,
-  "npm_unit_cases": 19,
+  "pytest_cases": 3061,
+  "pytest_passed": 2965,
+  "pytest_skipped": 96,
+  "npm_unit_cases": 36,
   "cloud_selfcheck": "10/10",
   "miniapp_readonly": "16/16",
   "miniapp_write": "24/24"
@@ -23,7 +25,7 @@
   "claim_guard_history_fix_commits": 60,
   "claim_guard_history_active_locks": 55,
   "claim_guard_history_retired": 5,
-  "claim_guard_skip_whitelist_sites": 23,
+  "claim_guard_skip_whitelist_sites": 24,
   "claim_guard_skip_runtime_baseline": 63
  },
  "extension_route_breakdown": {

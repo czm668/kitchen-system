@@ -1,0 +1,526 @@
+From ad52025a2ceafbb8034ea8282eb4c586bb69b04f Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:05:30 +0800
+Subject: [PATCH 23/32] =?UTF-8?q?refactor(2.15):=20=E9=87=87=E9=9B=86?=
+ =?UTF-8?q?=E5=BE=AA=E7=8E=AF=E6=90=AC=E5=88=B0=20tick=5Floop=EF=BC=8Cstar?=
+ =?UTF-8?q?t/stop/tick=20=E5=8F=98=E7=BA=AF=E8=BD=AC=E5=8F=91?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 api/tick_loop.py：后台采样线程（含首帧延迟与真机模式心跳）、
+  tick 单帧推进、事件收集、降级工单 30 tick 节流、数据源开关
+- 逐行照搬，仅 self → 显式 state；tick 仍不碰网络、线程名 kitchen-tick 不变
+- AppState.start/stop/_loop/_heartbeat/tick/_collect/_sync_degrade_ticket/
+  demo_sampling_enabled/set_demo_sampling 保留同名转发（property 保持 property）
+- state.py 1363 → 1192 行；README 规模同步为 146 文件 / 46,525 行
+---
+ README.md                    |   2 +-
+ src/kitchen/api/state.py     | 193 ++-------------------------
+ src/kitchen/api/tick_loop.py | 252 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 264 insertions(+), 183 deletions(-)
+ create mode 100644 src/kitchen/api/tick_loop.py
+
+diff --git a/README.md b/README.md
+index 73308bd..a38e724 100644
+--- a/README.md
++++ b/README.md
+@@ -68,7 +68,7 @@ flowchart TB
+ 
+ | 维度 | 数字 |
+ |---|---|
+-| 领域代码 | 145 个文件 / 46,444 行 Python（运行时零第三方依赖） |
++| 领域代码 | 146 个文件 / 46,525 行 Python（运行时零第三方依赖） |
+ | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
+ | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
+ | 测试 | 3041 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+diff --git a/src/kitchen/api/state.py b/src/kitchen/api/state.py
+index db27da2..96f76de 100644
+--- a/src/kitchen/api/state.py
++++ b/src/kitchen/api/state.py
+@@ -71,7 +71,7 @@ from .assembly import (
+     assemble_safety_chain,
+     assemble_scheduler,
+ )
+-from . import vision_state
++from . import tick_loop, vision_state
+ from .overview import (
+     build_overview,
+     degrade_report,
+@@ -424,205 +424,34 @@ class AppState:
+         }
+ 
+     # ---------------------------------------------------------------- 循环
++    # 采集循环的实现已搬到 `api/tick_loop.py`（阶段 2）；签名与线程语义不变。
+     def start(self) -> None:
+-        """起后台采样线程。**幂等**：重复调用不会起第二个线程。"""
+-        if self._thread is not None and self._thread.is_alive():
+-            return
+-        self._stop.clear()
+-        self._thread = threading.Thread(
+-            target=self._loop, name="kitchen-tick", daemon=True
+-        )
+-        self._thread.start()
+-        if self.scheduler is not None:
+-            self.scheduler.start()
+-        if self.audit_anchor is not None:
+-            self.audit_anchor.start()
++        return tick_loop.start_sampling(self)
+ 
+     def stop(self, *, timeout: float = 3.0) -> None:
+-        self._stop.set()
+-        thread = self._thread
+-        self._thread = None
+-        if thread is not None and thread.is_alive():
+-            thread.join(timeout=timeout)
+-        if self.scheduler is not None:
+-            self.scheduler.stop()
+-            self.scheduler = None
+-        if self.audit_anchor is not None:
+-            self.audit_anchor.stop(timeout=timeout)
+-        with self.orders.state_lock, self._runtime_lock:
+-            self._runtime_stopped = True
+-            timer = self._runtime_timer
+-            self._runtime_timer = None
+-            if timer is not None:
+-                timer.cancel()
+-            try:
+-                self._flush_runtime_locked()
+-            except Exception:
+-                log.exception("停止时运行态刷盘失败")
+-        if self.recorder is not None:
+-            self.recorder.close()
+-            self.recorder = None
++        return tick_loop.stop_sampling(self, timeout=timeout)
+ 
+     def _loop(self) -> None:
+-        # 先等一个间隔再采第一帧：接真 broker 时 tick_interval 被推到 3600s
+-        # 以关闭假采样，但原实现第一帧立即执行——启动瞬间就会打一帧
+-        # demo 剧情帧进真机帧流（2026-12-05 实测：剧情帧 gas_level=0.78 →
+-        # 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦）。演示模式
+-        # 只晚一个间隔（默认 1s）出第一帧，无感知差异。
+-        self._stop.wait(max(0.05, min(float(self.config.tick_interval), 5.0)))
+-        while not self._stop.is_set():
+-            started = time.monotonic()
+-            # 每轮重读间隔：数据源开关（/api/demo/sampling）允许运行时在
+-            # 真机帧模式（3600s ≈ 不触发）与仿真演示模式（1s）之间切换
+-            interval = max(0.05, float(self.config.tick_interval))
+-            try:
+-                if interval >= 3600.0:
+-                    # 真机模式：tick_interval 是「关闭假采样」的哨兵值。此时
+-                    # 仍要按真实秒推健康监测，否则链路整体断开时心跳窗口永不
+-                    # 触发、看板长期 online=true；同时**不再造 demo 帧**（旧实现
+-                    # 满 3600s 会注入一帧剧情帧污染真机帧流）。
+-                    self._heartbeat()
+-                    interval = 5.0
+-                else:
+-                    self.tick()
+-            except Exception:  # noqa: BLE001 - 线程里抛异常会静默死掉，必须兜住
+-                log.exception("采样线程异常（继续下一帧）")
+-            spent = time.monotonic() - started
+-            self._stop.wait(max(0.0, interval - spent))
++        return tick_loop.loop(self)
+ 
+     def _heartbeat(self) -> None:
+-        """真机模式心跳：不造帧、不推遥测，只让传感器掉线判定按真实秒推进。
+-
+-        只调 `health.observe({})`——它内部 `_check_lost` 会对「曾上报过、
+-        现在超过心跳阈值无读数」的指标自动开工单（工单不自动关，待人工确认）。
+-        新出现的故障发一条 `fault-escalate` 事件供前端实时展示。
+-        """
+-        health = self.offline.health
+-        if health is None:
+-            return
+-        moment = self.monotonic()
+-        for fault in health.observe({}, now=moment):
+-            self._emit("fault-escalate", fault.to_payload())
++        return tick_loop.heartbeat(self)
+ 
+     @property
+     def demo_sampling_enabled(self) -> bool:
+-        """内置仿真采样是否在跑（真机模式把 tick_interval 推到 3600s ≈ 不触发）。"""
+-        return float(self.config.tick_interval) < 3600.0
++        return tick_loop.demo_sampling_enabled(self)
+ 
+     def set_demo_sampling(self, enabled: bool) -> dict[str, Any]:
+-        """运行时切换内置仿真采样（页面数据源开关）。
+-
+-        - 开（sim）：没有真机帧时自动补仿真基线帧，纯仿真演示用；
+-        - 关（mqtt）：不再补仿真帧，页面只显示设备实际上报的字段，防污染数据。
+-
+-        与 MQTT 网关无关：真机帧到达时网关直接调 `tick(metrics=frame)`，
+-        本开关只控制「没帧时是否自动造帧」。
+-        """
+-        with self._lock:
+-            self.config.tick_interval = 1.0 if enabled else 3600.0
+-            return {
+-                "tick_interval": float(self.config.tick_interval),
+-                "mode": "sim" if enabled else "mqtt",
+-            }
++        return tick_loop.set_demo_sampling(self, enabled)
+ 
+     def tick(self, metrics: Mapping[str, float] | None = None) -> StepResult:
+-        """推进一帧。`metrics` 为空时用仿真档位采样（演示/联调用的就是这条路）。
+-
+-        `moment`（单调秒）只喂仿真脚本与保护层；`wall`（业务时间）喂工单、
+-        档位表、遥测与落库。两根轴分开传，见 `offline.tick` 的说明。
+-        """
+-        with self._lock:
+-            moment = self.monotonic()
+-            wall = self.wall_epoch()
+-            frame = dict(metrics) if metrics is not None else self.demo.frame(moment)
+-            interlock_revision = self.controller.revision
+-            step = self.offline.tick(frame, now=moment, wall_epoch=wall)
+-            if self.controller.revision != interlock_revision:
+-                self._persist_runtime(sync=True)
+-            self.telemetry.push(wall, frame)
+-            if self.recorder is not None:
+-                self.recorder.record_frame(frame, datetime.fromtimestamp(wall, CST))
+-            self._ticks += 1
+-            self._last_tick_at = moment
+-            self._collect(step, frame)
+-            return step
++        return tick_loop.tick(self, metrics)
+ 
+     def _collect(self, step: StepResult, frame: Mapping[str, float]) -> None:
+-        """把一帧里的「值得推送的东西」转成事件，供 SSE 增量拉取。"""
+-        for verdict in step.verdicts:
+-            self._emit("rule", {
+-                "rule_id": verdict.rule_id, "metric": verdict.metric,
+-                "event": verdict.event, "level": verdict.level,
+-                "message": verdict.message, "actions": list(verdict.actions),
+-            })
+-        for verdict in step.guard_verdicts:
+-            self._emit("guard", {
+-                "rule_id": verdict.rule_id, "event": verdict.event,
+-                "metric": verdict.metric, "value": verdict.value,
+-                "raw": verdict.raw, "level": verdict.level,
+-                "message": verdict.message, "actions": list(verdict.actions),
+-            })
+-        # 规则告警工单（P1-1）：`ticket` 只在 fired/latched 时非空；released
+-        # 只代表回到正常，**不自动关单**——整改是否完成要人来复核，见
+-        # `resilience/rule_tickets.py` 的两条红线。
+-        for verdict in (*step.verdicts, *step.guard_verdicts):
+-            if verdict.ticket:
+-                self.rule_tickets.open(
+-                    rule_id=verdict.rule_id, metric=verdict.metric,
+-                    ticket_type=verdict.ticket, level=verdict.level,
+-                    message=verdict.message,
+-                )
+-            elif verdict.event == "released":
+-                self.rule_tickets.recover(verdict.rule_id, verdict.metric)
+-        # 工单时间戳是 `self.monotonic()`（单调秒，见 offline.tick → health.observe），
+-        # 升级判定必须用同一个时钟域。这条链上踩过三个坑：
+-        # 1. 判定用 epoch、开单用单调秒（或反过来）→ `now >= due_at + grace`
+-        #    一边永远成立，工单一开就「超时升级」；另一边永远不成立，升级从不发生；
+-        # 2. 只发事件不调 `escalate()` → `escalated_at` 一直是 None，
+-        #    `is_due_for_escalation` 每帧都成立，同一张单每秒发 3 行进
+-        #    `alarm_events`，跑一天 26 万行，30 GB 盘迟早撑爆（2026-11-18 云端实测）。
+-        # 正确语义：开单 30 分钟没人接单 → 升级一次（L1→L2），之后不再重复。
+-        #
+-        # 为什么工单用单调秒而不是业务时间：故障判定窗口（卡死 300s / 心跳 60s）
+-        # 量的是真实采样节奏，演示加速不能把它们也压掉，否则每切一个仿真场景都
+-        # 判一次掉线。展示层负责把单调秒换算成墙钟（`views.ticket_view`）。
+-        moment = self.monotonic()
+-        for ticket in self.health.due_escalations(now=moment):
+-            self.health.escalate(ticket.id, now=moment)
+-            self._emit("fault-escalate", ticket.to_payload())
+-        self._sync_degrade_ticket()
++        return tick_loop.collect(self, step, frame)
+ 
+     def _sync_degrade_ticket(self) -> None:
+-        """降级状态 → 独立工单（capability_degraded）。
+-
+-        `degrade()` 只产出三端横幅，安全能力降级（视觉断、配置滞后）没有
+-        工单载体：待办里看不见、没人接单、SLA 悬空。交给
+-        `rule_tickets.sync_degrade` 去重——状态变化才动单，同一条降级不会
+-        每秒刷一张。失败只记日志：工单同步是旁路，不能拖死采集主路径。
+-
+-        **节流（每 30 tick 一次）**：`_degrade()` → `vision_status()` 是
+-        重计算（锁内遍历工位采样覆盖度），演示加速时一个用例 tick 数万次，
+-        每 tick 都算曾让全量 pytest 从 478s 涨到 70min+（2026-12-03 实测
+-        回退）。降级是分钟级事实，30 秒粒度足够；指纹机制保证不漏不重。
+-        """
+-        if self._ticks % 30:
+-            return
+-        try:
+-            report = self._degrade()
+-        except Exception:  # noqa: BLE001 - 旁路失败不能拖死 tick
+-            log.warning("降级工单同步失败", exc_info=True)
+-            return
+-        unavailable = [
+-            str(cap.get("label") or cap.get("key") or "?")
+-            for cap in report.get("capabilities") or ()
+-            if cap.get("state") != "full"
+-        ]
+-        self.rule_tickets.sync_degrade(
+-            severity=str(report.get("severity") or "normal"),
+-            headline=str(report.get("headline") or ""),
+-            unavailable=unavailable,
+-            wall_epoch=self.wall_epoch(),
+-        )
++        return tick_loop.sync_degrade_ticket(self)
+ 
+     def _recover_persisted_ids(self) -> None:
+         """Align all producers before the server starts accepting requests."""
+diff --git a/src/kitchen/api/tick_loop.py b/src/kitchen/api/tick_loop.py
+new file mode 100644
+index 0000000..75110ef
+--- /dev/null
++++ b/src/kitchen/api/tick_loop.py
+@@ -0,0 +1,252 @@
++# -*- coding: utf-8 -*-
++"""采集循环：后台采样线程、单帧推进（tick）、事件收集与降级工单同步。
++
++从 `api/state.py` 拆出（阶段 2 结构优化）。语句与判据逐行照搬，只把
++`self` 换成显式 `state`；`AppState.start/stop/tick/...` 保留同名转发，
++因此调用点、线程名、加锁顺序与外部行为零变化。
++
++## 三条硬约束（不要在这里加"顺手优化"）
++
++1. **tick 内不碰网络**（A6）：网络慢只能影响上报延迟，不能拉长采样间隔；
++2. **首帧延迟一个间隔**：接真 broker 时 `tick_interval` 被推到 3600s 关闭假采样，
++   原实现首帧立即执行会往真机帧流里打一帧 demo 剧情帧（2026-12-05 实测：
++   `gas_level=0.78` → 规则#1 误触发 → CH1/CH2 被 P0 闩锁）；
++3. **降级工单同步节流 30 tick**：`_degrade()` → `vision_status()` 是锁内重计算，
++   每 tick 都算会让全量 pytest 从 478s 涨到 70min+（2026-12-03 实测回退）。
++"""
++from __future__ import annotations
++
++import logging
++import threading
++import time
++from datetime import datetime
++from typing import TYPE_CHECKING, Any, Mapping
++
++from ..domain import CST
++from ..resilience.offline import StepResult
++
++if TYPE_CHECKING:  # 只用于类型标注，避免与 state 模块循环导入
++    from .state import AppState
++
++log = logging.getLogger("kitchen.api.tick_loop")
++
++__all__ = [
++    "collect",
++    "demo_sampling_enabled",
++    "heartbeat",
++    "loop",
++    "set_demo_sampling",
++    "start_sampling",
++    "stop_sampling",
++    "sync_degrade_ticket",
++    "tick",
++]
++
++
++# ---------------------------------------------------------------- 循环
++def start_sampling(state: AppState) -> None:
++    """起后台采样线程。**幂等**：重复调用不会起第二个线程。"""
++    if state._thread is not None and state._thread.is_alive():
++        return
++    state._stop.clear()
++    state._thread = threading.Thread(
++        target=state._loop, name="kitchen-tick", daemon=True
++    )
++    state._thread.start()
++    if state.scheduler is not None:
++        state.scheduler.start()
++    if state.audit_anchor is not None:
++        state.audit_anchor.start()
++
++
++def stop_sampling(state: AppState, *, timeout: float = 3.0) -> None:
++    state._stop.set()
++    thread = state._thread
++    state._thread = None
++    if thread is not None and thread.is_alive():
++        thread.join(timeout=timeout)
++    if state.scheduler is not None:
++        state.scheduler.stop()
++        state.scheduler = None
++    if state.audit_anchor is not None:
++        state.audit_anchor.stop(timeout=timeout)
++    with state.orders.state_lock, state._runtime_lock:
++        state._runtime_stopped = True
++        timer = state._runtime_timer
++        state._runtime_timer = None
++        if timer is not None:
++            timer.cancel()
++        try:
++            state._flush_runtime_locked()
++        except Exception:
++            log.exception("停止时运行态刷盘失败")
++    if state.recorder is not None:
++        state.recorder.close()
++        state.recorder = None
++
++
++def loop(state: AppState) -> None:
++    # 先等一个间隔再采第一帧：接真 broker 时 tick_interval 被推到 3600s
++    # 以关闭假采样，但原实现第一帧立即执行——启动瞬间就会打一帧
++    # demo 剧情帧进真机帧流（2026-12-05 实测：剧情帧 gas_level=0.78 →
++    # 规则#1 误触发 → CH1/CH2 被 P0 闩锁，风扇恢复动作被拦）。演示模式
++    # 只晚一个间隔（默认 1s）出第一帧，无感知差异。
++    state._stop.wait(max(0.05, min(float(state.config.tick_interval), 5.0)))
++    while not state._stop.is_set():
++        started = time.monotonic()
++        # 每轮重读间隔：数据源开关（/api/demo/sampling）允许运行时在
++        # 真机帧模式（3600s ≈ 不触发）与仿真演示模式（1s）之间切换
++        interval = max(0.05, float(state.config.tick_interval))
++        try:
++            if interval >= 3600.0:
++                # 真机模式：tick_interval 是「关闭假采样」的哨兵值。此时
++                # 仍要按真实秒推健康监测，否则链路整体断开时心跳窗口永不
++                # 触发、看板长期 online=true；同时**不再造 demo 帧**（旧实现
++                # 满 3600s 会注入一帧剧情帧污染真机帧流）。
++                heartbeat(state)
++                interval = 5.0
++            else:
++                tick(state)
++        except Exception:  # noqa: BLE001 - 线程里抛异常会静默死掉，必须兜住
++            log.exception("采样线程异常（继续下一帧）")
++        spent = time.monotonic() - started
++        state._stop.wait(max(0.0, interval - spent))
++
++
++def heartbeat(state: AppState) -> None:
++    """真机模式心跳：不造帧、不推遥测，只让传感器掉线判定按真实秒推进。
++
++    只调 `health.observe({})`——它内部 `_check_lost` 会对「曾上报过、
++    现在超过心跳阈值无读数」的指标自动开工单（工单不自动关，待人工确认）。
++    新出现的故障发一条 `fault-escalate` 事件供前端实时展示。
++    """
++    health = state.offline.health
++    if health is None:
++        return
++    moment = state.monotonic()
++    for fault in health.observe({}, now=moment):
++        state._emit("fault-escalate", fault.to_payload())
++
++
++def demo_sampling_enabled(state: AppState) -> bool:
++    """内置仿真采样是否在跑（真机模式把 tick_interval 推到 3600s ≈ 不触发）。"""
++    return float(state.config.tick_interval) < 3600.0
++
++
++def set_demo_sampling(state: AppState, enabled: bool) -> dict[str, Any]:
++    """运行时切换内置仿真采样（页面数据源开关）。
++
++    - 开（sim）：没有真机帧时自动补仿真基线帧，纯仿真演示用；
++    - 关（mqtt）：不再补仿真帧，页面只显示设备实际上报的字段，防污染数据。
++
++    与 MQTT 网关无关：真机帧到达时网关直接调 `tick(metrics=frame)`，
++    本开关只控制「没帧时是否自动造帧」。
++    """
++    with state._lock:
++        state.config.tick_interval = 1.0 if enabled else 3600.0
++        return {
++            "tick_interval": float(state.config.tick_interval),
++            "mode": "sim" if enabled else "mqtt",
++        }
++
++
++def tick(state: AppState, metrics: Mapping[str, float] | None = None) -> StepResult:
++    """推进一帧。`metrics` 为空时用仿真档位采样（演示/联调用的就是这条路）。
++
++    `moment`（单调秒）只喂仿真脚本与保护层；`wall`（业务时间）喂工单、
++    档位表、遥测与落库。两根轴分开传，见 `offline.tick` 的说明。
++    """
++    with state._lock:
++        moment = state.monotonic()
++        wall = state.wall_epoch()
++        frame = dict(metrics) if metrics is not None else state.demo.frame(moment)
++        interlock_revision = state.controller.revision
++        step = state.offline.tick(frame, now=moment, wall_epoch=wall)
++        if state.controller.revision != interlock_revision:
++            state._persist_runtime(sync=True)
++        state.telemetry.push(wall, frame)
++        if state.recorder is not None:
++            state.recorder.record_frame(frame, datetime.fromtimestamp(wall, CST))
++        state._ticks += 1
++        state._last_tick_at = moment
++        state._collect(step, frame)
++        return step
++
++
++def collect(state: AppState, step: StepResult, frame: Mapping[str, float]) -> None:
++    """把一帧里的「值得推送的东西」转成事件，供 SSE 增量拉取。"""
++    for verdict in step.verdicts:
++        state._emit("rule", {
++            "rule_id": verdict.rule_id, "metric": verdict.metric,
++            "event": verdict.event, "level": verdict.level,
++            "message": verdict.message, "actions": list(verdict.actions),
++        })
++    for verdict in step.guard_verdicts:
++        state._emit("guard", {
++            "rule_id": verdict.rule_id, "event": verdict.event,
++            "metric": verdict.metric, "value": verdict.value,
++            "raw": verdict.raw, "level": verdict.level,
++            "message": verdict.message, "actions": list(verdict.actions),
++        })
++    # 规则告警工单（P1-1）：`ticket` 只在 fired/latched 时非空；released
++    # 只代表回到正常，**不自动关单**——整改是否完成要人来复核，见
++    # `resilience/rule_tickets.py` 的两条红线。
++    for verdict in (*step.verdicts, *step.guard_verdicts):
++        if verdict.ticket:
++            state.rule_tickets.open(
++                rule_id=verdict.rule_id, metric=verdict.metric,
++                ticket_type=verdict.ticket, level=verdict.level,
++                message=verdict.message,
++            )
++        elif verdict.event == "released":
++            state.rule_tickets.recover(verdict.rule_id, verdict.metric)
++    # 工单时间戳是 `state.monotonic()`（单调秒，见 offline.tick → health.observe），
++    # 升级判定必须用同一个时钟域。这条链上踩过三个坑：
++    # 1. 判定用 epoch、开单用单调秒（或反过来）→ `now >= due_at + grace`
++    #    一边永远成立，工单一开就「超时升级」；另一边永远不成立，升级从不发生；
++    # 2. 只发事件不调 `escalate()` → `escalated_at` 一直是 None，
++    #    `is_due_for_escalation` 每帧都成立，同一张单每秒发 3 行进
++    #    `alarm_events`，跑一天 26 万行，30 GB 盘迟早撑爆（2026-11-18 云端实测）。
++    # 正确语义：开单 30 分钟没人接单 → 升级一次（L1→L2），之后不再重复。
++    #
++    # 为什么工单用单调秒而不是业务时间：故障判定窗口（卡死 300s / 心跳 60s）
++    # 量的是真实采样节奏，演示加速不能把它们也压掉，否则每切一个仿真场景都
++    # 判一次掉线。展示层负责把单调秒换算成墙钟（`views.ticket_view`）。
++    moment = state.monotonic()
++    for ticket in state.health.due_escalations(now=moment):
++        state.health.escalate(ticket.id, now=moment)
++        state._emit("fault-escalate", ticket.to_payload())
++    state._sync_degrade_ticket()
++
++
++def sync_degrade_ticket(state: AppState) -> None:
++    """降级状态 → 独立工单（capability_degraded）。
++
++    `degrade()` 只产出三端横幅，安全能力降级（视觉断、配置滞后）没有
++    工单载体：待办里看不见、没人接单、SLA 悬空。交给
++    `rule_tickets.sync_degrade` 去重——状态变化才动单，同一条降级不会
++    每秒刷一张。失败只记日志：工单同步是旁路，不能拖死采集主路径。
++
++    **节流（每 30 tick 一次）**：`_degrade()` → `vision_status()` 是
++    重计算（锁内遍历工位采样覆盖度），演示加速时一个用例 tick 数万次，
++    每 tick 都算曾让全量 pytest 从 478s 涨到 70min+（2026-12-03 实测
++    回退）。降级是分钟级事实，30 秒粒度足够；指纹机制保证不漏不重。
++    """
++    if state._ticks % 30:
++        return
++    try:
++        report = state._degrade()
++    except Exception:  # noqa: BLE001 - 旁路失败不能拖死 tick
++        log.warning("降级工单同步失败", exc_info=True)
++        return
++    unavailable = [
++        str(cap.get("label") or cap.get("key") or "?")
++        for cap in report.get("capabilities") or ()
++        if cap.get("state") != "full"
++    ]
++    state.rule_tickets.sync_degrade(
++        severity=str(report.get("severity") or "normal"),
++        headline=str(report.get("headline") or ""),
++        unavailable=unavailable,
++        wall_epoch=state.wall_epoch(),
++    )
+-- 
+2.47.3
+

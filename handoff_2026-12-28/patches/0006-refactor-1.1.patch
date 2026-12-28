@@ -1,0 +1,103 @@
+From 8a5df2e349a005bcc22ba9b8a74cbc3f4fa7bc8e Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:57:14 +0800
+Subject: [PATCH 06/32] =?UTF-8?q?refactor(1.1):=20=E5=88=A0=E9=99=A4?=
+ =?UTF-8?q?=E4=B8=89=E5=A4=84=E5=85=A8=E4=BB=93=E9=9B=B6=E5=BC=95=E7=94=A8?=
+ =?UTF-8?q?=E6=AD=BB=E4=BB=A3=E7=A0=81?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- safety/coldchain.py: describe_events（仅 demo/日志描述，无调用方），同步去掉 Iterable 导入
+- process/models.py: IngredientBatch（原料批次 dataclass，溯源走 trace 服务，无实例化）
+- vision/stream.py: ensure_dir（无调用方），同步去掉 os 导入
+
+删除前以全仓检索确认仅剩定义本身（另 docs/deletion_audit_baseline_2026-12-16.json
+为历史留证清单，不改）。删除后 tools/code_import_audit.py：2141 断言 / 0 断链。
+---
+ src/kitchen/process/models.py   | 23 -----------------------
+ src/kitchen/safety/coldchain.py |  7 +------
+ src/kitchen/vision/stream.py    |  7 -------
+ 3 files changed, 1 insertion(+), 36 deletions(-)
+
+diff --git a/src/kitchen/process/models.py b/src/kitchen/process/models.py
+index 6a9354a..680dbe1 100644
+--- a/src/kitchen/process/models.py
++++ b/src/kitchen/process/models.py
+@@ -160,29 +160,6 @@ class Dish:
+                 "热菜": "stove", "主食": "stove"}.get(self.category, "stove")
+ 
+ 
+-@dataclass(frozen=True)
+-class IngredientBatch:
+-    """原料批次（`ingredient_batches`）：溯源真正要回答的「这批肉/菜哪来的」。
+-
+-    与 `dish_batches`（成品出餐批次，供留样/出库门禁）分开：菜品按配方用到
+-    若干原料，每个原料按 `ingredient_name` 落到自己的到货批次与检疫报告。
+-    `ingredient_name` 刻意与 `RecipeItem.ingredient` 同名——配方清单就是骨架。
+-    """
+-
+-    id: int
+-    batch_no: str
+-    ingredient_name: str
+-    supplier_id: int
+-    received_at: datetime
+-    expire_at: datetime
+-    inspection: dict[str, object]
+-    state: str = "received"
+-
+-    @property
+-    def expired(self) -> bool:
+-        return self.expire_at < datetime.now(CST)
+-
+-
+ @dataclass(frozen=True)
+ class RecipeItem:
+     """#12 称重的判定基准（`dish_recipe_items`）。"""
+diff --git a/src/kitchen/safety/coldchain.py b/src/kitchen/safety/coldchain.py
+index ad5d790..3c16c5b 100644
+--- a/src/kitchen/safety/coldchain.py
++++ b/src/kitchen/safety/coldchain.py
+@@ -41,7 +41,7 @@ from __future__ import annotations
+ import logging
+ import time
+ from collections import deque
+-from collections.abc import Callable, Iterable, Mapping, Sequence
++from collections.abc import Callable, Mapping, Sequence
+ from dataclasses import dataclass, field
+ 
+ log = logging.getLogger("kitchen.coldchain")
+@@ -366,8 +366,3 @@ class ColdChainGuard:
+         body["metrics_covered"] = list(self.metrics)
+         body["holding"] = self.filter.holding_metrics()
+         return body
+-
+-
+-def describe_events(events: Iterable[FilterEvent]) -> list[str]:
+-    """给 demo / 日志用的一行行中文描述。"""
+-    return [f"{item.metric} {item.kind}：{item.reason}" for item in events]
+diff --git a/src/kitchen/vision/stream.py b/src/kitchen/vision/stream.py
+index d7ed912..33787c6 100644
+--- a/src/kitchen/vision/stream.py
++++ b/src/kitchen/vision/stream.py
+@@ -46,7 +46,6 @@ IHDR 读真实尺寸并覆盖猜测值；`strict_size=True` 时尺寸不符直
+ from __future__ import annotations
+ 
+ import logging
+-import os
+ from collections.abc import Callable, Iterable, Sequence
+ from dataclasses import dataclass, field
+ from datetime import datetime, timedelta
+@@ -603,9 +602,3 @@ def build_replay(paths: Iterable[Path | str], *, device_id: str = "esp32cam-01",
+         else:
+             pixels[uri] = _ONE_PX_PNG
+     return MemoryFrameSource(frames=frames, pixels=pixels, device_id=device_id)
+-
+-
+-def ensure_dir(path: Path | str) -> Path:
+-    root = Path(path)
+-    os.makedirs(root, exist_ok=True)
+-    return root
+-- 
+2.47.3
+

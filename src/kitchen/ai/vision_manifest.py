@@ -14,6 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ACTIVE_MANIFEST_PATH = Path(__file__).with_name("active_vision_model.json")
 SCHEMA = "active-vision-model-v1"
 _HASH = re.compile(r"[0-9a-fA-F]{64}")
+# Windows 目录联接点标记；非 Windows 平台退化为 0，永不命中。
+_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _FROZEN_CRITERIA = {
     "c1_orig4_ge_0.90": 0.90,
     "c2_uniform_ge_0.60": 0.60,
@@ -57,8 +59,10 @@ def _controlled_path(root: Path, value: object, label: str) -> Path:
             info = candidate.lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(info.st_mode) or bool(
-                info.st_file_attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+        # st_file_attributes 是 Windows 专有字段：POSIX 上 getattr 回落 0，
+        # 符号链接由 st_mode 的 S_ISLNK 判定，跨平台语义一致。
+        attributes = getattr(info, "st_file_attributes", 0)
+        if stat.S_ISLNK(info.st_mode) or bool(attributes & _REPARSE_POINT):
             raise ValueError(f"活性 manifest {label} 包含符号链接或目录联接点：{candidate}")
     resolved = target.resolve()
     if not resolved.is_relative_to(root.resolve()):

@@ -46,6 +46,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -65,8 +66,26 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 import migrate as _migrate  # noqa: E402
 
-ROOT = _TOOLS_DIR.parent          # 02_项目代码/kitchen（代码仓根）
-PROJECT = ROOT.parent.parent      # kitchen-system（项目根）
+ROOT = _TOOLS_DIR.parent          # 本仓库根（独立克隆时为 kitchen 代码仓）
+L0_NAME = "00_当前状态.md"
+
+
+def _project_root() -> Path:
+    """定位项目根：可显式给 KITCHEN_PROJECT_ROOT，否则按父级布局探测。
+
+    独立克隆下仓库根之外没有 ``02_项目代码/kitchen`` 布局，此时必须退回仓库根，
+    否则 ``PROJECT`` 会退化成 ``/``，rglob 扫到 /proc 直接 PermissionError。
+    """
+    env = os.environ.get("KITCHEN_PROJECT_ROOT", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    candidate = ROOT.parent.parent
+    if (candidate / "02_项目代码").is_dir() or (candidate / L0_NAME).is_file():
+        return candidate
+    return ROOT
+
+
+PROJECT = _project_root()          # kitchen-system（项目根；独立克隆时 = ROOT）
 
 DATA_DIR = Path("docs") / "claim_guard"
 MIN_TOTAL_CLAIMS = 10000
@@ -95,6 +114,11 @@ class Layout:
 
     proj: Path
     kitchen: Path
+
+    @property
+    def independent(self) -> bool:
+        """独立克隆：项目根就是本仓库（没有 02_项目代码/kitchen 的父级布局）。"""
+        return self.proj == self.kitchen
 
     @classmethod
     def current(cls) -> "Layout":
@@ -238,14 +262,26 @@ def check_doc_paths(layout: Layout, rep: Report, index: dict[str, list[Path]] | 
                     compiled[idx] = (rule, ref_re, doc_re, hits + 1)
                     break
             if matched is None:
-                rep.fail("doc.path_ref", f"{doc_rel} 引用不存在的路径 {ref}"
-                                        + (f":{line}" if line else ""))
+                if layout.independent:
+                    # 独立克隆里项目级文件（L0 / 03_设计文档 / 本机未入库的 secrets.h 等）
+                    # 天然不可解析；没有项目根就无法区分「外部文件」与「笔误」，
+                    # 记 SKIP 而不是伪造 PASS 或误报失败。
+                    key = "doc_path_ref_external_skipped"
+                    rep.notes[key] = rep.notes.get(key, 0) + 1
+                else:
+                    rep.fail("doc.path_ref", f"{doc_rel} 引用不存在的路径 {ref}"
+                                            + (f":{line}" if line else ""))
             else:
                 rep.notes.setdefault("doc_exception_hits", 0)
                 rep.notes["doc_exception_hits"] += 1
-    # 过期例外（命中 0 次）也算失败：白名单不许留僵尸规则
-    for rule, _ref_re, _doc_re, hits in compiled:
-        if hits == 0:
+    # 过期例外（命中 0 次）也算失败：白名单不许留僵尸规则。
+    # 独立克隆只扫描本仓文档，项目级/归档文档里的旧路径不会出现，规则天然零命中，
+    # 因此这里只记 SKIP，避免把「缺项目根」误判成「凑数规则」。
+    stale = [rule for rule, _ref_re, _doc_re, hits in compiled if hits == 0]
+    if stale and layout.independent:
+        rep.notes["doc_exception_unmatched_skipped"] = len(stale)
+    else:
+        for rule in stale:
             rep.fail("doc.exception",
                      f"例外规则未命中任何宣称（过期/凑数）：{rule.get('ref')}（{rule.get('reason', '')}）")
     rep.claim("doc.exception", len(compiled))
@@ -1025,6 +1061,13 @@ def check_meta_declared(layout: Layout, rep: Report,
                 rep.fail("meta.declared", f"guards.{key}={val}，skip_whitelist.json 实算 {actual!r}")
             else:
                 rep.claim("meta.declared")
+
+    if layout.independent:
+        # L0 与全量断言总数都是「完整项目布局」口径：独立克隆没有 L0，扫描面也
+        # 只剩本仓，直接把 11,768 判成漂移会永久红灯。这里记 SKIP 并留原因。
+        rep.notes["meta_declared_skipped"] = (
+            "独立克隆无 L0/项目级文档，claim_guard_claims 总数口径不适用")
+        return
 
     # 7) L0 引用的断言总数必须等于声明值（防 L0 手写数字漂移）
     declared = _need("claim_guard_claims")

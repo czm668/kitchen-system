@@ -1,0 +1,289 @@
+From 926f3cfba94700acf0b65ad69eff022d63d308e8 Mon Sep 17 00:00:00 2001
+From: chenzhiming <chenzhiming@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:58:33 +0800
+Subject: [PATCH 07/32] =?UTF-8?q?refactor(1.2):=20=E8=B7=AF=E7=94=B1?=
+ =?UTF-8?q?=E5=8F=AA=E8=AF=BB=E5=8C=85=E8=A3=85=E6=94=B6=E6=95=9B=E5=88=B0?=
+ =?UTF-8?q?=20routes.py::view=5Fhandler?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+合规(A13)/经营(A12)/AI(A28)/顾客四个扩展模块各自复制了一份完全相同的
+'把路径参数并进 data 再调 func(state, merged)' 闭包，共 4 份 + routes.py
+自身的 _view/_customer 两份。现在统一为 routes.py 的公开 view_handler，
+_extend 模块直接引用；_customer 与 guest_api._cust 也复用它。
+
+行为不变（合并顺序仍是 data 后 params 覆盖，先 data 再 params）。
+验收：改造前后 method+pattern 快照 diff 为空，123 条全同。
+---
+ src/kitchen/api/ai_api.py         | 15 ++++---------
+ src/kitchen/api/compliance_api.py | 22 +++++++------------
+ src/kitchen/api/finance_api.py    | 26 +++++++++-------------
+ src/kitchen/api/guest_api.py      | 24 ++++++---------------
+ src/kitchen/api/routes.py         | 36 +++++++++++++++++--------------
+ 5 files changed, 49 insertions(+), 74 deletions(-)
+
+diff --git a/src/kitchen/api/ai_api.py b/src/kitchen/api/ai_api.py
+index 187fa47..39b1ff9 100644
+--- a/src/kitchen/api/ai_api.py
++++ b/src/kitchen/api/ai_api.py
+@@ -25,18 +25,11 @@ from ..ai import ai_overview, ai_runs, scene_act, burden, set_burden_baseline
+ from ..ai.service import rollback_t1
+ from ..ai.config import (apply_config, config_path, config_view, preview_config,
+                          rollback_config, reset_provider, test_config_connection)
++from .routes import view_handler
+ 
+ __all__ = ["register_ai_routes"]
+ 
+ 
+-def _view(func: Callable) -> Callable:
+-    def handler(state, session, params, data):
+-        merged = dict(data)
+-        merged.update(params)
+-        return func(state, merged)
+-    return handler
+-
+-
+ def ai_overview_view(state, q: dict[str, Any]) -> dict[str, Any]:
+     return ai_overview(state)
+ 
+@@ -83,14 +76,14 @@ def register_ai_routes(router) -> None:
+     """由 `Router._register()` 末尾调用。删这一行即可整体摘掉扩展。"""
+     read, write = "ai.read", "ai.advise"
+ 
+-    router.add("GET", "/api/ai/overview", _view(ai_overview_view), permission=read)
+-    router.add("GET", "/api/ai/runs", _view(ai_runs_view), permission=read)
++    router.add("GET", "/api/ai/overview", view_handler(ai_overview_view), permission=read)
++    router.add("GET", "/api/ai/runs", view_handler(ai_runs_view), permission=read)
+     router.add("GET", "/api/ai/burden", _burden_view, permission=read)
+     router.add("PUT", "/api/ai/burden/baseline", _burden_baseline_save,
+                permission="ai.config")
+     router.add("GET", "/api/ai/audit/export", _audit_export,
+                permission="ai.audit.export")
+-    router.add("GET", "/api/ai/config", _view(_ai_config_view), permission="ai.config")
++    router.add("GET", "/api/ai/config", view_handler(_ai_config_view), permission="ai.config")
+     router.add("POST", "/api/ai/config", _ai_config_save, permission="ai.config")
+     router.add("POST", "/api/ai/config/preview", _config_preview, permission="ai.config")
+     router.add("POST", "/api/ai/config/test", _config_test, permission="ai.config")
+diff --git a/src/kitchen/api/compliance_api.py b/src/kitchen/api/compliance_api.py
+index 6154f01..4d9a589 100644
+--- a/src/kitchen/api/compliance_api.py
++++ b/src/kitchen/api/compliance_api.py
+@@ -18,7 +18,9 @@
+ """
+ from __future__ import annotations
+ 
+-from typing import Any, Callable
++from typing import Any
++
++from .routes import view_handler
+ 
+ __all__ = ["register_compliance_routes"]
+ 
+@@ -30,14 +32,6 @@ def _num(value: Any, default: int = 50) -> int:
+         return default
+ 
+ 
+-def _view(func: Callable) -> Callable:
+-    def handler(state, session, params, data):
+-        merged = dict(data)
+-        merged.update(params)
+-        return func(state, merged)
+-    return handler
+-
+-
+ # ---------------------------------------------------------------- 读视图
+ def c_checklist(state, q: dict[str, Any]) -> dict[str, Any]:
+     return state.compliance.checklist(q.get("date"))
+@@ -74,12 +68,12 @@ def register_compliance_routes(router) -> None:
+     """由 `Router._register()` 末尾调用。整体摘掉扩展只需删这一行。"""
+     read = "compliance.read"
+     router.add("GET", "/api/compliance/checklist",
+-               _view(c_checklist), permission=read)
++               view_handler(c_checklist), permission=read)
+     router.add("GET", "/api/compliance/dossier",
+-               _view(c_dossier), permission=read)
++               view_handler(c_dossier), permission=read)
+     router.add("GET", "/api/compliance/report",
+-               _view(c_report), permission=read)
++               view_handler(c_report), permission=read)
+     router.add("GET", "/api/compliance/export",
+-               _view(c_export), permission=read)
++               view_handler(c_export), permission=read)
+     router.add("GET", "/api/compliance/runs",
+-               _view(c_runs), permission=read)
++               view_handler(c_runs), permission=read)
+diff --git a/src/kitchen/api/finance_api.py b/src/kitchen/api/finance_api.py
+index b1c5593..594c855 100644
+--- a/src/kitchen/api/finance_api.py
++++ b/src/kitchen/api/finance_api.py
+@@ -20,7 +20,9 @@
+ """
+ from __future__ import annotations
+ 
+-from typing import Any, Callable
++from typing import Any
++
++from .routes import view_handler
+ 
+ __all__ = ["register_finance_routes"]
+ 
+@@ -32,14 +34,6 @@ def _num(value: Any, default: int = 7) -> int:
+         return default
+ 
+ 
+-def _view(func: Callable) -> Callable:
+-    def handler(state, session, params, data):
+-        merged = dict(data)
+-        merged.update(params)
+-        return func(state, merged)
+-    return handler
+-
+-
+ # ---------------------------------------------------------------- 读视图
+ def finance_overview(state, q: dict[str, Any]) -> dict[str, Any]:
+     return state.finance.overview(
+@@ -105,19 +99,19 @@ def register_finance_routes(router) -> None:
+     write = "finance.write"
+ 
+     router.add("GET", "/api/finance/overview",
+-               _view(finance_overview), permission=read)
++               view_handler(finance_overview), permission=read)
+     router.add("GET", "/api/finance/entries",
+-               _view(finance_entries), permission=read)
++               view_handler(finance_entries), permission=read)
+     router.add("GET", "/api/finance/dishes",
+-               _view(finance_dishes), permission=read)
++               view_handler(finance_dishes), permission=read)
+     router.add("GET", "/api/finance/overhead",
+-               _view(finance_overhead), permission=read)
++               view_handler(finance_overhead), permission=read)
+     router.add("GET", "/api/finance/report",
+-               _view(finance_report), permission=read)
++               view_handler(finance_report), permission=read)
+     router.add("GET", "/api/finance/export",
+-               _view(finance_export), permission=read)
++               view_handler(finance_export), permission=read)
+     router.add("GET", "/api/finance/ai-runs",
+-               _view(finance_ai_runs), permission=read)
++               view_handler(finance_ai_runs), permission=read)
+ 
+     router.add("POST", "/api/finance/costs",
+                finance_set_cost, permission=write)
+diff --git a/src/kitchen/api/guest_api.py b/src/kitchen/api/guest_api.py
+index b857869..e83dde6 100644
+--- a/src/kitchen/api/guest_api.py
++++ b/src/kitchen/api/guest_api.py
+@@ -30,6 +30,7 @@ from typing import Any, Callable
+ 
+ from ..guest.llm import PROMPT_VERSION
+ from ..guest import service as _guest_service
++from .routes import view_handler
+ 
+ __all__ = ["register_guest_routes", "CUSTOMER_GUEST_HANDLERS"]
+ 
+@@ -252,18 +253,7 @@ def register_guest_routes(router) -> None:
+     """由 `Router._register()` 末尾调用。权限点见 `application.permissions`。"""
+ 
+     def _cust(name: str) -> Callable:
+-        def handler(state, session, params, data):
+-            merged = dict(data)
+-            merged.update(params)
+-            return CUSTOMER_GUEST_HANDLERS[name](state, merged)
+-        return handler
+-
+-    def _view(func: Callable) -> Callable:
+-        def handler(state, session, params, data):
+-            merged = dict(data)
+-            merged.update(params)
+-            return func(state, merged)
+-        return handler
++        return view_handler(CUSTOMER_GUEST_HANDLERS[name])
+ 
+     def _act(name: str) -> Callable:
+         def handler(state, session, params, data):
+@@ -285,11 +275,11 @@ def register_guest_routes(router) -> None:
+                _cust("feedback"), anonymous=True)
+ 
+     # 管理端：登录即可看，写操作按权限点收口
+-    router.add("GET", "/api/guest/overview", _view(guest_overview_view))
+-    router.add("GET", "/api/guest/quality", _view(guest_quality_view))
+-    router.add("GET", "/api/guest/complaints", _view(guest_complaint_view))
+-    router.add("GET", "/api/guest/profiles/{guest_key}", _view(guest_profile_view))
+-    router.add("GET", "/api/guest/llm-runs", _view(guest_llm_view))
++    router.add("GET", "/api/guest/overview", view_handler(guest_overview_view))
++    router.add("GET", "/api/guest/quality", view_handler(guest_quality_view))
++    router.add("GET", "/api/guest/complaints", view_handler(guest_complaint_view))
++    router.add("GET", "/api/guest/profiles/{guest_key}", view_handler(guest_profile_view))
++    router.add("GET", "/api/guest/llm-runs", view_handler(guest_llm_view))
+     router.add("POST", "/api/guest/complaints/{complaint_id}/review",
+                _act("review"), permission="guest.review")
+     router.add("POST", "/api/guest/complaints/{complaint_id}/approve",
+diff --git a/src/kitchen/api/routes.py b/src/kitchen/api/routes.py
+index 5a3d023..eae17d2 100644
+--- a/src/kitchen/api/routes.py
++++ b/src/kitchen/api/routes.py
+@@ -45,11 +45,28 @@ from .customer import (
+ 
+ log = logging.getLogger("kitchen.api.routes")
+ 
+-__all__ = ["NotFound", "Route", "Router", "http_status"]
++__all__ = ["NotFound", "Route", "Router", "http_status", "view_handler"]
+ 
+ _PARAM = re.compile(r"^\{([a-zA-Z_][a-zA-Z0-9_]*)\}$")
+ 
+ 
++def view_handler(func: Callable[..., Any]) -> Callable[[Any, Session, dict, dict], Any]:
++    """只读视图的统一包装：路径参数合并进 `data` 后调用 `func(state, merged)`。
++
++    **合并方向是硬的**：先 `data` 再 `params`，同名时路径参数赢——`/api/cooking/12`
++    的 `item_id` 必须盖掉请求体里可能带的值，否则前端传错就等于改错单。
++
++    合规 / 经营 / AI / 顾客四个扩展模块原先各抄了一份一模一样的闭包，收敛到这里，
++    行为不变；新增只读路由一律走它，别再复制第五份。
++    """
++    def handler(state, session, params, data):
++        merged = dict(data)
++        merged.update(params)
++        return func(state, merged)
++
++    return handler
++
++
+ class NotFound(LookupError):
+     """路径不存在（与「资源不存在」区分：后者是 404 但走业务异常）。"""
+ 
+@@ -140,14 +157,7 @@ class Router:
+         ))
+ 
+     def _view(self, name: str) -> Callable:
+-        func = getattr(views, name)
+-
+-        def handler(state, session, params, data):
+-            merged = dict(data)
+-            merged.update(params)
+-            return func(state, merged)
+-
+-        return handler
++        return view_handler(getattr(views, name))
+ 
+     def _action(self, name: str) -> Callable:
+         func = ACTIONS[name]
+@@ -160,13 +170,7 @@ class Router:
+     def _customer(self, name: str) -> Callable:
+         """顾客通道的 handler 包装。**不套 Session**（顾客不在四角色体系里），
+         但写动作的审计 actor 固定为 `customer`，留痕可追。"""
+-
+-        def handler(state, session, params, data):
+-            merged = dict(data)
+-            merged.update(params)
+-            return CUSTOMER_HANDLERS[name](state, merged)
+-
+-        return handler
++        return view_handler(CUSTOMER_HANDLERS[name])
+ 
+     def _register(self) -> None:
+         # ---------------- 鉴权
+-- 
+2.47.3
+

@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
-[![tests](https://img.shields.io/badge/tests-3011-brightgreen)](tests)
+[![tests](https://img.shields.io/badge/tests-3061-brightgreen)](tests)
 [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
 
 > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
@@ -33,7 +33,7 @@ flowchart TB
   subgraph E["端侧"]
     ESP["ESP32 + TFT 终端（设计/仿真）"]
     MP["微信小程序（9 页）"]
-    WEB["Vue 3 管理端（12 个业务页（另登录页））"]
+    WEB["Vue 3 管理端（13 个业务页（另登录页））"]
   end
   subgraph S["服务端（单进程）"]
     API["HTTP API：123 个接口"]
@@ -68,12 +68,12 @@ flowchart TB
 
 | 维度 | 数字 |
 |---|---|
-| 领域代码 | 103 个模块 / 31,683 行 Python（运行时零第三方依赖） |
+| 领域代码 | 151 个文件 / 46,869 行 Python（运行时零第三方依赖） |
 | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
 | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
-| 测试 | 3011 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
-| 前端单测 | 19 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
-| 前端 | Vue 3 管理端 12 个业务页（另登录页）；小程序 9 页 |
+| 测试 | 3061 项 pytest（2,965 passed / 96 skipped / 0 failed），覆盖判定边界、状态机、存储双后端、接口契约 |
+| 前端单测 | 36 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
+| 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
 | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
 
 ## 文档
@@ -90,8 +90,18 @@ flowchart TB
 `python -m kitchen.api.server --static web/dist`。浏览器打开 http://127.0.0.1:8848/。
 `tools/demos/` 下全是离线演示脚本，**不是服务入口**——别从那里挑一个跑就以为服务起来了。
 
+**8848 管理端**：服务默认监听 `--port 8848`，`--static web/dist` 指定前端产物目录，
+所以 `http://127.0.0.1:8848/` 打开的就是管理端（`/api/*` 同源，不需要另起前端服务）。
+`web/dist` 不存在时服务照常起，只是根路径没有页面、只有 API——先做下面第 0 步。
+初始账号 `admin` / `lead01` / `chef01`（口令默认 `kitchen2026`，可用环境变量
+`KITCHEN_ADMIN_PASSWORD` 覆盖；生产部署务必改掉）。
+
 ```bash
-# 1) 单测（3011 项，纯标准库，不装任何依赖）
+# 0) 管理端构建（首次运行、或改过 web/ 之后必做；产物即 web/dist）
+#    npm ci 按 web/package-lock.json 还原精确版本，不要用 pnpm（本仓库只认 npm 锁）
+cd web && npm ci && npm run build && cd ..
+
+# 1) 单测（3061 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
 # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
@@ -194,7 +204,8 @@ preflight 且成功才进入 `ONLINE_READY`、允许在线调用；不是有 key
   其中 uniform/phone 为 0（非缺测），不作已验证能力；无真值实例的类别仍按 N/A 处理，
   不引用 `docs/vision_model_metrics.json` 中 0.927/0.643 等旧 v1 训练日志历史基线冒充当前口径。
   旧 v4 因 4621 对跨 split 同字节污染撤销；clean v4 的 phone AP50
-  0.10359366706221573 < 0.30，未降阈值，按失败协议回退 kitchen-v1。
+  0.10359366706221573 < 0.30，未降阈值，按失败协议回退 kitchen-v1，**v4 不再重训**
+  （不降阈值、不补标注续训，v4 权重与裁决仅留作问题证据，不删除）。
   **回退不等于视觉能力达标，OV3660 真机未验证**，明火/离人演示仍使用脚本注入检测结果。
   当前权重与活性 manifest 随克隆交付；历史 v4 分块包只作为问题证据，不再作为当前发布依据。
   受控验证集默认读取仓库内 `assets/vision-v4/` 与 `datasets/vcln/`；大体积资产可外置，
@@ -319,7 +330,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │       └── frontend.py                MQ-2 / 火焰 / SCT-013 / HX711 → 契约量纲
 │       ├── scenarios/kitchen.json     场景契约（12 遥测 + 9 动作）
 │       ├── migrations/                数据库迁移 001–020（20 份迁移，共 52 表）
-│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json，内容未改
+│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json（011 仅订正头注释）
 │       │   ├── 014_kitchen_core.sql       本工程正式版（旧工程同名文件是草案）
 │       │   └── BASELINE.json              基线校验和，防止回头改已执行的迁移
 │       ├── assets/vision-v4/           可选本地受控分块包；大体积资产可外置（非当前发布依据）
@@ -331,7 +342,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
 │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
 │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
-│       ├── tests/                     3011 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
+│       ├── tests/                     3061 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
 │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
 │       ├── tools/
 │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
@@ -353,7 +364,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── gen_vision_scenarios.py    生成 6 个视觉时序剧本夹具（去抖/遮挡/离岗）
 │       │   ├── cam_check.py               摄像头节点自检（帧间隔/大小/时间戳/头尾完整）
 │       │   ├── resilience_demo.py         A6 异常兜底演练（断网/掉电/传感器坏/三端降级 10 段）
-│       │   ├── web_check.py               管理端验收自检（12 个业务页另登录页/写接口，项数以脚本输出为准）
+│       │   ├── web_check.py               管理端验收自检（13 个业务页另登录页/写接口，项数以脚本输出为准）
 │       │   ├── tft_demo.py               A8 TFT 模拟终端九段全链路（真机驱动与装配待验证）
 │       │   ├── miniapp_check.py           顾客小程序验收（9 页/工程/契约/越界/全链路 135 项）
 │       │   ├── soak_test.py               A10 稳定性压测（7 项判定 + 内存收敛）
@@ -368,7 +379,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 └── 05_系统记录/
 ```
 
-**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，12 个业务页，另登录页）
+**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，13 个业务页，另登录页）
 
 ```
 web/
@@ -381,7 +392,7 @@ web/
     ├── stores/auth.js                会话与权限（can(perm)）
     ├── stores/live.js                overview 快照 + 事件流 + 400ms 合并刷新
     ├── components/                   Icon / ChartPanel（ECharts 按需）/ DegradeBanner / StatCard / ConfirmDialog / ToastHost
-    ├── views/                        12 个业务页 + LoginView（kpi / orders / stations / environment / recipes / compliance / tickets / control / guest / finance / credential / ai）
+    ├── views/                        13 个业务页 + LoginView（kpi / orders / stations / environment / vision / recipes / compliance / tickets / control / guest / finance / credential / ai）
     └── utils/                        format.js（展示口径唯一出口）/ chart.js（主题取色）
 ```
 
@@ -394,7 +405,7 @@ web/
 PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
 cd "02_项目代码/kitchen"
 
-# 跑全部单测（3011 条）
+# 跑全部单测（3061 条）
 # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
 "$PY" -m pytest -q
 
@@ -462,7 +473,7 @@ cd "02_项目代码/kitchen"
 ```bash
 cd "02_项目代码/kitchen"
 
-# 1) 验收自检（构建产物 / 12 个业务页另登录页数据链路 / 写接口，项数以脚本输出为准）
+# 1) 验收自检（构建产物 / 13 个业务页另登录页数据链路 / 写接口，项数以脚本输出为准）
 "$PY" tools/web_check.py
 
 # 2) 起服务（同时托管构建产物；浏览器打开 http://127.0.0.1:8848/）
@@ -472,7 +483,7 @@ cd "02_项目代码/kitchen"
 cd web && npm run dev            # http://127.0.0.1:5173
 
 # 4) 出生产构建（不含演示账号清单、默认口令与自动登录）
-cd web && npm run build          # → web/dist
+cd web && npm ci && npm run build          # → web/dist
 
 # 隔离演示构建（页面带“演示环境”标识；禁止部署到生产）
 cd web && npm run build:demo     # → web/dist-demo
