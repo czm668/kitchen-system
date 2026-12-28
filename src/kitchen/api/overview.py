@@ -16,7 +16,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # 只用于类型标注，避免与 state 模块循环导入
     from .state import AppState
 
-__all__ = ["build_overview", "degrade_report", "disinfection_active", "metric_limits"]
+__all__ = [
+    "build_overview",
+    "build_snapshot",
+    "degrade_report",
+    "disinfection_active",
+    "metric_limits",
+]
 
 
 def build_overview(state: AppState) -> dict[str, Any]:
@@ -146,3 +152,24 @@ def degrade_report(state: AppState) -> dict[str, Any]:
         queue_pending=len(state.queue),
         wall_epoch=state.wall_epoch(),
     ).to_payload()
+
+
+def build_snapshot(state: AppState) -> dict[str, Any]:
+    """全量运行时快照：把各域自己的 snapshot() 拼成一棵树（调试页/`/api/state`）。"""
+    return {
+        "config": {
+            "device_id": state.config.device_id,
+            "tick_interval": state.config.tick_interval,
+            "time_scale": state.config.time_scale,
+            "history_points": state.config.history_points,
+            "vision_online": state.vision_status()["online"],
+        },
+        "runtime": state.runtime.snapshot(),
+        "offline": state.offline.snapshot(now=state.monotonic()),
+        "queue": state.queue.snapshot() if hasattr(state.queue, "snapshot") else {},
+        "health": state.health.snapshot(now=state.monotonic()),
+        "audit": state.audit.snapshot(),
+        "ticks": state._ticks,
+        "online": state._online,
+        "demo": state.demo.snapshot(),
+    }

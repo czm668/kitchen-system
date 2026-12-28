@@ -98,6 +98,7 @@ from . import (
 )
 from .overview import (
     build_overview,
+    build_snapshot,
     degrade_report,
     disinfection_active,
     metric_limits,
@@ -586,20 +587,4 @@ class AppState:
             return self._snapshot()
 
     def _snapshot(self) -> dict[str, Any]:
-        return {
-            "config": {
-                "device_id": self.config.device_id,
-                "tick_interval": self.config.tick_interval,
-                "time_scale": self.config.time_scale,
-                "history_points": self.config.history_points,
-                "vision_online": self.vision_status()["online"],
-            },
-            "runtime": self.runtime.snapshot(),
-            "offline": self.offline.snapshot(now=self.monotonic()),
-            "queue": self.queue.snapshot() if hasattr(self.queue, "snapshot") else {},
-            "health": self.health.snapshot(now=self.monotonic()),
-            "audit": self.audit.snapshot(),
-            "ticks": self._ticks,
-            "online": self._online,
-            "demo": self.demo.snapshot(),
-        }
+        return build_snapshot(self)
