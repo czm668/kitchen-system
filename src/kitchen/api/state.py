@@ -31,6 +31,25 @@
 沿用 A6 硬口径：`tick()` 内不碰网络。后台线程只管「采一帧 → 判定 → 入队」，
 补传由 `flush()` 由调用方（`/api/admin/flush` 或定时任务）显式触发。这样
 「网络慢」最坏只影响上报延迟，不会把采样间隔拉长。
+
+## 拆分后的结构（阶段 2，AppState 只做门面）
+
+| 关注点 | 实现位置 | `AppState` 上的入口 |
+|---|---|---|
+| 领域服务装配 | `api/assembly.py` | `__init__` 里按序调用四个 `assemble_*` |
+| 时间轴与演示时长 | `api/runtime_clock.py` | `monotonic/wall_epoch/to_datetime/set_time_scale/demo_map` |
+| 采集循环与事件收集 | `api/tick_loop.py` | `start/stop/tick/_collect` |
+| 运行时恢复 | `api/runtime_restore.py` | `_restore_runtime/_recover_persisted_ids` |
+| 运行时持久化 | `api/runtime_persist.py` | `_persist_runtime/_flush_runtime/emit/events` |
+| 订单归档 IO | `api/runtime_archive.py` | `_load_runtime_archive/_repair_runtime_archive_tail` |
+| 总览与降级聚合 | `api/overview.py` | `overview/degrade` |
+| 视觉运行时适配 | `api/vision_state.py` | `vision_status/observe_vision_tick` |
+| 通道动作与复核 | `api/channel_actions.py` | `channel_action/acknowledge_restart_unknown/review_channel` |
+| 遥测环 / 演示种子 | `api/telemetry_ring.py`、`api/demo_seed.py` | `telemetry`、`demo` |
+
+搬出去的每块都保留同名 `_xxx` 转发，**签名、锁序、初始化顺序与外部行为不变**；
+`_persist_event_seq` 刻意留在本类，因为它是历史修复（8133f40）的核心行，
+`claim_guard` 按原文钉在 `api/state.py`。
 """
 from __future__ import annotations
 
@@ -44,7 +63,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping
 
 from .ai_adapters import (
     ApiAnomalyFacts,
@@ -53,10 +72,7 @@ from .ai_adapters import (
     ApiGuestReview,
     ApiTicketCommands,
 )
-from ..channels import RELAY_CHANNELS, Channel, InterlockBlocked
-from ..domain import CST
 from ..process.dispatch import DispatchBoard
-from ..process.journal import append_journal
 from ..process.orders import OrderService
 from ..resilience.offline import StepResult
 from ..safety.interlock import InterlockSupervisor
@@ -65,6 +81,8 @@ from ..storage.recorders import RuntimeRecorder
 from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
 from .audit_anchor import AuditAnchor
+from .demo_seed import DemoSeed
+from .telemetry_ring import TelemetryRing
 from .assembly import (
     assemble_business_domains,
     assemble_offline_and_audit,
@@ -115,85 +133,6 @@ from .runtime_restore import (
 log = logging.getLogger("kitchen.api.state")
 
 __all__ = ["AppState", "AppStateConfig", "TelemetryRing", "METRIC_ORDER", "METRIC_META"]
-
-
-class TelemetryRing:
-    """按指标保存最近 N 个点。**定长**，满了顶掉最旧的。
-
-    不定长会随运行时间线性增长：跑一整晚（8 小时 × 1Hz × 12 指标）就是 34 万
-    个点，前端一次性拉全量直接卡死。定长 600 点 = 1Hz 下 10 分钟，正好是
-    「排烟积热 10 分钟温升窗口」的长度。
-    """
-
-    def __init__(self, points: int = 600) -> None:
-        if points < 2:
-            raise ValueError("points 至少为 2")
-        self.points = int(points)
-        #: 采样线程 append、请求线程遍历，**必须加锁**。`deque` 在迭代时被
-        #: append 会抛 `RuntimeError: deque mutated during iteration`——症状是
-        #: 曲线页偶发 500，而且只在「正好在采样」的那一刻复现。
-        self._lock = threading.Lock()
-        self._series: dict[str, deque[tuple[float, float]]] = {
-            metric: deque(maxlen=self.points) for metric in METRIC_ORDER
-        }
-
-    def push(self, ts: float, metrics: Mapping[str, float]) -> None:
-        moment = float(ts)
-        rows: list[tuple[str, float]] = []
-        for metric in METRIC_ORDER:
-            if metric not in metrics:
-                continue
-            try:
-                value = float(metrics[metric])
-            except (TypeError, ValueError):
-                continue  # 坏值不进曲线：NaN 会让整条 ECharts 折线断掉
-            if value != value:  # NaN
-                continue
-            rows.append((metric, value))
-        with self._lock:
-            for metric, value in rows:
-                self._series[metric].append((moment, value))
-
-    def series(
-        self,
-        metrics: Iterable[str] | None = None,
-        *,
-        points: int | None = None,
-    ) -> dict[str, list[dict[str, float]]]:
-        wanted = [m for m in (metrics or METRIC_ORDER) if m in self._series]
-        limit = self.points if points is None else max(1, min(int(points), self.points))
-        out: dict[str, list[dict[str, float]]] = {}
-        with self._lock:
-            snapshot = {metric: list(self._series[metric])[-limit:]
-                        for metric in wanted}
-        for metric, rows in snapshot.items():
-            out[metric] = [{"ts": round(ts, 3), "v": round(value, 4)}
-                           for ts, value in rows]
-        return out
-
-    def latest(self) -> dict[str, dict[str, Any]]:
-        out: dict[str, dict[str, Any]] = {}
-        with self._lock:
-            snapshot = {metric: (rows[-1] if rows else None)
-                        for metric, rows in self._series.items()}
-        for metric, last in snapshot.items():
-            meta = METRIC_META[metric]
-            rows = () if last is None else (last,)
-            if not rows:
-                out[metric] = {**meta, "ts": None, "v": None, "stale": True}
-                continue
-            ts, value = rows[-1]
-            out[metric] = {**meta, "ts": round(ts, 3), "v": round(value, 4),
-                           "stale": False}
-        return out
-
-    def clear(self) -> None:
-        with self._lock:
-            for rows in self._series.values():
-                rows.clear()
-
-    def __len__(self) -> int:
-        return max((len(rows) for rows in self._series.values()), default=0)
 
 
 @dataclass
@@ -349,7 +288,7 @@ class AppState:
         assemble_safety_chain(self, rules=rules)
         assemble_offline_and_audit(self, sock_sink=sock_sink)
         # 演示数据：订单、消毒会话、工单。单独一步，方便测试只装空壳
-        self.demo = _DemoSeed(self)
+        self.demo = DemoSeed(self)
         assemble_scheduler(self)
 
         if auto_start:
@@ -663,76 +602,4 @@ class AppState:
             "ticks": self._ticks,
             "online": self._online,
             "demo": self.demo.snapshot(),
-        }
-
-
-class _DemoSeed:
-    """演示数据装配。
-
-    真实部署里这些来自 MySQL 种子 + 小程序下单；演示环境需要「一打开就有东西看」。
-    **刻意不随机**：每次启动看到同一批订单，答辩演练时不会「昨天还有的那个单呢」。
-    """
-
-    def __init__(self, state: AppState) -> None:
-        self.state = state
-        self._profile = None
-        self._orders: list[int] = []
-        self._vision_frames = 0
-        try:
-            from ..sim import KitchenSimProfile
-            from pathlib import Path as _Path
-
-            path = _Path(__file__).resolve().parents[3] / "fixtures" / "kitchen_sim_profiles.json"
-            if path.exists():
-                self._profile = KitchenSimProfile.from_file(path)
-        except Exception as exc:  # noqa: BLE001 - 仿真档位缺失不该让 API 起不来
-            log.warning("仿真档位装载失败（将用固定基线）：%s", exc)
-
-    def frame(self, moment: float) -> dict[str, float]:
-        if self._profile is not None:
-            try:
-                return self._profile.sample_all(moment)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("仿真采样失败，回落到基线：%s", exc)
-        return {
-            "t": 24.0, "h": 55.0, "gas_level": 0.06, "hood_temp": 60.0,
-            "sterilize_temp": 40.0, "fridge_temp": 4.0, "freezer_temp": -18.0,
-            "sample_temp": 3.0, "sct_current": 0.6, "weight_g": 100.0,
-            "flame_a": 0.0, "flame_b": 0.0,
-        }
-
-    def seed_orders(self, dish_codes: Sequence[str] = ()) -> dict[str, Any]:
-        """下一批演示订单。`dish_codes` 为空时按菜谱里前三个菜各下一份。"""
-        state = self.state
-        if not state.demo_enabled:
-            raise PermissionError("演示写入已关闭；仅限显式启用的非生产演示环境")
-        dishes = [d for d in state.repo.dishes() if d.enabled and not d.sold_out]
-        if not dishes:
-            return {"created": 0, "note": "没有可售菜品"}
-        wanted = list(dish_codes) or [dish.code for dish in dishes[:3]]
-        created: list[int] = []
-        skipped: list[str] = []
-        for code in wanted:
-            try:
-                dish = state.repo.dish_by_code(code)
-                order = state.orders.place_order(
-                    items=[(dish.id, 1)],
-                    source="miniapp",
-                    channel="miniapp",
-                )
-            except Exception as exc:  # noqa: BLE001
-                # **沽清/停售不该让整批失败**：种子里本来就有一道沽清菜，
-                # 前端点「生成演示订单」得到 400 是纯坑。
-                skipped.append(f"{code}: {exc}")
-                continue
-            created.append(order.id)
-            self._orders.append(order.id)
-        state.emit("order", {"created": created, "source": "demo-seed"})
-        return {"created": len(created), "order_ids": created, "skipped": skipped}
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "orders": list(self._orders),
-            "sim_profile": self._profile is not None,
-            "vision_frames": self._vision_frames,
         }

@@ -61,6 +61,7 @@ from .ai_adapters import (
 )
 from .audit import AuditLog
 from .audit_anchor import AuditAnchor
+from .telemetry_ring import TelemetryRing
 from .customer import CustomerService
 
 log = logging.getLogger("kitchen.api.assembly")
@@ -224,8 +225,6 @@ def assemble_safety_chain(state: AppState, *, rules: Any = None) -> None:
 
 def assemble_offline_and_audit(state: AppState, *, sock_sink: bool = True) -> None:
     """离线队列与补传、遥测环、审计链与外部锚点、派单服务、AI 中枢。"""
-    from .state import TelemetryRing  # 延迟导入：state 在模块级导入本模块，避免循环
-
     var = state.config.var_dir
     # 队列与补传：var_dir 没给就落系统临时目录下的固定子目录，
     # **不用 tempfile.mkdtemp()**（本机 TEMP 是 8.3 短名，不可写）
