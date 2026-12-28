@@ -11,10 +11,15 @@ dependencies = []
 kitchen = "kitchen.api.server:main"
 
 [project.optional-dependencies]
-test = ["pytest>=7.0"]
+# 跑测试的最小闭包：pytest 本身 + 用例真实用到的运行期依赖。
+# numpy 只在 tests/test_vision_general_detector.py 里造检测框坐标（COCO 演示检测器），
+# 但它在模块顶层导入——缺了不是 skip 而是整文件收集失败，必须声明。
+# pytest-xdist 供 tools/fasttest.py 的 -n 并发；pytest-cov 供 tools/ci.py --cov。
+test = ["pytest>=7.0", "numpy>=1.24", "pytest-xdist>=3.0", "pytest-cov>=4.0"]
 # 开发工具（不装也能跑、不影响交付）：ruff 只做"语法级"检查，
 # 见 [tool.ruff]；没装时 tools/ci.py 会明示跳过，不伪造 PASS。
-dev = ["pytest>=7.0", "ruff>=0.6"]
+dev = ["pytest>=7.0", "numpy>=1.24", "pytest-xdist>=3.0", "pytest-cov>=4.0",
+       "ruff>=0.6"]
 # A2 MQTT 真链路：不装也能跑（Inproc 进程内通道覆盖全部代码路径），
 # 演示真 broker 用 `--amqtt`（内嵌）或 `--broker host:port`（EMQX 等）
 mqtt = ["paho-mqtt>=2.0", "amqtt>=0.11"]
@@ -22,7 +27,9 @@ mqtt = ["paho-mqtt>=2.0", "amqtt>=0.11"]
 # 裸机演示 / SQLite 路径 / 全部单测都不需要它（核心仍是零依赖标准库）。
 # cryptography 是 8.4 默认 caching_sha2_password 的硬依赖：缺了它 pymysql
 # 连不上，而且只在真正认证时才暴露（healthcheck 预热会把它藏起来）。
-mysql = ["pymysql>=1.1,<2", "cryptography>=42"]
+# sqlalchemy 只有 tools/migrate.py 的 MySQL 分支用（SQLite 全走标准库 sqlite3），
+# 所以归到本组而不是 test。
+mysql = ["pymysql>=1.1,<2", "cryptography>=42", "sqlalchemy>=2.0"]
 
 [tool.setuptools.package-data]
 kitchen = ["ai/*.json"]
