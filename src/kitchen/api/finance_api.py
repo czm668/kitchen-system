@@ -20,7 +20,9 @@
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
+
+from .routes import view_handler
 
 __all__ = ["register_finance_routes"]
 
@@ -30,14 +32,6 @@ def _num(value: Any, default: int = 7) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _view(func: Callable) -> Callable:
-    def handler(state, session, params, data):
-        merged = dict(data)
-        merged.update(params)
-        return func(state, merged)
-    return handler
 
 
 # ---------------------------------------------------------------- 读视图
@@ -105,19 +99,19 @@ def register_finance_routes(router) -> None:
     write = "finance.write"
 
     router.add("GET", "/api/finance/overview",
-               _view(finance_overview), permission=read)
+               view_handler(finance_overview), permission=read)
     router.add("GET", "/api/finance/entries",
-               _view(finance_entries), permission=read)
+               view_handler(finance_entries), permission=read)
     router.add("GET", "/api/finance/dishes",
-               _view(finance_dishes), permission=read)
+               view_handler(finance_dishes), permission=read)
     router.add("GET", "/api/finance/overhead",
-               _view(finance_overhead), permission=read)
+               view_handler(finance_overhead), permission=read)
     router.add("GET", "/api/finance/report",
-               _view(finance_report), permission=read)
+               view_handler(finance_report), permission=read)
     router.add("GET", "/api/finance/export",
-               _view(finance_export), permission=read)
+               view_handler(finance_export), permission=read)
     router.add("GET", "/api/finance/ai-runs",
-               _view(finance_ai_runs), permission=read)
+               view_handler(finance_ai_runs), permission=read)
 
     router.add("POST", "/api/finance/costs",
                finance_set_cost, permission=write)

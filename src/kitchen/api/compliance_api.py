@@ -18,7 +18,9 @@
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
+
+from .routes import view_handler
 
 __all__ = ["register_compliance_routes"]
 
@@ -28,14 +30,6 @@ def _num(value: Any, default: int = 50) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _view(func: Callable) -> Callable:
-    def handler(state, session, params, data):
-        merged = dict(data)
-        merged.update(params)
-        return func(state, merged)
-    return handler
 
 
 # ---------------------------------------------------------------- 读视图
@@ -74,12 +68,12 @@ def register_compliance_routes(router) -> None:
     """由 `Router._register()` 末尾调用。整体摘掉扩展只需删这一行。"""
     read = "compliance.read"
     router.add("GET", "/api/compliance/checklist",
-               _view(c_checklist), permission=read)
+               view_handler(c_checklist), permission=read)
     router.add("GET", "/api/compliance/dossier",
-               _view(c_dossier), permission=read)
+               view_handler(c_dossier), permission=read)
     router.add("GET", "/api/compliance/report",
-               _view(c_report), permission=read)
+               view_handler(c_report), permission=read)
     router.add("GET", "/api/compliance/export",
-               _view(c_export), permission=read)
+               view_handler(c_export), permission=read)
     router.add("GET", "/api/compliance/runs",
-               _view(c_runs), permission=read)
+               view_handler(c_runs), permission=read)
