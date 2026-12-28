@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml/badge.svg)](https://github.com/czm668/kitchen-system/actions/workflows/ci.yml)
 [![python](https://img.shields.io/badge/python-3.11-3776ab)](pyproject.toml)
-[![tests](https://img.shields.io/badge/tests-3011-brightgreen)](tests)
+[![tests](https://img.shields.io/badge/tests-3041-brightgreen)](tests)
 [![license](https://img.shields.io/badge/license-non--commercial-red)](LICENSE)
 
 > 定稿题目《基于 ESP32 的后厨智能调度与食安合规管理系统的设计与实现》
@@ -68,10 +68,10 @@ flowchart TB
 
 | 维度 | 数字 |
 |---|---|
-| 领域代码 | 135 个文件 / 46,032 行 Python（运行时零第三方依赖） |
+| 领域代码 | 140 个文件 / 46,106 行 Python（运行时零第三方依赖） |
 | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
 | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
-| 测试 | 3011 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
+| 测试 | 3041 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
 | 前端单测 | 19 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
 | 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
 | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
@@ -101,7 +101,7 @@ flowchart TB
 #    npm ci 按 web/package-lock.json 还原精确版本，不要用 pnpm（本仓库只认 npm 锁）
 cd web && npm ci && npm run build && cd ..
 
-# 1) 单测（3011 项，纯标准库，不装任何依赖）
+# 1) 单测（3041 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
 # 2) 本地 CI：审查守卫 / ruff 语法 / R5 时钟 / 数字 / 交付安全 / 单测 / 迁移 / 前端 / 小程序 / PR 体积提示
@@ -341,7 +341,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── vision_dataset.yaml        视觉数据集配置（names 顺序 = 模型 class id）
 │       │   └── seed_kitchen.sql           种子数据（工位/菜品配方SOP/员工工牌/监测点阈值）
 │       ├── firmware/esp32cam/         ESP32-S3-CAM MJPEG 推流（草图，未编译；引脚表+供电规范）
-│       ├── tests/                     3011 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
+│       ├── tests/                     3041 条单测（含 MQTT 链路 35 条、调度器 9 条、prod 安全 4 条）
 │       │   └── fixtures/qr_golden.json    二维码基准哈希（满容量用例由 segno 逐掩码比对确认）
 │       ├── tools/
 │       │   ├── legacy.py                  旧目录素材取用器（list / fetch / verify / check）
@@ -404,7 +404,7 @@ web/
 PY="python"     # 本机便携版：D:/liulan1/毕设/.local/python311/python.exe
 cd "02_项目代码/kitchen"
 
-# 跑全部单测（3011 条）
+# 跑全部单测（3041 条）
 # MQTT 真链路演示（A2）：python tools/demos/mqtt_demo.py --amqtt
 "$PY" -m pytest -q
 
