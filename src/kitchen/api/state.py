@@ -57,7 +57,7 @@ from .ai_adapters import (
 from ..channels import (
     RELAY_CHANNELS, Channel, InterlockBlocked, InterlockController,
 )
-from ..domain import CST, parse_datetime
+from ..domain import CST
 from ..finance.service import FinanceService
 from ..compliance.service import ComplianceService
 from ..guest.llm import make_provider
@@ -66,8 +66,7 @@ from ..process.cooking import CookingBoard
 from ..process.dispatch import DispatchBoard
 from ..process.disinfection import DisinfectionPolicy, DisinfectionService
 from ..process.journal import append_journal, replay_journal
-from ..process.models import OrderEvent
-from ..process.orders import OrderService, replay_events
+from ..process.orders import OrderService
 from ..process.repository import MemoryProcessRepository
 from ..process.retention import RetentionService
 from ..process.trace import TraceService
@@ -89,6 +88,16 @@ from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
 from .audit_anchor import AuditAnchor
 from .customer import CustomerService
+from .runtime_archive import (
+    append_records,
+    fsync_directory,
+    load_archive,
+    merge_sources,
+    parse_archive_line,
+    repair_archive_tail,
+    truncate_archive,
+)
+from .runtime_restore import merge_db_order_runtime
 
 log = logging.getLogger("kitchen.api.state")
 
@@ -947,362 +956,32 @@ class AppState:
             self._persist_runtime(sync=True)
 
     def _merge_db_order_runtime(self, database: dict, snapshot: dict) -> dict:
-        """数据库是已提交事实源；按版本合并，并按事件流重放订单/子项状态。"""
-        data = dict(snapshot)
-        payload = snapshot.get("orders") or {}
-        current = {int(row["id"]): row for row in payload.get("orders") or []}
-        events_by_order: dict[int, list[dict]] = {}
-        for event in payload.get("events") or []:
-            events_by_order.setdefault(int(event["order_id"]), []).append(event)
-        db_orders = {int(row["id"]): row for row in database.get("orders") or []}
-        db_events: dict[int, list[dict]] = {}
-        placements: dict[int, dict] = {}
-        for event in database.get("events") or []:
-            order_id = int(event["order_id"])
-            db_events.setdefault(order_id, []).append(event)
-            if (event.get("detail") or {}).get("action") == "place":
-                placements[order_id] = event["detail"]
-        db_idem = {
-            (str(row.get("channel") or ""), str(row.get("event_id") or "")): row
-            for row in database.get("idem") or []
-        }
-        snapshot_idem = {
-            (str(row.get("channel") or ""), str(row.get("event_id") or "")): row
-            for row in payload.get("idem") or []
-        }
-        tentative_keys = {key for key, row in snapshot_idem.items()
-                          if row.get("committed", True) is False}
-        db_event_keys = {
-            (str(event.get("channel") or "tft"), str(event.get("client_event_id") or ""))
-            for event in database.get("events") or [] if event.get("client_event_id")
-        }
-        selected_db: set[int] = set()
-        for order_id, row in db_orders.items():
-            old = current.get(order_id)
-            if old is not None and int(old.get("version") or 0) > int(row.get("version") or 0):
-                continue
-            placement = placements.get(order_id) or {}
-            snapshots = {int(item["id"]): item for item in placement.get("item_snapshots") or []}
-            events = [OrderEvent(
-                order_id=order_id,
-                from_state=str(event.get("from_state") or ""),
-                to_state=str(event.get("to_state") or ""),
-                ts=parse_datetime(event.get("ts")),
-                actor=str(event.get("actor") or ""),
-                channel=str(event.get("channel") or "tft"),
-                client_event_id=event.get("client_event_id"),
-                detail=dict(event.get("detail") or {}),
-            ) for event in db_events.get(order_id, [])]
-            replayed = replay_events(events)
-            if events:
-                row["state"] = replayed["state"].value
-                row["version"] = max(int(row.get("version") or 0), len(events))
-            for item in row.get("items") or []:
-                item_state = replayed["items"].get(int(item["id"]))
-                if item_state is not None:
-                    item["state"] = item_state.value
-                if int(item["id"]) in replayed["stations"]:
-                    item["station_id"] = replayed["stations"][int(item["id"])]
-                saved = snapshots.get(int(item["id"]), {})
-                try:
-                    dish = self.repo.dish(int(item["dish_id"]))
-                except Exception:
-                    dish = None
-                item.setdefault("dish_name", saved.get("dish_name") or getattr(dish, "name", ""))
-                item.setdefault("recipe_id", saved.get("recipe_id"))
-                item.setdefault("unit_price", saved.get("unit_price", getattr(dish, "price", 0.0)))
-                item.setdefault("note", "")
-            profile = self.customer._profiles.get(str(placement.get("customer_key") or "")) or {}
-            if row.get("customer_ref") is None:
-                row["customer_ref"] = placement.get("customer_ref") or profile.get("customer_ref")
-            if row.get("guest_key") is None:
-                row["guest_key"] = placement.get("guest_key") or profile.get("guest_key")
-            if old is not None:
-                for key in ("customer_ref", "guest_key"):
-                    if row.get(key) is None:
-                        row[key] = old.get(key)
-            current[order_id] = row
-            selected_db.add(order_id)
-            if int(row.get("version") or 0) >= int((old or {}).get("version") or 0):
-                merged_events = list(db_events.get(order_id, []))
-                db_event_by_key = {
-                    (str(event.get("channel") or "tft"),
-                     str(event.get("client_event_id") or "")): event
-                    for event in merged_events if event.get("client_event_id")
-                }
-                snapshot_events = events_by_order.get(order_id, [])
+        return merge_db_order_runtime(
+            database, snapshot,
+            dish_lookup=self.repo.dish,
+            profiles=self.customer._profiles,
+        )
 
-                def event_signature(row: dict) -> tuple:
-                    detail = dict(row.get("detail") or {})
-                    detail.pop("_event_seq", None)
-                    return (
-                        int(row["order_id"]), str(row.get("from_state") or ""),
-                        str(row.get("to_state") or ""), str(row.get("actor") or ""),
-                        str(row.get("channel") or "tft"),
-                        str(row.get("client_event_id") or ""),
-                        parse_datetime(row.get("ts")).replace(microsecond=0),
-                        json.dumps(detail, ensure_ascii=False, sort_keys=True, default=str),
-                    )
-
-                db_matches: dict[int, dict] = {}
-                matched_db_ids: set[int] = set()
-                for snapshot_index, snapshot_event in enumerate(snapshot_events):
-                    key = (str(snapshot_event.get("channel") or "tft"),
-                           str(snapshot_event.get("client_event_id") or ""))
-                    matched = db_event_by_key.get(key) if snapshot_event.get("client_event_id") else None
-                    if matched is None:
-                        signature = event_signature(snapshot_event)
-                        matched = next((row for row in merged_events
-                                        if id(row) not in matched_db_ids
-                                        and event_signature(row) == signature), None)
-                    if matched is not None:
-                        db_matches[snapshot_index] = matched
-                        matched_db_ids.add(id(matched))
-                snapshot_to_merged = dict(db_matches)
-
-                for index, event in enumerate(snapshot_events):
-                    key = (str(event.get("channel") or "tft"),
-                           str(event.get("client_event_id") or ""))
-                    if (not event.get("client_event_id") or key not in tentative_keys
-                            or key in db_event_keys):
-                        continue
-                    sequence = (event.get("detail") or {}).get("_event_seq")
-                    position = None
-                    if sequence is not None:
-                        position = next((
-                            index for index, existing in enumerate(merged_events)
-                            if (existing.get("detail") or {}).get("_event_seq") is not None
-                            and int((existing.get("detail") or {})["_event_seq"]) > int(sequence)
-                        ), None)
-                    if position is None:
-                        later = next((db_matches[later_index]
-                                      for later_index in range(index + 1, len(snapshot_events))
-                                      if later_index in db_matches), None)
-                        previous = next((snapshot_to_merged[previous_index]
-                                         for previous_index in range(index - 1, -1, -1)
-                                         if previous_index in snapshot_to_merged), None)
-                        if later is not None:
-                            position = next(i for i, row in enumerate(merged_events) if row is later)
-                        else:
-                            event_time = parse_datetime(event.get("ts")).replace(microsecond=0)
-                            position = next((
-                                i for i, row in enumerate(merged_events)
-                                if parse_datetime(row.get("ts")).replace(microsecond=0) >= event_time
-                            ), len(merged_events))
-                            if previous is not None:
-                                previous_position = next(
-                                    i for i, row in enumerate(merged_events) if row is previous)
-                                position = max(position, previous_position + 1)
-                    merged_events.insert(position, event)
-                    snapshot_to_merged[index] = event
-                events_by_order[order_id] = merged_events
-                if len(merged_events) != len(db_events.get(order_id, [])):
-                    replayed = replay_events([
-                        OrderEvent(
-                            order_id=order_id, from_state=str(event.get("from_state") or ""),
-                            to_state=str(event.get("to_state") or ""),
-                            ts=parse_datetime(event.get("ts")),
-                            actor=str(event.get("actor") or ""),
-                            channel=str(event.get("channel") or "tft"),
-                            client_event_id=event.get("client_event_id"),
-                            detail=dict(event.get("detail") or {}),
-                        ) for event in merged_events
-                    ])
-                    row["state"] = replayed["state"].value
-                    row["version"] = max(int(row.get("version") or 0), len(merged_events))
-                    for item in row.get("items") or []:
-                        item_state = replayed["items"].get(int(item["id"]))
-                        if item_state is not None:
-                            item["state"] = item_state.value
-                        if int(item["id"]) in replayed["stations"]:
-                            item["station_id"] = replayed["stations"][int(item["id"])]
-        merged_idem = {key: row for key, row in snapshot_idem.items()
-                       if int(row["order_id"]) not in selected_db or key in tentative_keys}
-        merged_idem.update(db_idem)
-        data["orders"] = {
-            **payload,
-            "orders": [current[key] for key in sorted(current)],
-            "events": [event for key in sorted(events_by_order) for event in events_by_order[key]],
-            "idem": list(merged_idem.values()),
-        }
-        data["orders"]["next_order"] = max(int(payload.get("next_order") or 0),
-                                           int(database.get("next_order") or 0))
-        data["orders"]["next_item"] = max(int(payload.get("next_item") or 0),
-                                          int(database.get("next_item") or 0))
-        data["next_order"] = data["orders"]["next_order"]
-        data["next_item"] = data["orders"]["next_item"]
-        return data
-
+    # 归档 IO 与纯数据合并已搬到 `api/runtime_archive.py`（阶段 2）；
+    # 这里保留同名转发，调用点、加锁顺序与单测引用零变化。
     @staticmethod
     def _parse_runtime_archive_line(line: str) -> tuple[int, dict[str, Any]]:
-        """解析一条完整归档记录，校验后续合并代码依赖的字段。"""
-        row = json.loads(line)
-        if not isinstance(row, dict):
-            raise TypeError("归档行不是对象")
-        order = row["order"]
-        if not isinstance(order, dict):
-            raise TypeError("归档 order 不是对象")
-        def exact_int(value: Any, field: str) -> int:
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise TypeError(f"归档 {field} 必须是整数")
-            return value
-
-        order_id = exact_int(order["id"], "order.id")
-        events = row.get("events", [])
-        idem = row.get("idem", [])
-        if not isinstance(events, list) or not isinstance(idem, list):
-            raise TypeError("归档 events/idem 必须是数组")
-        for event in events:
-            if not isinstance(event, dict):
-                raise TypeError("归档 events 必须逐项为对象")
-            if exact_int(event["order_id"], "event.order_id") != order_id:
-                raise ValueError("归档 event 的 order_id 与父订单不一致")
-            if not isinstance(event["from_state"], str) or not event["from_state"].strip():
-                raise ValueError("归档 event 缺少 from_state")
-            if not isinstance(event["to_state"], str) or not event["to_state"].strip():
-                raise ValueError("归档 event 缺少 to_state")
-            parse_datetime(str(event["ts"]))
-            detail = event.get("detail")
-            if detail is not None and not isinstance(detail, dict):
-                raise TypeError("归档 event 的 detail 必须是对象")
-            if isinstance(detail, dict):
-                for field in ("_event_seq", "item_id", "station_id", "urge_count"):
-                    if field in detail and detail[field] is not None:
-                        exact_int(detail[field], f"event.detail.{field}")
-        for item in idem:
-            if not isinstance(item, dict):
-                raise TypeError("归档 idem 必须逐项为对象")
-            if exact_int(item["order_id"], "idem.order_id") != order_id:
-                raise ValueError("归档 idem 的 order_id 与父订单不一致")
-            if not isinstance(item.get("channel"), str) or not item["channel"].strip():
-                raise ValueError("归档 idem 缺少 channel")
-            if not isinstance(item.get("event_id"), str) or not item["event_id"].strip():
-                raise ValueError("归档 idem 缺少 event_id")
-            if "committed" in item and not isinstance(item["committed"], bool):
-                raise TypeError("归档 idem 的 committed 必须是布尔值")
-        event_seq = exact_int(row.get("event_seq", 0), "event_seq")
-        if event_seq < 0:
-            raise ValueError("归档 event_seq 不能为负数")
-        return order_id, {
-            "order": order, "events": events, "idem": idem, "event_seq": event_seq,
-        }
+        return parse_archive_line(line)
 
     def _load_runtime_archive(self) -> dict[str, Any]:
-        """读取追加式已完成订单归档；无换行结尾的崩溃残留不算已提交记录。"""
-        empty: dict[str, Any] = {"orders": [], "events": [], "idem": [], "event_seq": 0}
-        if self._runtime_archive_path is None or not self._runtime_archive_path.exists():
-            return empty
-        orders: dict[int, dict] = {}
-        events: dict[int, list[dict]] = {}
-        idem: dict[int, list[dict]] = {}
-        event_seq = 0
-        lines = self._runtime_archive_path.read_bytes().splitlines(keepends=True)
-        for line_no, raw in enumerate(lines, 1):
-            if not raw.endswith(b"\n"):
-                log.warning("发现未写完的订单归档行 %d，忽略其余后缀", line_no)
-                break
-            try:
-                line = raw.decode("utf-8")
-                if not line.strip():
-                    continue
-                order_id, row = self._parse_runtime_archive_line(line)
-            except (UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-                log.warning("发现损坏的订单归档行 %d，忽略其余后缀：%s", line_no, exc)
-                break
-            orders[order_id] = row["order"]
-            events[order_id] = row["events"]
-            idem[order_id] = row["idem"]
-            event_seq = max(event_seq, row["event_seq"])
-        self._archived_order_ids = set(orders)
-        return {
-            "orders": list(orders.values()),
-            "events": [event for rows in events.values() for event in rows],
-            "idem": [row for rows in idem.values() for row in rows],
-            "event_seq": event_seq,
-        }
+        payload, archived_ids = load_archive(self._runtime_archive_path)
+        self._archived_order_ids = archived_ids
+        return payload
 
     def _truncate_runtime_archive(self, length: int) -> None:
-        path = self._runtime_archive_path
-        if path is None:
-            return
-        with path.open("r+b") as stream:
-            stream.truncate(length)
-            stream.flush()
-            os.fsync(stream.fileno())
-        self._fsync_directory(path.parent)
+        truncate_archive(self._runtime_archive_path, length)
 
     def _repair_runtime_archive_tail(self) -> int:
-        """截到最后一个完整有效 JSONL 记录，保留前缀并返回可追加的字节边界。"""
-        path = self._runtime_archive_path
-        if path is None or not path.exists():
-            return 0
-        data = path.read_bytes()
-        valid_end = 0
-        for raw in data.splitlines(keepends=True):
-            if not raw.endswith(b"\n"):
-                break
-            try:
-                line = raw.decode("utf-8")
-                if not line.strip():
-                    valid_end += len(raw)
-                    continue
-                self._parse_runtime_archive_line(line)
-            except (UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-                break
-            valid_end += len(raw)
-        if valid_end != len(data):
-            log.warning("修复订单归档 torn tail：保留 %d/%d 字节", valid_end, len(data))
-            self._truncate_runtime_archive(valid_end)
-        return valid_end
+        return repair_archive_tail(self._runtime_archive_path)
 
     @staticmethod
     def _merge_runtime_sources(archived: dict, snapshot: dict) -> dict:
-        """按订单版本合并归档与快照，避免替换快照前崩溃时旧状态回退。"""
-        snapshot_orders_payload = snapshot.get("orders") or {}
-        snapshot_orders = {
-            int(row["id"]): row for row in snapshot_orders_payload.get("orders") or []
-        }
-        archived_orders = {
-            int(row["id"]): row for row in archived.get("orders", [])
-        }
-        merged_orders = {**archived_orders, **snapshot_orders}
-        for order_id in archived_orders.keys() & snapshot_orders.keys():
-            archived_row = archived_orders[order_id]
-            snapshot_row = snapshot_orders[order_id]
-            if (int(archived_row.get("version") or 0), str(archived_row.get("updated_at") or "")) > (
-                    int(snapshot_row.get("version") or 0), str(snapshot_row.get("updated_at") or "")):
-                merged_orders[order_id] = archived_row
-        snapshot_ids = set(snapshot_orders)
-        archived_ids = set(archived_orders)
-        newer_archived_ids = {
-            order_id for order_id in archived_ids & snapshot_ids
-            if merged_orders[order_id] is archived_orders[order_id]
-        }
-        excluded_snapshot_ids = newer_archived_ids
-        data = dict(snapshot)
-        data["event_seq"] = max(
-            int(snapshot.get("event_seq") or 0), int(archived.get("event_seq") or 0))
-        data["orders"] = {
-            **snapshot_orders_payload,
-            "orders": [merged_orders[key] for key in sorted(merged_orders)],
-            "events": [
-                row for row in archived.get("events", [])
-                if int(row.get("order_id")) not in snapshot_ids
-                or int(row.get("order_id")) in newer_archived_ids
-            ] + [
-                row for row in snapshot_orders_payload.get("events", [])
-                if int(row.get("order_id")) not in excluded_snapshot_ids
-            ],
-            "idem": [
-                row for row in archived.get("idem", [])
-                if int(row.get("order_id")) not in snapshot_ids
-                or int(row.get("order_id")) in newer_archived_ids
-            ] + [
-                row for row in snapshot_orders_payload.get("idem", [])
-                if int(row.get("order_id")) not in excluded_snapshot_ids
-            ],
-        }
-        return data
+        return merge_sources(archived, snapshot)
 
     def _persist_runtime(self, *, sync: bool = False) -> None:
         """Coalesce telemetry/event snapshots; order commits and stop stay synchronous."""
@@ -1406,26 +1085,7 @@ class AppState:
                      if int(item["order_id"]) == int(row["id"])],
         } for row in closed]
         self._runtime_archive_path.parent.mkdir(parents=True, exist_ok=True)
-        # 先完成序列化，避免第 N 条 JSON 失败时前 N-1 条已成为半次提交。
-        payload = b"".join(
-            (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
-            for record in records
-        )
-        prior_length = self._repair_runtime_archive_tail()
-        try:
-            with self._runtime_archive_path.open("ab") as stream:
-                written = stream.write(payload)
-                if written != len(payload):
-                    raise OSError(f"订单归档短写：{written}/{len(payload)} 字节")
-                stream.flush()
-                os.fsync(stream.fileno())
-            self._fsync_directory(self._runtime_archive_path.parent)
-        except Exception:  # noqa: BLE001 - 写、flush、fsync 任一失败都回滚本次追加
-            try:
-                self._truncate_runtime_archive(prior_length)
-            except Exception:  # noqa: BLE001 - 保留原始写错误，另行暴露回滚失败
-                log.exception("订单归档部分写入回滚失败（目标长度 %d）", prior_length)
-            raise
+        append_records(self._runtime_archive_path, records)
         self._archived_order_ids.update(closed_ids)
         for order_id in closed_ids:
             self._archived_order_revisions[order_id] = (
@@ -1433,13 +1093,7 @@ class AppState:
 
     @staticmethod
     def _fsync_directory(path: Path) -> None:
-        if os.name == "nt":
-            return
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        fsync_directory(path)
 
     def _load_event_seq(self) -> int:
         if self._event_seq_path is None or not self._event_seq_path.exists():
