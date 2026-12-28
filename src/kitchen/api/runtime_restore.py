@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-"""运行时恢复：把业务库里已提交的订单事实按版本并回运行时快照。
+"""运行时恢复：启动时把运行时状态恢复出来，并与业务库已提交事实对齐。
 
-从 `api/state.py` 拆出（阶段 2 结构优化）。这个函数原本是 `AppState` 的方法，
-但除了两处只读查询（菜品名/单价回填、顾客会话档案）之外不碰任何运行时状态，
-因此改成显式传参的纯函数：
+从 `api/state.py` 拆出（阶段 2 结构优化）。三段恢复流程（高水位对齐、快照/WAL
+合并、库事实并回）原本都是 `AppState` 的方法，现在显式接收 `state`：
+`AppState._recover_persisted_ids()/_restore_runtime()/_restore_runtime_locked()`
+保留同名转发，调用点与锁序零变化。
+
+唯一被改成纯函数的是库事实合并——它除了两处只读查询（菜品名/单价回填、顾客会话
+档案）之外不碰任何运行时状态，因此改成显式传参：
 
 - `dish_lookup`：`repo.dish(dish_id)`，查不到由调用方吞掉异常返回 None；
 - `profiles`：`customer._profiles`，只读，用于补齐 `customer_ref` / `guest_key`。
@@ -16,13 +20,24 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Mapping
+import logging
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from ..domain import parse_datetime
 from ..process.models import OrderEvent
 from ..process.orders import replay_events
 
-__all__ = ["merge_db_order_runtime"]
+if TYPE_CHECKING:  # 只用于类型标注，避免与 state 模块循环导入
+    from .state import AppState
+
+log = logging.getLogger("kitchen.api.runtime_restore")
+
+__all__ = [
+    "merge_db_order_runtime",
+    "recover_persisted_ids",
+    "restore_runtime",
+    "restore_runtime_locked",
+]
 
 
 def merge_db_order_runtime(
@@ -218,3 +233,109 @@ def merge_db_order_runtime(
     data["next_order"] = data["orders"]["next_order"]
     data["next_item"] = data["orders"]["next_item"]
     return data
+
+
+def recover_persisted_ids(state: AppState) -> None:
+    """Align all producers before the server starts accepting requests."""
+    if state.recorder is None:
+        state.rule_tickets.recover_high_water(
+            row.order_no for row in state.rule_tickets.tickets())
+        state.health.recover_high_water(
+            f"WO-SF-{row.id:04d}" for row in state.health.tickets())
+        state.disinfection.recover_high_water(
+            row.order_no for row in state.disinfection.tickets)
+        state.retention.recover_high_water(
+            row.order_no for row in state.retention.tasks)
+        return
+    try:
+        with state.recorder._lock:
+            row = state.recorder.conn.query(
+                "SELECT COALESCE(MAX(id), 0) FROM station_occupancy", [])[0]
+        state.board.recover_high_water(int(row[0] or 0))
+    except Exception as exc:
+        raise RuntimeError("工位占用 ID 高水位恢复失败，拒绝启动") from exc
+    try:
+        order_id, item_id = state.recorder.order_id_bounds()
+        state.orders.align_ids(order_id, item_id)
+    except Exception as exc:
+        raise RuntimeError("订单 ID 高水位恢复失败，拒绝启动") from exc
+    state.rule_tickets.recover_high_water()
+    state.health.recover_high_water()
+    state.disinfection.recover_high_water()
+    state.retention.recover_high_water()
+
+def restore_runtime(state: AppState) -> None:
+    # 与所有运行时写路径保持一致：先订单状态锁，再运行时锁。
+    with state.orders.state_lock, state._runtime_lock:
+        state._restore_runtime_locked()
+
+def restore_runtime_locked(state: AppState) -> None:
+    if state._runtime_path is None and state.recorder is None:
+        return
+    snapshot_exists = bool(state._runtime_path and state._runtime_path.exists())
+    archive_exists = bool(state._runtime_archive_path and state._runtime_archive_path.exists())
+    cursor_exists = bool(state._event_seq_path and state._event_seq_path.exists())
+    journal_exists = bool(
+        state._interlock_journal_path and state._interlock_journal_path.exists())
+    if (not snapshot_exists and not archive_exists and not cursor_exists
+            and not journal_exists and state.recorder is None):
+        return
+    replayed = 0
+    try:
+        archived = state._load_runtime_archive()
+        snapshot = (json.loads(state._runtime_path.read_text(encoding="utf-8"))
+                    if snapshot_exists else {})
+        data = state._merge_runtime_sources(archived, snapshot)
+        if state.recorder is not None:
+            data = state._merge_db_order_runtime(state.recorder.order_runtime(), data)
+        cursor_seq = state._load_event_seq()
+        state._restoring_runtime = True
+        state.orders.restore_runtime(data.get("orders") or {})
+        state.controller.restore_runtime(data.get("interlocks") or {})
+        replayed = state.controller.replay_trip_intents()
+        state._restore_rules_latch_locked()
+        state.cooking.restore_runtime(data.get("cooking") or [])
+        state.board.restore_runtime(data.get("occupancy") or [])
+        state._event_seq = max(
+            state._event_seq, int(data.get("event_seq") or 0), cursor_seq)
+        for row in data.get("customers") or []:
+            key = str(row.get("token_sha256") or "")
+            if len(key) == 64:
+                state.customer._orders[key] = {
+                    int(order_id) for order_id in row.get("orders") or []
+                    if int(order_id) in state.orders._orders
+                }
+        restored_profiles: dict[str, tuple[tuple, dict[str, Any]]] = {}
+        for order in sorted(state.orders.orders(), key=lambda row: row.id):
+            for event in state.orders.events(order.id):
+                detail = event.detail
+                customer_key = str(detail.get("customer_key") or "")
+                if len(customer_key) != 64:
+                    continue
+                state.customer._orders.setdefault(customer_key, set()).add(order.id)
+                action = detail.get("action")
+                if action not in {"place", "customer_table"}:
+                    continue
+                profile = {
+                    "table_id": (detail.get("table_id") if action == "customer_table"
+                                 else order.table_id),
+                    "customer_ref": detail.get("customer_ref"),
+                    "guest_key": detail.get("guest_key"),
+                }
+                rank = (order.id, int(detail.get("_event_seq") or 0))
+                previous = restored_profiles.get(customer_key)
+                if previous is None or rank >= previous[0]:
+                    restored_profiles[customer_key] = (rank, profile)
+        for customer_key, (_, profile) in restored_profiles.items():
+            # 有订单后，改桌与下单都先写 DB；DB 会话事实必须覆盖可能更旧的 journal。
+            state.customer._profiles[customer_key] = profile
+        log.info("运行态恢复：%d 单 / %d 道在制工序 / 事件游标 %d",
+                 len(state.orders.orders()), len(state.cooking.export_runtime()), state._event_seq)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        log.error("运行态恢复失败，拒绝按不完整状态启动：%s", exc)
+        raise
+    finally:
+        state._restoring_runtime = False
+    if replayed:
+        # WAL 已回放但快照仍是旧 revision；立即收口，避免下次重启重复回放。
+        state._persist_runtime(sync=True)

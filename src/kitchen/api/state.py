@@ -71,7 +71,7 @@ from .assembly import (
     assemble_safety_chain,
     assemble_scheduler,
 )
-from . import tick_loop, vision_state
+from . import runtime_persist, tick_loop, vision_state
 from .overview import (
     build_overview,
     degrade_report,
@@ -87,7 +87,24 @@ from .runtime_archive import (
     repair_archive_tail,
     truncate_archive,
 )
-from .runtime_restore import merge_db_order_runtime
+from .runtime_persist import (
+    archive_closed_orders,
+    emit_event,
+    events,
+    flush_runtime,
+    flush_runtime_locked,
+    journal_config,
+    load_event_seq,
+    persist_order,
+    persist_runtime,
+    schedule_runtime_flush,
+)
+from .runtime_restore import (
+    merge_db_order_runtime,
+    recover_persisted_ids,
+    restore_runtime,
+    restore_runtime_locked,
+)
 
 log = logging.getLogger("kitchen.api.state")
 
@@ -453,110 +470,16 @@ class AppState:
     def _sync_degrade_ticket(self) -> None:
         return tick_loop.sync_degrade_ticket(self)
 
+    # ---------------------------------------------------------------- 运行时恢复
+    # 恢复流程已搬到 `api/runtime_restore.py`（阶段 2）；签名与锁序不变。
     def _recover_persisted_ids(self) -> None:
-        """Align all producers before the server starts accepting requests."""
-        if self.recorder is None:
-            self.rule_tickets.recover_high_water(
-                row.order_no for row in self.rule_tickets.tickets())
-            self.health.recover_high_water(
-                f"WO-SF-{row.id:04d}" for row in self.health.tickets())
-            self.disinfection.recover_high_water(
-                row.order_no for row in self.disinfection.tickets)
-            self.retention.recover_high_water(
-                row.order_no for row in self.retention.tasks)
-            return
-        try:
-            with self.recorder._lock:
-                row = self.recorder.conn.query(
-                    "SELECT COALESCE(MAX(id), 0) FROM station_occupancy", [])[0]
-            self.board.recover_high_water(int(row[0] or 0))
-        except Exception as exc:
-            raise RuntimeError("工位占用 ID 高水位恢复失败，拒绝启动") from exc
-        try:
-            order_id, item_id = self.recorder.order_id_bounds()
-            self.orders.align_ids(order_id, item_id)
-        except Exception as exc:
-            raise RuntimeError("订单 ID 高水位恢复失败，拒绝启动") from exc
-        self.rule_tickets.recover_high_water()
-        self.health.recover_high_water()
-        self.disinfection.recover_high_water()
-        self.retention.recover_high_water()
+        return recover_persisted_ids(self)
 
     def _restore_runtime(self) -> None:
-        # 与所有运行时写路径保持一致：先订单状态锁，再运行时锁。
-        with self.orders.state_lock, self._runtime_lock:
-            self._restore_runtime_locked()
+        return restore_runtime(self)
 
     def _restore_runtime_locked(self) -> None:
-        if self._runtime_path is None and self.recorder is None:
-            return
-        snapshot_exists = bool(self._runtime_path and self._runtime_path.exists())
-        archive_exists = bool(self._runtime_archive_path and self._runtime_archive_path.exists())
-        cursor_exists = bool(self._event_seq_path and self._event_seq_path.exists())
-        journal_exists = bool(
-            self._interlock_journal_path and self._interlock_journal_path.exists())
-        if (not snapshot_exists and not archive_exists and not cursor_exists
-                and not journal_exists and self.recorder is None):
-            return
-        replayed = 0
-        try:
-            archived = self._load_runtime_archive()
-            snapshot = (json.loads(self._runtime_path.read_text(encoding="utf-8"))
-                        if snapshot_exists else {})
-            data = self._merge_runtime_sources(archived, snapshot)
-            if self.recorder is not None:
-                data = self._merge_db_order_runtime(self.recorder.order_runtime(), data)
-            cursor_seq = self._load_event_seq()
-            self._restoring_runtime = True
-            self.orders.restore_runtime(data.get("orders") or {})
-            self.controller.restore_runtime(data.get("interlocks") or {})
-            replayed = self.controller.replay_trip_intents()
-            self._restore_rules_latch_locked()
-            self.cooking.restore_runtime(data.get("cooking") or [])
-            self.board.restore_runtime(data.get("occupancy") or [])
-            self._event_seq = max(
-                self._event_seq, int(data.get("event_seq") or 0), cursor_seq)
-            for row in data.get("customers") or []:
-                key = str(row.get("token_sha256") or "")
-                if len(key) == 64:
-                    self.customer._orders[key] = {
-                        int(order_id) for order_id in row.get("orders") or []
-                        if int(order_id) in self.orders._orders
-                    }
-            restored_profiles: dict[str, tuple[tuple, dict[str, Any]]] = {}
-            for order in sorted(self.orders.orders(), key=lambda row: row.id):
-                for event in self.orders.events(order.id):
-                    detail = event.detail
-                    customer_key = str(detail.get("customer_key") or "")
-                    if len(customer_key) != 64:
-                        continue
-                    self.customer._orders.setdefault(customer_key, set()).add(order.id)
-                    action = detail.get("action")
-                    if action not in {"place", "customer_table"}:
-                        continue
-                    profile = {
-                        "table_id": (detail.get("table_id") if action == "customer_table"
-                                     else order.table_id),
-                        "customer_ref": detail.get("customer_ref"),
-                        "guest_key": detail.get("guest_key"),
-                    }
-                    rank = (order.id, int(detail.get("_event_seq") or 0))
-                    previous = restored_profiles.get(customer_key)
-                    if previous is None or rank >= previous[0]:
-                        restored_profiles[customer_key] = (rank, profile)
-            for customer_key, (_, profile) in restored_profiles.items():
-                # 有订单后，改桌与下单都先写 DB；DB 会话事实必须覆盖可能更旧的 journal。
-                self.customer._profiles[customer_key] = profile
-            log.info("运行态恢复：%d 单 / %d 道在制工序 / 事件游标 %d",
-                     len(self.orders.orders()), len(self.cooking.export_runtime()), self._event_seq)
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            log.error("运行态恢复失败，拒绝按不完整状态启动：%s", exc)
-            raise
-        finally:
-            self._restoring_runtime = False
-        if replayed:
-            # WAL 已回放但快照仍是旧 revision；立即收口，避免下次重启重复回放。
-            self._persist_runtime(sync=True)
+        return restore_runtime_locked(self)
 
     def _merge_db_order_runtime(self, database: dict, snapshot: dict) -> dict:
         return merge_db_order_runtime(
@@ -586,128 +509,36 @@ class AppState:
     def _merge_runtime_sources(archived: dict, snapshot: dict) -> dict:
         return merge_sources(archived, snapshot)
 
+    # 持久化流程已搬到 `api/runtime_persist.py`（阶段 2）；签名与锁序不变。
     def _persist_runtime(self, *, sync: bool = False) -> None:
-        """Coalesce telemetry/event snapshots; order commits and stop stay synchronous."""
-        with self.orders.state_lock, self._runtime_lock:
-            if self._runtime_path is None or self._restoring_runtime:
-                return
-            self._runtime_dirty = True
-            if not sync:
-                self._schedule_runtime_flush()
-                return
-            self._flush_runtime_locked()
+        return persist_runtime(self, sync=sync)
 
     def _schedule_runtime_flush(self) -> None:
-        if self._runtime_timer is not None or self._runtime_stopped:
-            return
-        self._runtime_timer = threading.Timer(
-            self._runtime_flush_interval, self._flush_runtime)
-        self._runtime_timer.daemon = True
-        self._runtime_timer.start()
+        return schedule_runtime_flush(self)
 
     def _flush_runtime(self) -> None:
-        with self.orders.state_lock, self._runtime_lock:
-            self._runtime_timer = None
-            if self._runtime_path is None or self._restoring_runtime:
-                return
-            try:
-                self._flush_runtime_locked()
-            except Exception:
-                # Timer 线程不能因一次磁盘故障静默死亡；dirty 保留待下轮重试。
-                log.warning("运行态延迟刷盘失败", exc_info=True)
+        return flush_runtime(self)
 
     def _flush_runtime_locked(self) -> None:
-        if not self._runtime_dirty:
-            return
-        all_orders = self.orders.orders()
-        if self._runtime_archive_path is not None:
-            closing_ids = {
-                order.id for order in all_orders
-                if order.state.value in {"served", "cancelled"}
-                and order.id not in self._archived_order_ids
-            }
-            changed_archived_ids = self._archived_orders_dirty & {
-                order.id for order in all_orders
-            }
-            archive_ids = closing_ids | changed_archived_ids
-            if archive_ids:
-                self._archive_closed_orders(self.orders.export_runtime(archive_ids))
-                self._archived_orders_dirty.difference_update(changed_archived_ids)
-        active_ids = {
-            order.id for order in all_orders
-            if order.id not in self._archived_order_ids
-        }
-        orders_runtime = self.orders.export_runtime(active_ids)
-        data = {
-            "event_seq": self._event_seq,
-            "orders": orders_runtime,
-            "cooking": self.cooking.export_runtime(),
-            "occupancy": self.board.export_runtime(),
-            "interlocks": self.controller.export_runtime(),
-            "customers": [
-                {"token_sha256": key, "orders": sorted(order_ids)}
-                for key, order_ids in self.customer._orders.items()
-            ],
-        }
-        temporary = self._runtime_path.with_suffix(".tmp")
-        try:
-            with temporary.open("w", encoding="utf-8") as stream:
-                json.dump(data, stream, ensure_ascii=False, default=str)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.replace(self._runtime_path)
-            self._fsync_directory(self._runtime_path.parent)
-        except Exception:
-            self._runtime_dirty = True
-            log.warning("运行态快照写入失败（保留旧快照）", exc_info=True)
-            raise
-        # 规则闩锁跟随运行态刷盘节奏落盘：只在闩锁真正变化时写（引擎脏标记），
-        # 否则互锁快照里的规则源会在重启后变成孤儿（见 _reconcile_rule_sources_locked）。
-        if self._rules_latch_path is not None:
-            try:
-                self.runtime.engine.persist_if_dirty(str(self._rules_latch_path))
-            except Exception:  # noqa: BLE001 - 闩锁落盘失败不拖垮运行态刷盘
-                log.warning("规则闩锁状态落盘失败（下轮刷盘重试）", exc_info=True)
-        self._runtime_dirty = False
+        return flush_runtime_locked(self)
 
     def _archive_closed_orders(self, orders_runtime: dict) -> None:
-        """已完成订单移到追加式归档，主快照不再随历史体积增长。"""
-        if self._runtime_archive_path is None:
-            return
-        closed = [row for row in orders_runtime.get("orders", [])
-                  if str(row.get("state")) in {"served", "cancelled"}]
-        if not closed:
-            return
-        closed_ids = {int(row["id"]) for row in closed}
-        records = [{
-            "order": row,
-            "event_seq": self._event_seq,
-            "events": [event for event in orders_runtime.get("events", [])
-                       if int(event["order_id"]) == int(row["id"])],
-            "idem": [item for item in orders_runtime.get("idem", [])
-                     if int(item["order_id"]) == int(row["id"])],
-        } for row in closed]
-        self._runtime_archive_path.parent.mkdir(parents=True, exist_ok=True)
-        append_records(self._runtime_archive_path, records)
-        self._archived_order_ids.update(closed_ids)
-        for order_id in closed_ids:
-            self._archived_order_revisions[order_id] = (
-                self._archived_order_revisions.get(order_id, 0) + 1)
+        return archive_closed_orders(self, orders_runtime)
 
     @staticmethod
     def _fsync_directory(path: Path) -> None:
         fsync_directory(path)
 
+    # 事件流已搬到 `api/runtime_persist.py`（阶段 2）；公开签名不变。
     def _load_event_seq(self) -> int:
-        if self._event_seq_path is None or not self._event_seq_path.exists():
-            return 0
-        value = int(self._event_seq_path.read_text(encoding="utf-8").strip())
-        if value < 0:
-            raise ValueError("事件游标不能为负数")
-        return value
+        return load_event_seq(self)
 
     def _persist_event_seq(self, value: int) -> None:
-        """先落游标再暴露事件；避免延迟快照期间立即崩溃造成序号回退。"""
+        """先落游标再暴露事件；避免延迟快照期间立即崩溃造成序号回退。
+
+        留在 `AppState` 而不是跟着事件流搬走：这段「有界重试 os.replace」是
+        历史修复（8133f40）的核心行，claim_guard 按原文钉在 state.py。
+        """
         if self._event_seq_path is None:
             return
         temporary = self._event_seq_path.with_suffix(".tmp")
@@ -731,70 +562,20 @@ class AppState:
         self._fsync_directory(self._event_seq_path.parent)
 
     def _emit(self, kind: str, body: dict[str, Any]) -> dict[str, Any]:
-        with self.orders.state_lock, self._runtime_lock:
-            next_seq = self._event_seq + 1
-            self._persist_event_seq(next_seq)
-            self._event_seq = next_seq
-            row = {
-                "seq": self._event_seq,
-                "kind": kind,
-                "ts": round(self.wall_epoch(), 3),
-                "time": self.to_datetime().strftime("%H:%M:%S"),
-                **body,
-            }
-            self._events.append(row)
-            self._persist_runtime()
-        if self.recorder is not None:
-            self.recorder.record_event(kind, row, self.to_datetime())
-        return row
+        return emit_event(self, kind, body)
 
     def emit(self, kind: str, body: Mapping[str, Any] | None = None,
              **extra: Any) -> dict[str, Any]:
-        """给写接口用：业务事件也走同一条流，前端只订阅一个端点。
-
-        同时接受「一个字典」和「关键字」两种写法：调用方有的地方手里已经有
-        现成的 payload，非要它再拆成 kwargs 只是多一次手抄。
-        """
-        merged = dict(body or {})
-        merged.update(extra)
-        return self._emit(kind, merged)
+        return runtime_persist.emit(self, kind, body, **extra)
 
     def _persist_order(self, order: Any, event: Any) -> None:
-        """原子提交订单与事件；运行态 JSON 只是可延迟重建的缓存。"""
-        if self.recorder is None:
-            if order.id in self._archived_order_ids:
-                self._archived_orders_dirty.add(order.id)
-            archive_revision = self._archived_order_revisions.get(order.id, 0)
-            try:
-                self._persist_runtime(sync=True)
-            except Exception:
-                if self._archived_order_revisions.get(order.id, 0) == archive_revision:
-                    raise
-                log.exception("订单归档已提交，但运行态快照写入失败（保留待重试）")
-            return
-        if not self.recorder.persist_order_with_event(order, event):
-            raise OSError("订单与事件提交落库失败")
-        if order.id in self._archived_order_ids:
-            self._archived_orders_dirty.add(order.id)
-        try:
-            self._persist_runtime(sync=True)
-        except Exception:
-            # 数据库已提交：再抛错会让幂等重试重复插入事件。保留 dirty，由后续
-            # 定时刷盘或 stop() 重试，不能把已提交事务伪装成失败。
-            log.exception("订单已落库，但运行态快照写入失败（保留待重试）")
+        return persist_order(self, order, event)
 
     def journal_config(self, record: dict[str, Any]) -> bool:
-        """配置写操作落盘（跨重启重放）。写失败返回 False，由调用方提示。"""
-        return append_journal(self._journal_path, record)
+        return journal_config(self, record)
 
     def events(self, since: int | None = None, limit: int = 100) -> list[dict[str, Any]]:
-        """无游标取最近 N 条；有游标按 seq 升序取首批，避免积压跳号。"""
-        with self._lock:
-            if since is None:
-                rows = list(self._events)
-                return rows[-limit:] if limit > 0 else rows
-            rows = [row for row in self._events if row["seq"] > int(since)]
-            return rows[:limit] if limit > 0 else rows
+        return events(self, since, limit)
 
     @property
     def anomaly_facts(self):
