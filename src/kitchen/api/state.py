@@ -88,6 +88,7 @@ from ..telemetry import METRIC_META, METRIC_ORDER
 from .audit import AuditLog
 from .audit_anchor import AuditAnchor
 from .customer import CustomerService
+from . import vision_state
 from .overview import (
     build_overview,
     degrade_report,
@@ -1258,139 +1259,27 @@ class AppState:
     def _disinfection_active(self) -> dict[str, Any] | None:
         return disinfection_active(self)
 
+    # 视觉运行时适配已搬到 `api/vision_state.py`（阶段 2）；方法签名保持不变。
     def vision_on_duty(self, station_id: int):
-        """工位当前在岗人（违规处置用：本人不能复核自己的违规）。"""
-        for occupancy in self.board.occupancies():
-            if int(occupancy.station_id) == int(station_id) and occupancy.state == "open":
-                return self.staff_repo.staff(int(occupancy.staff_id))
-        return None
+        return vision_state.vision_on_duty(self, station_id)
 
     def vision_notify(self, kind: str, payload: dict) -> None:
-        """处置事件上屏（SSE）。失败只告警，不阻断处置链路。"""
-        try:
-            self.emit(str(kind), dict(payload))
-        except Exception as exc:  # noqa: BLE001
-            log.warning("视觉处置事件写入失败：%s", exc)
+        return vision_state.vision_notify(self, kind, payload)
 
     def _flame_card(self, uid: str):
-        """把 staff 域的 StaffCard 适配成 flame 守卫要的形状。
-
-        两域卡对象的字段名不同（staff: card_uid/staff_id:int，
-        flame: uid/staff_id:str/expired）。直接传会让 `_card_warnings`
-        访问 `card.expired` 时 AttributeError（2026-12-06 全量测试暴露）。
-        """
-        card = self.staff_repo.card(uid)
-        if card is None:
-            return None
-        from ..safety.flame import StaffCard as FlameCard
-
-        return FlameCard(uid=str(card.card_uid), staff_id=str(card.staff_id))
+        return vision_state.flame_card(self, uid)
 
     def attach_vision_runtime(self, runtime) -> None:
-        with self._lock:
-            self._vision_runtime = runtime
-            self._vision_setup_error = ""
-            self.config.vision_online = True
+        return vision_state.attach_runtime(self, runtime)
 
     def set_vision_setup_error(self, message: str) -> None:
-        """视觉配置了但装配失败：管理端继续可用，看板明确报原因。"""
-        with self._lock:
-            self._vision_setup_error = str(message or "视觉装配失败")
-            self.config.vision_online = True
+        return vision_state.set_setup_error(self, message)
 
     def observe_vision_tick(self, result) -> None:
-        payload = {
-            "frame_seq": int(result.frame.seq),
-            "frame_ts": result.frame.ts.isoformat(),
-            "headcount": int(result.vision.headcount),
-            "station_headcount": dict(result.vision.station_headcount),
-            "violations": [item.describe() for item in result.violations],
-            "disposals": len(result.disposals),
-            "absences": [item.describe() for item in result.absences],
-            "reassigns": len(result.reassigns),
-            "blind": list(result.blind),
-        }
-        # 视觉 → #3 明火离人：每次 tick 刷新守卫。视觉线程停摆时不再调用，
-        # 守卫 30s 超时后自动降级为「有人 + 视觉离线告警」——不误关阀。
-        # 单灶部署用全画面人数；多灶应给每个灶一个 guard 并用 rule_ids 圈定。
-        try:
-            guard = getattr(self.runtime, "flame_guard", None)
-            if guard is not None:
-                headcount = int(result.vision.headcount)
-                guard.observe_vision(no_person=headcount == 0, headcount=headcount)
-        except Exception as exc:  # noqa: BLE001 - 视觉注入失败不能中断视觉线程
-            log.warning("视觉信号注入 #3 失败：%s", exc)
-        with self._lock:
-            self._vision_last = payload
-        if payload["violations"] or payload["absences"] or payload["blind"]:
-            try:
-                self.emit("vision", payload)
-            except Exception as exc:  # noqa: BLE001 - 观测事件失败不能中断视觉线程
-                log.warning("视觉观测事件写入失败：%s", exc)
+        return vision_state.observe_tick(self, result)
 
     def vision_status(self) -> dict[str, Any]:
-        with self._lock:
-            runtime = self._vision_runtime
-            configured = bool(self.config.vision_online)
-            last = dict(self._vision_last) if self._vision_last is not None else None
-        if runtime is None:
-            business_stations = {int(station.id) for station in self.repo.stations()}
-            with self._lock:
-                setup_error = self._vision_setup_error
-            return {
-                "configured": configured,
-                "running": False,
-                "online": False,
-                "age_sec": None,
-                "frames": 0,
-                "station_samples": {},
-                "business_stations": sorted(business_stations),
-                "configured_stations": [],
-                "missing_stations": sorted(business_stations),
-                "unexpected_stations": [],
-                "coverage_complete": False,
-                "model": None,
-                "flame_linked": False,
-                "flame_stations": [],
-                "disposal_linked": False,
-                "totals": {"violations": 0, "disposals": 0, "absences": 0},
-                "last_tick": last,
-                "reason": setup_error or "视觉运行时未装配",
-            }
-        status = runtime.snapshot()
-        business_stations = {int(station.id) for station in self.repo.stations()}
-        configured_stations = {
-            int(roi.station_id) for roi in getattr(runtime, "rois", ())}
-        station_samples = {
-            int(station_id): int(samples)
-            for station_id, samples in (status.get("station_samples") or {}).items()
-        }
-        missing_stations = business_stations - configured_stations
-        unexpected_stations = configured_stations - business_stations
-        status["business_stations"] = sorted(business_stations)
-        status["configured_stations"] = sorted(configured_stations)
-        status["missing_stations"] = sorted(missing_stations)
-        status["unexpected_stations"] = sorted(unexpected_stations)
-        status["station_samples"] = station_samples
-        status["coverage_complete"] = bool(
-            business_stations
-            and not missing_stations and not unexpected_stations
-            and all(station_samples.get(station_id, 0) > 0
-                    for station_id in business_stations))
-        linked_stations = set(status.get("flame_stations") or ())
-        # flame_stations 为空 = 单灶全画面接线（link.station_id=None），视为已接入；
-        # 非空时仍要求覆盖全部业务工位——部分覆盖不得声称「已接入」（多灶部署
-        # 漏接一个灶会让人以为整店都在保护范围内）。
-        status["flame_coverage_complete"] = bool(
-            business_stations and business_stations <= linked_stations)
-        status["flame_linked"] = bool(
-            status.get("flame_linked")
-            and (not linked_stations or business_stations <= linked_stations))
-        status["disposal_linked"] = bool(
-            status.get("disposal_linked") and status["coverage_complete"])
-        status["configured"] = configured
-        status.setdefault("reason", "")
-        return status
+        return vision_state.vision_status(self)
 
     def degrade(self) -> dict[str, Any]:
         with self._lock:
@@ -1400,40 +1289,10 @@ class AppState:
         return degrade_report(self)
 
     def vision_latest_frame(self) -> tuple[bytes | None, dict | None]:
-        """最近一帧画面与摘要（监控页/复核页）。未装配时返回 (None, None)。"""
-        with self._lock:
-            runtime = self._vision_runtime
-        if runtime is None or not hasattr(runtime, "latest_frame"):
-            return None, None
-        return runtime.latest_frame()
+        return vision_state.vision_latest_frame(self)
 
     def vision_action(self, action: str, channel: str) -> None:
-        """视觉处置的通道动作下发（切电/恢复都走这里）。
-
-        `channel_action` 是 Web/API 触发入口（带复核人与权限校验）；视觉处置
-        没有这些上下文，但它同样必须把动作转发到设备——只改互锁状态机而不
-        下发，真机表现就是「看板已断电、继电器不动」。
-        """
-        try:
-            event = self._emit("channel", {
-                "action": action, "channel": channel,
-                "label": "视觉处置", "by": "vision",
-            })
-            seq = int(event["seq"])
-            publisher = self._action_publisher
-            if publisher is None:
-                return
-            from ..channels import Channel
-
-            publisher({
-                "action": action,
-                "channel": channel,
-                "label": "视觉处置",
-                "state": self.controller.channel_state(Channel(channel)),
-                "seq": seq,
-            })
-        except Exception as exc:  # noqa: BLE001 - 下发失败只告警，不阻断处置
-            log.warning("视觉通道动作下发失败（%s/%s）：%s", action, channel, exc)
+        return vision_state.vision_action(self, action, channel)
 
     def set_action_publisher(self, publisher) -> None:
         """装配下行发布桥（MqttGateway.send_action）；传 None 可拆除。"""
