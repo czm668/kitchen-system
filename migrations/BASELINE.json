@@ -1,5 +1,5 @@
 {
-  "note": "001-013 取用自旧工程 readings-db 素材包，内容一字未改；014 起为本工程正式迁移。",
+  "note": "001-013 取用自旧工程 readings-db 素材包；014 起为本工程正式迁移。011 于 2026-12-28 仅订正头注释（SQL 语句未变），下方 sha256/字节数已按新文件重算。",
   "source": "vendor/proj/migrations",
   "files": [
     {
@@ -54,8 +54,8 @@
     },
     {
       "file": "011_collation_unify.sql",
-      "sha256": "77b3de9d8db911142a3153933bbf32165702a824c2688c826e78210d628ea410",
-      "bytes": 7666
+      "sha256": "03351cd4e28b87917b0768b6aca25d991ed519734da888cd1f48c067b6e5b4a0",
+      "bytes": 8434
     },
     {
       "file": "012_command_source.sql",

@@ -1,5 +1,10 @@
 -- 011_collation_unify.sql —— 把全库排序规则统一到 utf8mb4_unicode_ci
--- 状态：评估草案，尚未执行；等确认后再 `python -m kernel.db.migrate`。
+-- 状态：已纳入自动迁移链，按文件名序与其余迁移一同执行
+--       （空数据卷由 MySQL entrypoint 首启执行 migrations/*.sql；
+--         已有数据卷用 `bash deploy/apply-migrations.sh` 补跑）。
+--       每张表先查 information_schema.TABLES 的当前排序规则，已是
+--       utf8mb4_unicode_ci 就执行 `DO 0` 跳过，因此本文件是**条件幂等**的：
+--       空库、存量库、已最新库都可重复执行，不会重建 75 万行的 sensor_readings。
 --
 -- 现状（2026-11-08 只读实测 mingchu）：
 --   devices、sensor_readings 是库默认 utf8mb4_unicode_ci（早期 create_all 建的）；
@@ -30,7 +35,11 @@
 --     ...
 --   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --
--- 不要回头修改 001~010：migrate.py 对已应用文件做 SHA-256 校验，改动即漂移。
+-- 不要回头修改 001~013 中已执行过的文件：migrate.py 对它们做 SHA-256 校验，
+-- 改动即漂移。本文件的**语句**自 2026-11-08 起未变，2026-12-28 只订正了本段
+-- 头注释（原写「草案未执行」与自动链事实矛盾），BASELINE.json 已同步重算；
+-- 已应用过旧 011 的库若报校验和不一致，按「仅注释变更」处理并刷新台账记录，
+-- 不要重跑 DDL。
 
 -- alarm_events
 SET @c = (SELECT COALESCE(TABLE_COLLATION, '') FROM information_schema.TABLES

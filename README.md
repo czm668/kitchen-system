@@ -329,7 +329,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │       └── frontend.py                MQ-2 / 火焰 / SCT-013 / HX711 → 契约量纲
 │       ├── scenarios/kitchen.json     场景契约（12 遥测 + 9 动作）
 │       ├── migrations/                数据库迁移 001–020（20 份迁移，共 52 表）
-│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json，内容未改
+│       │   ├── 001–013                    取用自旧工程，sha256 记在 BASELINE.json（011 仅订正头注释）
 │       │   ├── 014_kitchen_core.sql       本工程正式版（旧工程同名文件是草案）
 │       │   └── BASELINE.json              基线校验和，防止回头改已执行的迁移
 │       ├── assets/vision-v4/           可选本地受控分块包；大体积资产可外置（非当前发布依据）
