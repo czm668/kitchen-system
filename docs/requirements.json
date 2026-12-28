@@ -12,6 +12,8 @@
   "runtime_write_tables": 27,
   "cloud_nonempty_tables": 21,
   "pytest_cases": 3061,
+  "pytest_passed": 2965,
+  "pytest_skipped": 96,
   "npm_unit_cases": 36,
   "cloud_selfcheck": "10/10",
   "miniapp_readonly": "16/16",
