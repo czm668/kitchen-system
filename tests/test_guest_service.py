@@ -226,7 +226,8 @@ class TestApproval:
 
     def test_强制双人复核时核实人与终审人不得同人(self, server, lead, manager, monkeypatch):
         """开关打开后恢复强约束：核实人≠终审人。"""
-        import kitchen.guest.service as svc
+        # 双人复核开关随终审逻辑搬到 compensation_service，补丁要打在真正读它的模块
+        import kitchen.guest.compensation_service as svc
         monkeypatch.setattr(svc, "DUAL_REVIEW", True)
         _s, row = self._paid_complaint(server, manager)
         ids = [e["id"] for e in row["evidences"]]
