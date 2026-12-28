@@ -209,15 +209,16 @@ def test_关键表单名称触摸尺寸与真实交接口径():
     views = ROOT / "web/src/views"
     recipes = (views / "RecipesView.vue").read_text(encoding="utf-8")
     credential = (views / "ComplianceCredentialView.vue").read_text(encoding="utf-8")
-    control = (views / "ControlView.vue").read_text(encoding="utf-8")
+    control_editor = (ROOT / "web/src/components/control/ControlParamsEditor.vue").read_text(encoding="utf-8")
     ai = (views / "AiView.vue").read_text(encoding="utf-8")
     tickets = (views / "TicketsView.vue").read_text(encoding="utf-8")
     finance = (views / "FinanceView.vue").read_text(encoding="utf-8")
     environment = (views / "EnvironmentView.vue").read_text(encoding="utf-8")
     app = (ROOT / "web/src/App.vue").read_text(encoding="utf-8")
     assert 'aria-label="选择检查日期"' in credential
-    assert 'for="demo-scale-custom"' in control
-    assert ':aria-label="`规则 ${rule.id} 下限`"' in control
+    # 加速因子与阈值编辑随「参数编辑」搬到 ControlParamsEditor，口径不变
+    assert 'for="demo-scale-custom"' in control_editor
+    assert ':aria-label="`规则 ${rule.id} 下限`"' in control_editor
     assert "min-width: 32px; min-height: 32px" in recipes
     assert "gap: 8px" in recipes
     assert "color: var(--ok-ink)" in ai
