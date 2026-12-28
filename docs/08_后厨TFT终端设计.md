@@ -8,7 +8,7 @@
 > 演示入口：`python tools/demos/tft_demo.py`
 >
 > **规模口径**：A8 的接口范围与 1203 passed 均为**阶段历史快照，非当前规模**；
-> 当前全系统 118 个 HTTP 接口、全量 pytest 2634 项。TFT 仍为模拟终端；T17 已验证实物触摸坐标与连续跟指，完整真机装配和长跑仍待验证。
+> 当前全系统 123 个 HTTP 接口、全量 pytest 3011 项。TFT 仍为模拟终端；T17 已验证实物触摸坐标与连续跟指，完整真机装配和长跑仍待验证。
 
 ---
 
@@ -42,7 +42,7 @@ ESP32-TFT（固件）/ 模拟终端（src/kitchen/tft/）
    │  POST /api/admission/scan   ← 刷卡（#8 晨检/#3 返岗都在服务端判）
    │  POST /api/cooking/*        ← 称重/步骤确认/出餐（#12/#13）
    ▼
-ApiServer（A8 时点 43+5 条接口；当前全系统 118 个 HTTP 接口，与 Web 端共用服务）
+ApiServer（A8 时点 43+5 条接口；当前全系统 123 个 HTTP 接口，与 Web 端共用服务）
    ▼
 AppState → AdmissionController / CookingBoard / LocalQueue ...
 ```
@@ -210,7 +210,7 @@ AppState → AdmissionController / CookingBoard / LocalQueue ...
   弱校验三个方向、恢复回放（含「断电重启队列不丢」）、帧模型行数；
 - 契约测试 `test_api_web_contract.py` 的 EXEMPT 白名单登记 cooking 四条
   （TFT 端接口，Web 不提供工序入口是刻意的：要刷卡身份，防远程代确认）；
-- A8 时点全量 **1203 passed**（阶段历史快照）；当前全量 pytest **2634 项**。
+- A8 时点全量 **1203 passed**（阶段历史快照）；当前全量 pytest **3011 项**。
   `tools/demos/tft_demo.py` 退出码 0（模拟终端九段全链路，非真机结果）。
 
 ## 十、边界与未做（答辩如实说）

@@ -33,7 +33,7 @@ flowchart TB
   subgraph E["端侧"]
     ESP["ESP32 + TFT 终端（设计/仿真）"]
     MP["微信小程序（9 页）"]
-    WEB["Vue 3 管理端（12 个业务页（另登录页））"]
+    WEB["Vue 3 管理端（13 个业务页（另登录页））"]
   end
   subgraph S["服务端（单进程）"]
     API["HTTP API：123 个接口"]
@@ -68,12 +68,12 @@ flowchart TB
 
 | 维度 | 数字 |
 |---|---|
-| 领域代码 | 103 个模块 / 31,683 行 Python（运行时零第三方依赖） |
+| 领域代码 | 135 个文件 / 46,032 行 Python（运行时零第三方依赖） |
 | 数据 | 52 张表 · 20 个版本化迁移 · 4 张核心状态机 |
 | 接口 | 123 个 HTTP 接口（主路由 72 + 扩展 51） |
 | 测试 | 3011 项 pytest，覆盖判定边界、状态机、存储双后端、接口契约 |
 | 前端单测 | 19 条 npm 单测（`node --test`，与 pytest 分列口径，由数字守卫校验） |
-| 前端 | Vue 3 管理端 12 个业务页（另登录页）；小程序 9 页 |
+| 前端 | Vue 3 管理端 13 个业务页（另登录页）；小程序 9 页 |
 | 部署 | Docker Compose 三容器；A24 历史时点记录阿里云 1 GiB 占用 206 MB（非当前实测，现行占用未复核） |
 
 ## 文档
@@ -353,7 +353,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 │       │   ├── gen_vision_scenarios.py    生成 6 个视觉时序剧本夹具（去抖/遮挡/离岗）
 │       │   ├── cam_check.py               摄像头节点自检（帧间隔/大小/时间戳/头尾完整）
 │       │   ├── resilience_demo.py         A6 异常兜底演练（断网/掉电/传感器坏/三端降级 10 段）
-│       │   ├── web_check.py               管理端验收自检（12 个业务页另登录页/写接口，项数以脚本输出为准）
+│       │   ├── web_check.py               管理端验收自检（13 个业务页另登录页/写接口，项数以脚本输出为准）
 │       │   ├── tft_demo.py               A8 TFT 模拟终端九段全链路（真机驱动与装配待验证）
 │       │   ├── miniapp_check.py           顾客小程序验收（9 页/工程/契约/越界/全链路 135 项）
 │       │   ├── soak_test.py               A10 稳定性压测（7 项判定 + 内存收敛）
@@ -368,7 +368,7 @@ kitchen-system/                     ← 毕设项目根（文档 + 代码分开�
 └── 05_系统记录/
 ```
 
-**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，12 个业务页，另登录页）
+**管理端前端**（`02_项目代码/kitchen/web/`，Vue3 + ECharts，13 个业务页，另登录页）
 
 ```
 web/
@@ -381,7 +381,7 @@ web/
     ├── stores/auth.js                会话与权限（can(perm)）
     ├── stores/live.js                overview 快照 + 事件流 + 400ms 合并刷新
     ├── components/                   Icon / ChartPanel（ECharts 按需）/ DegradeBanner / StatCard / ConfirmDialog / ToastHost
-    ├── views/                        12 个业务页 + LoginView（kpi / orders / stations / environment / recipes / compliance / tickets / control / guest / finance / credential / ai）
+    ├── views/                        13 个业务页 + LoginView（kpi / orders / stations / environment / vision / recipes / compliance / tickets / control / guest / finance / credential / ai）
     └── utils/                        format.js（展示口径唯一出口）/ chart.js（主题取色）
 ```
 
@@ -462,7 +462,7 @@ cd "02_项目代码/kitchen"
 ```bash
 cd "02_项目代码/kitchen"
 
-# 1) 验收自检（构建产物 / 12 个业务页另登录页数据链路 / 写接口，项数以脚本输出为准）
+# 1) 验收自检（构建产物 / 13 个业务页另登录页数据链路 / 写接口，项数以脚本输出为准）
 "$PY" tools/web_check.py
 
 # 2) 起服务（同时托管构建产物；浏览器打开 http://127.0.0.1:8848/）
@@ -472,7 +472,7 @@ cd "02_项目代码/kitchen"
 cd web && npm run dev            # http://127.0.0.1:5173
 
 # 4) 出生产构建（不含演示账号清单、默认口令与自动登录）
-cd web && npm run build          # → web/dist
+cd web && npm ci && npm run build          # → web/dist
 
 # 隔离演示构建（页面带“演示环境”标识；禁止部署到生产）
 cd web && npm run build:demo     # → web/dist-demo
