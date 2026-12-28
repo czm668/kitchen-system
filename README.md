@@ -90,7 +90,17 @@ flowchart TB
 `python -m kitchen.api.server --static web/dist`。浏览器打开 http://127.0.0.1:8848/。
 `tools/demos/` 下全是离线演示脚本，**不是服务入口**——别从那里挑一个跑就以为服务起来了。
 
+**8848 管理端**：服务默认监听 `--port 8848`，`--static web/dist` 指定前端产物目录，
+所以 `http://127.0.0.1:8848/` 打开的就是管理端（`/api/*` 同源，不需要另起前端服务）。
+`web/dist` 不存在时服务照常起，只是根路径没有页面、只有 API——先做下面第 0 步。
+初始账号 `admin` / `lead01` / `chef01`（口令默认 `kitchen2026`，可用环境变量
+`KITCHEN_ADMIN_PASSWORD` 覆盖；生产部署务必改掉）。
+
 ```bash
+# 0) 管理端构建（首次运行、或改过 web/ 之后必做；产物即 web/dist）
+#    npm ci 按 web/package-lock.json 还原精确版本，不要用 pnpm（本仓库只认 npm 锁）
+cd web && npm ci && npm run build && cd ..
+
 # 1) 单测（3011 项，纯标准库，不装任何依赖）
 python -m pytest -q
 
