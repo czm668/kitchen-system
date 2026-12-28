@@ -239,7 +239,8 @@ class TestSubmitHandoff:
 
     def test_出口真的会改写禁语(self, server, monkeypatch):
         """把 compose_reply 换成「模型嘴瓢」版，验证出口护栏接得住。"""
-        from kitchen.guest import service as svc
+        # compose_reply 的调用点随客诉受理链搬到 complaint_service
+        from kitchen.guest import complaint_service as svc
         monkeypatch.setattr(
             svc, "compose_reply",
             lambda *a, **k: "马上就好，已经给您退了，热销第一")
