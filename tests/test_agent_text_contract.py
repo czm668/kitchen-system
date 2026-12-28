@@ -47,7 +47,10 @@ def test_mirror_is_pointer_or_identical(doc: Path) -> None:
 
 def test_design_readme_has_no_stale_threshold_claim() -> None:
     """03_设计文档/README 不得再声称「判据只在文档里」——代码已落地 env_thresholds。"""
-    readme = (DOC3 / "README.md").read_text(encoding="utf-8")
+    readme = DOC3 / "README.md"
+    if not readme.is_file():
+        pytest.skip("当前检出无 03_设计文档 镜像（独立克隆）")
+    readme = readme.read_text(encoding="utf-8")
     assert "只在文档里" not in readme, (
         "03_设计文档/README 的『判据类内容目前只在文档里』已过期："
         "阈值已由 src/kitchen/rules/loader.py 从 env_thresholds 装载，请改回与代码一致")

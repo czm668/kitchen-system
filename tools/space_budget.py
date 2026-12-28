@@ -163,7 +163,10 @@ def _scan_tree(
             except OSError as exc:
                 errors.append({"code": "stat_error", "path": str(path), "message": str(exc)})
                 continue
-            total += info.st_size
+            # 目录项的 st_size 是平台相关的元数据（Linux 常见 4096，Windows 多为 0），
+            # 只累计文件体积，保证跨平台口径一致。
+            if not entry.is_dir(follow_symlinks=False):
+                total += info.st_size
             if _is_reparse_point(path):
                 reparse.append({"path": str(path), "bytes": info.st_size})
                 continue

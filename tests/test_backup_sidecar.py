@@ -41,7 +41,10 @@ def _shell_path(path: Path) -> str:
 
 
 def _fake_command(bin_dir: Path, name: str, body: str) -> None:
-    (bin_dir / name).write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
+    path = bin_dir / name
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
+    # POSIX 下无执行位就落到 PATH 后续的真实命令，假命令调用记录会静默丢失。
+    path.chmod(0o755)
 
 
 def _seed_old_backups(dest: Path) -> tuple[Path, Path]:
